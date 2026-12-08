@@ -721,7 +721,14 @@ return $c;
             'Aussteller: ' . $iss, 'Rückruf-Adresse: https://pm.example.com/login/sso/rueckruf', 'Discovery gelesen – Endpunkte auf ' . parse_url($iss, PHP_URL_HOST),
             'Signatur: RS256', 'PKCE mit S256 angeboten', 'Client-Anmeldung am Token-Endpunkt: client_secret_basic', 'Abmelden beim Anmeldedienst wird angeboten',
             '1 Signaturschlüssel: ' . $kid . ' (RSA)', 'Client-Zugang angenommen (Probe: invalid_grant)']), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-        S::put(E::AKTIV, '1');`, sicherung);
+        S::put(E::AKTIV, '1');
+        // „In Authentik einrichten“ als eingerichtet zeigen (ohne Token – ins Netz geht nichts).
+        $slug = basename(rtrim((string) parse_url($iss, PHP_URL_PATH), '/'));
+        S::put('sso.authentik_adresse', $basis);
+        S::put('sso.authentik_einrichtung', json_encode(['adresse' => $basis, 'slug' => $slug, 'provider' => 7, 'client_id' => E::clientId(),
+            'am' => time() - 86400 * 3], JSON_UNESCAPED_SLASHES));
+        S::put('sso.authentik_gruppen', json_encode(['pm-kunde-muster-events', 'pm-personal', 'pm-planung', 'pm-technik']));
+        S::put('sso.authentik_gruppen_am', (string) (time() - 1800));`, sicherung);
     try {
         server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public'], { cwd: wurzel, env: { ...process.env, POWERMANAGEMENT_CONFIG: konfig }, stdio: 'ignore' });
         const url = `http://127.0.0.1:${port}`;

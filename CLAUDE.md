@@ -611,7 +611,8 @@ Playwright braucht mehr Adressraum, als `ulimit -v` für PHP lässt.
 Für die Anmeldung über SSO (Anmeldeseite, *System → Anmeldung (SSO)*)
 schaltet es die Demo-Verbindung zu Authentik vorübergehend ein –
 Platzhalter-Secret, Discovery- und Schlüssel-Zwischenspeicher, eine
-gelungene Prüfung, kein Netz, kein Klick – und startet dafür einen eigenen
+gelungene Prüfung, „In Authentik einrichten“ als eingerichtet (ohne Token),
+kein Netz, kein Klick – und startet dafür einen eigenen
 PHP-Server mit `app.url` auf derselben Datenbank (`POWERMANAGEMENT_CONFIG`);
 danach stehen alle `sso.*`-Einstellungen wieder wie vorher.
 
