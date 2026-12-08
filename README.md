@@ -74,8 +74,10 @@ Mehr Bilder in der [Bedienungsanleitung](docs/bedienung.md).
   Konten nur über Aussteller und Subjekt verknüpft (nie über Name oder
   E-Mail), Unbekannte als Anmeldeanfrage. Rollen aus Gruppen (befristet,
   Freigaben bleiben hier), optional Kunden über Kundengruppen, „nur SSO“
-  mit Notzugang, Bestätigen über Authentik für Kundenmodus und Tokens. Das
-  Kennwort bleibt möglich.
+  mit Notzugang, Bestätigen über Authentik für Kundenmodus und Tokens.
+  Einrichten mit einem Klick über ein API-Token von Authentik (Provider und
+  Anwendung dort, Grant-Typ prüfen, Trennen) – wie Rentalmanagement und
+  Servermanager – oder von Hand. Das Kennwort bleibt möglich.
 - **Location-Abgleich** mit MasterAdmin über ein gemeinsames Git-Repository.
   Die **Feststromanschlüsse** der Location und die **fest verlegten Kabel**
   dazwischen liegen als `strom.json` neben der `location.json`. Mobile
@@ -163,7 +165,7 @@ Update: **[docs/installation-debian-lxc.md](docs/installation-debian-lxc.md)**.
 | [docs/geraetepruefung.md](docs/geraetepruefung.md) | Geräteprüfung (DGUV V3) mit dem BENNING ST 755+: Datenbank des Geräts, Import mit Vorschau und Zuordnung, Prüflinge, Export und der erste Versuch am Gerät, Prüfabläufe und Zubehör, Prüfberichte (Unterschrift, Korrektur, Integrität), Prüfnachweise, Rechte, Datenschutz |
 | [docs/kundenbereich.md](docs/kundenbereich.md) | Kundenbereich: Kunden und Zugänge, was Kunden sehen, mehrere Veranstalter je Gelände, Protokolle zuordnen, Prüfnachweise (DGUV V3), Abrufe, Datenschutz |
 | [docs/rechte.md](docs/rechte.md) | Rollen, Freigaben, Zeitfenster, Schaltrechte je Gerät, Kundenzugänge, Rollen aus Authentik-Gruppen |
-| [docs/anmeldung-sso.md](docs/anmeldung-sso.md) | Anmeldung über SSO (OpenID Connect, Authentik): Einrichtung dort und hier, Konten verbinden, Gruppen → Rollen und Kunden, nur SSO und Notzugang, Abmelden, Bestätigen, Fehlersuche, Datenschutz |
+| [docs/anmeldung-sso.md](docs/anmeldung-sso.md) | Anmeldung über SSO (OpenID Connect, Authentik): Einrichtung mit einem Klick (API-Token) oder von Hand dort und hier, Konten verbinden, Gruppen → Rollen und Kunden, nur SSO und Notzugang, Abmelden, Bestätigen, Fehlersuche, Datenschutz |
 | [docs/schnittstelle.md](docs/schnittstelle.md) | Schnittstelle zu anderen Instanzen (PowerManagement, MasterAdmin): Zugänge, Übernehmen, Vorschläge, direktes Schreiben, Endpunkte |
 | [docs/datenquellen.md](docs/datenquellen.md) | MQTT-Format, InfluxDB-Schema, Shelly, Victron, ComAp, WireGuard, Sammler, Node-RED |
 | [docs/eventworx.md](docs/eventworx.md) | Eventworx (nur lesend): Kundendaten für Berichte, Vorgänge und Prüfprotokolle für den Kundenbereich, Token, Fehlermeldungen, Datenschutz, Lese-Probe |
@@ -229,7 +231,7 @@ resources/fonts/          Liberation Sans für die PDF (SIL OFL 1.1)
 resources/hilfe/          Hilfe-Seite des Kundenbereichs (Markdown)
 resources/benning/        Aufbau und Werksdaten der Datenbank des BENNING ST 755+ (ohne Kundendaten) für die erfundene Muster-Datenbank
 src/Auth/                 Anmeldung, Rechte, Freigaben/Zeitfenster (Zugriff), Tokens der Schnittstelle (ApiZugang)
-src/Auth/Sso/             Anmeldung über SSO: Einstellungen, Anbieter (Discovery, JWKS, Token), ID-Token-Prüfung, Konten, Schutz
+src/Auth/Sso/             Anmeldung über SSO: Einstellungen, Anbieter (Discovery, JWKS, Token), ID-Token-Prüfung, Konten, Schutz, Authentik (Einrichten über die API)
 src/Berichte/             Übergabeberichte: Schema, Vorbelegung, Grenzwerte, Unterschrift, Kundenmodus, PDF-Layout
 src/Controllers/          Seiten, Schnittstelle /api/v1 (ApiController)
 src/Geraetepruefung/      Geräteprüfung: Datenbank des Prüfgeräts lesen (BenningDatei), Vorlage und Export (BenningVorlage), Import, Prüflinge, Prüfungen, Prüfberichte und ihr PDF

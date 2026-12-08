@@ -5,6 +5,7 @@ namespace App\Controllers;
 
 use App\Auth\Auth;
 use App\Auth\Sso\Anbieter;
+use App\Auth\Sso\Authentik;
 use App\Auth\Sso\Einstellungen;
 use App\Auth\Sso\Konten;
 use App\Auth\Sso\Kundenbereich;
@@ -37,8 +38,12 @@ use App\Support\Response;
  * nennt nur „hinterlegt“, „fehlt“ oder „gehört zu einer anderen Verbindung“).
  *
  * „Verbindung prüfen“ und „Einschalten“ warten auf den Anmeldedienst
- * (Discovery, Schlüssel, Token-Probe – zusammen bis 24 s) und halten dabei
- * die Sitzung nicht (Controller::ohneSitzungssperre).
+ * (Discovery, Schlüssel, Token-Probe – zusammen bis 24 s; mit einer
+ * Einrichtung über die API dazu Provider und Gruppen) und halten dabei
+ * die Sitzung nicht (Controller::ohneSitzungssperre) – ebenso „In Authentik
+ * einrichten“ und „Trennen“ (App\Auth\Sso\Authentik: API von Authentik,
+ * je Instanz nur einmal zur Zeit). Das API-Token steht so wenig in der Seite
+ * wie das Secret (Authentik::zustand nennt nur „hinterlegt“ usw.).
  */
 final class SsoEinstellungenController extends Controller
 {
@@ -79,6 +84,7 @@ final class SsoEinstellungenController extends Controller
         $darfKunden = Auth::can('kunden.manage');
         $this->view('sso/einstellungen', [
             'zustand'        => Einstellungen::zustand(),
+            'authentik'      => Authentik::zustand(),
             'zuordnungen'    => array_values(array_filter(Konten::zuordnungen(), static fn (array $z): bool => $z['art'] === 'rolle')),
             'kunden'         => [
                 'verfuegbar' => Kundenbereich::verfuegbar(),
@@ -114,6 +120,54 @@ final class SsoEinstellungenController extends Controller
             Flash::success($r['message']);
         }
         $this->redirect(self::ZIEL);
+    }
+
+    /** Adresse von Authentik und API-Token (leer = unverändert, „-“ = entfernen) – ohne Netz. */
+    public function authentikZugang(Request $request): void
+    {
+        self::melden(Authentik::zugangSpeichern(self::feld('adresse'), self::feld('token')));
+        $this->redirect(self::ZIEL . '#authentik');
+    }
+
+    /**
+     * „In Authentik einrichten“: Provider und Anwendung dort anlegen, die
+     * Verbindung hier eintragen, auf Wunsch gleich prüfen und einschalten –
+     * alles ohne die Sitzung zu halten.
+     */
+    public function authentikEinrichten(Request $request): void
+    {
+        $slug = self::feld('slug');
+        $anwendung = self::feld('anwendung');
+        $einschalten = self::feld('einschalten') === '1';
+        [$r, $angemeldet] = $this->ohneSitzungssperre(static function () use ($slug, $anwendung, $einschalten): array {
+            $r = Authentik::einrichten($slug, $anwendung);
+            if ($r['ok'] && $einschalten && empty($r['wartung'])) {
+                $an = Einstellungen::einschalten();
+                $r['message'] .= ' ' . $an['message'];
+                if (!$an['ok']) {
+                    $r['warnung'] = true;
+                }
+            }
+            return $r;
+        });
+        if (!$angemeldet) {
+            $this->redirect('/login');
+            return;
+        }
+        self::melden($r);
+        $this->redirect(self::ZIEL . '#authentik');
+    }
+
+    /** „Trennen“: SSO aus, in Authentik Provider und Anwendung dieser Einrichtung löschen, hier Client-ID und Secret entfernen. */
+    public function authentikTrennen(Request $request): void
+    {
+        [$r, $angemeldet] = $this->ohneSitzungssperre(static fn (): array => Authentik::trennen());
+        if (!$angemeldet) {
+            $this->redirect('/login');
+            return;
+        }
+        self::melden($r);
+        $this->redirect(self::ZIEL . '#authentik');
     }
 
     /** „Verbindung prüfen“: frisch, ohne die Sitzung zu halten; der Befund steht danach auf der Seite. */
@@ -255,6 +309,18 @@ final class SsoEinstellungenController extends Controller
     }
 
     // ------------------------------------------------------------ intern
+
+    /** @param array{ok:bool,message:string,warnung?:bool,wartung?:bool} $r */
+    private static function melden(array $r): void
+    {
+        if (!$r['ok']) {
+            !empty($r['wartung']) ? Flash::warning($r['message']) : Flash::error($r['message']);
+        } elseif (!empty($r['warnung'])) {
+            Flash::warning($r['message']);
+        } else {
+            Flash::success($r['message']);
+        }
+    }
 
     /** Ein Feld nur aus dem Formular – ein Array oder ein Wert aus der Adresse zählt als leer. */
     private static function feld(string $name): string

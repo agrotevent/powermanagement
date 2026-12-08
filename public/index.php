@@ -424,6 +424,10 @@ $router->get('/system/sso', [SsoEinstellungenController::class, 'index'], 'sso.m
 foreach (['verbindung', 'pruefen', 'schalten', 'optionen', 'schutz', 'kunden', 'zuordnung'] as $aktion) {
     $router->post('/system/sso/' . $aktion, [SsoEinstellungenController::class, $aktion], 'sso.manage');
 }
+// In Authentik einrichten (App\Auth\Sso\Authentik): Adresse und API-Token, Provider und Anwendung anlegen, trennen.
+$router->post('/system/sso/authentik', [SsoEinstellungenController::class, 'authentikZugang'], 'sso.manage');
+$router->post('/system/sso/authentik/einrichten', [SsoEinstellungenController::class, 'authentikEinrichten'], 'sso.manage');
+$router->post('/system/sso/authentik/trennen', [SsoEinstellungenController::class, 'authentikTrennen'], 'sso.manage');
 $router->post('/system/sso/zuordnung/{id}/loeschen', [SsoEinstellungenController::class, 'zuordnungLoeschen'], 'sso.manage');
 $router->post('/system/sso/anfrage/{id}/freischalten', [SsoEinstellungenController::class, 'anfrageFreischalten'], 'sso.manage');
 $router->post('/system/sso/anfrage/{id}/anlegen', [SsoEinstellungenController::class, 'anfrageAnlegen'], 'sso.manage');

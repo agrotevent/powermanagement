@@ -16,7 +16,8 @@ Die Aufgaben sind klar verteilt:
 
 <img src="bilder/anmeldung-sso.png" alt="Anmeldeseite am Telefon: „Mit Authentik anmelden“, darunter die Anmeldung mit Kennwort" width="260">
 
-- [Einrichtung in Authentik](#einrichtung-in-authentik)
+- [Mit einem Klick einrichten (API-Token)](#mit-einem-klick-einrichten-api-token)
+- [Einrichtung in Authentik](#einrichtung-in-authentik) (von Hand)
 - [Einrichtung hier](#einrichtung-hier)
 - [Konten verbinden](#konten-verbinden)
 - [Gruppen → Rollen](#gruppen--rollen)
@@ -27,6 +28,94 @@ Die Aufgaben sind klar verteilt:
 - [Kommandozeile](#kommandozeile)
 - [Fehlersuche](#fehlersuche)
 - [Technik und Datenschutz](#technik-und-datenschutz)
+
+## Mit einem Klick einrichten (API-Token)
+
+Wie bei Rentalmanagement und Servermanager: PowerManagement legt Provider und
+Anwendung in Authentik selbst an und trägt die Verbindung hier ein. Den Weg
+von Hand beschreiben die beiden Abschnitte danach.
+
+1. **`app.url`** in `config/config.php` setzen (siehe [Einrichtung
+   hier](#einrichtung-hier), Schritt 1) – daraus entsteht die
+   Rückruf-Adresse.
+2. **API-Token in Authentik**: *Directory → Tokens and App passwords →
+   Create*, Intent *API Token*, für einen Administrator – oder für ein
+   Dienstkonto, das Flows, Property Mappings, Zertifikate und Gruppen lesen
+   und Provider und Anwendungen anlegen, ändern und löschen darf.
+3. ***System → Anmeldung (SSO)***, Karte **In Authentik einrichten** (Recht
+   „Anmeldung über SSO einrichten“):
+   - **Adresse von Authentik** – die öffentliche, unter der sich auch die
+     Browser anmelden (`https://auth.example.com`, ohne Pfad) – und das
+     **API-Token**, dann *Zugang speichern*. Das Token liegt verschlüsselt
+     und gilt nur für genau diese Adresse; eine andere Adresse ohne neues
+     Token entfernt es.
+   - **Name der Anwendung** („PowerManagement“) und **Slug**
+     (`powermanagement`), Häkchen *danach prüfen und einschalten*, dann
+     **In Authentik einrichten**.
+4. **Wer hinein darf**: in Authentik die Bindungen der Anwendung
+   (*Applications → PowerManagement → Policy / Group / User Bindings*) –
+   ohne Bindung dürfen alle, die Authentik kennt – oder hier die
+   Pflichtgruppen. Gruppen → Rollen wie unten; die Gruppen aus Authentik
+   stehen dabei als Vorschläge zur Wahl.
+
+**Was in Authentik entsteht:** ein OAuth2/OpenID-Provider „Provider for
+PowerManagement“ – vertraulicher Client, Grant-Typ *Authorization Code*,
+genau die Rückruf-Adresse `https://pm.example.com/login/sso/rueckruf`
+(*Strict*) und `https://pm.example.com/login` als Rücksprung nach dem
+Abmelden (*Post Logout*; ein älteres Authentik ohne diesen Typ bekommt nur
+die Rückruf-Adresse), Signaturschlüssel *authentik Self-signed
+Certificate* (sonst das erste Zertifikat mit privatem Schlüssel), Scopes
+`openid`, `email`, `profile`, Subjekt *gehashte Benutzer-ID*, Issuer je
+Provider, Claims im ID-Token, Code eine Minute gültig, Flows
+`default-provider-authorization-implicit-consent` und
+`default-provider-invalidation-flow` – und die **Anwendung** mit Launch URL
+`…/login/sso` (die Kachel im Portal meldet direkt an), Herausgeber „Setnetz“.
+Hier stehen danach Aussteller, Client-ID und Secret wie nach einer
+Einrichtung von Hand.
+
+- **Scheitert** ein Schritt (Anwendung mit dem Slug oder Provider mit dem
+  Namen gibt es schon, kein Zertifikat mit Schlüssel, Token ohne Rechte,
+  die Anwendung wird abgelehnt …), löscht PowerManagement den schon
+  angelegten Provider wieder und sagt, ob das ging; hier ändert sich
+  nichts. Ebenso, wenn während des Wartens ein Update beginnt oder jemand
+  die Verbindung hier ändert – aufgeräumt wird dann mit dem Token vom
+  Start, ein inzwischen für eine andere Adresse eingetragenes geht nie an
+  die alte. Kommt auf das Anlegen des Providers keine Antwort, sagt die
+  Meldung, dass er dort trotzdem entstanden sein kann.
+- **Verbindung prüfen**: Solange das Token gespeichert ist, ergänzt die
+  Prüfung am Provider dieser Einrichtung einen fehlenden Grant-Typ
+  *Authorization Code* (seit Authentik 2026.5 erlaubt ein Provider nur die
+  angehakten – ohne ihn endet jede Anmeldung mit „The request is otherwise
+  malformed“; andere Grant-Typen bleiben, Eintrag im Audit) und holt die
+  Gruppen als Vorschläge. Während eines Updates und wenn die Verbindung
+  seit der Einrichtung von Hand geändert ist, ändert sie in Authentik
+  nichts.
+- **Das Token darf danach weg** („-“ ins Feld, *Zugang speichern*) – die
+  Anmeldung selbst braucht es nie. Ohne Token prüft „Verbindung prüfen“ den
+  Provider nicht, und „Trennen“ löscht in Authentik nichts.
+- **Trennen** schaltet die Anmeldung über SSO aus (laufende SSO-Sitzungen
+  enden, Rollen aus Gruppen sind weg), entfernt Client-ID und Secret und
+  löscht in Authentik Anwendung und Provider dieser Einrichtung.
+  Verknüpfte Konten und Zuordnungen bleiben; eine neue Einrichtung mit
+  demselben Slug hat denselben Aussteller, die Verknüpfungen gelten dann
+  weiter.
+- **Nur Eigenes**: Geändert oder gelöscht wird in Authentik nur der Provider
+  mit der hier gemerkten Client-ID – zeigt die Adresse inzwischen auf ein
+  anderes Authentik (oder wurde es neu aufgesetzt), kann dieselbe Nummer
+  einem fremden Provider gehören; dann bleibt dort alles, und die Seite sagt
+  es. Die Anwendung nur, wenn sie an diesem Provider hängt oder – ohne
+  Provider – Herausgeber und Beschreibung dieser Einrichtung trägt (ein von
+  Hand angelegtes Lesezeichen bleibt), und nie, wenn an ihr
+  Backchannel-Provider hängen – die löschte Authentik mit. Die Meldung sagt,
+  was dort wirklich gelöscht ist.
+- **Erreichbarkeit**: Die API geht an dieselbe öffentliche Adresse; ohne
+  Hairpin-NAT gilt `sso.verbinden_ueber` aus `config/config.php` auch für
+  sie (Host und Port wie die des Ausstellers), eine interne CA über
+  `sso.ca_datei`.
+
+Die Verknüpfung der Konten bleibt dabei, wie sie ist: nur über Aussteller
+und Subjekt, nie über Benutzername oder E-Mail ([Konten
+verbinden](#konten-verbinden)).
 
 ## Einrichtung in Authentik
 
@@ -112,7 +201,8 @@ Bezeichnungen wie in der englischen Oberfläche von Authentik (2025/2026).
    `https://pm.example.com/login/sso/rueckruf` – nie aus `Host` oder
    `X-Forwarded-*` der Anfrage.
 2. ***System → Anmeldung (SSO)*** (Recht „Anmeldung über SSO einrichten“,
-   `sso.manage`):
+   `sso.manage`) – oder mit einem API-Token über die Karte **In Authentik
+   einrichten** ([oben](#mit-einem-klick-einrichten-api-token)):
    - Karte **Verbindung**: Aussteller (Issuer), Client-ID, Client-Secret und
      die Beschriftung des Knopfs („Mit Authentik anmelden“). Das Secret liegt
      verschlüsselt und gilt nur für genau diesen Aussteller und diese
@@ -453,6 +543,12 @@ Secret.
 | Authentik signiert ohne Schlüssel (HS256) – Signing Key wählen (`discovery`, `alg`) | kein Signing Key | in Authentik ein Zertifikat wählen, „Verbindung prüfen“ |
 | Client-ID oder Secret falsch (`token`, Prüfung) | Secret falsch oder in Authentik neu erzeugt | neu eintragen |
 | Anmeldecode nicht angenommen (`token`) | Rückruf-Adresse nicht *Strict* eingetragen, Grant fehlt, Code zu alt | Adresse aus *System → Anmeldung (SSO)* kopieren, Grant *Authorization Code* erlauben |
+| Authentik verweigert den Zugriff (HTTP 403) – beim Einrichten | API-Token falsch, abgelaufen oder ohne Rechte | neues Token (Administrator oder Dienstkonto mit den Rechten oben) |
+| In Authentik gibt es schon eine Anwendung „…“ | Slug belegt (auch von einer früheren Einrichtung von Hand) | dort löschen oder einen anderen Slug wählen |
+| In Authentik gibt es schon einen Provider „Provider for …“ | Authentik lässt den Provider beim Löschen einer Anwendung stehen | den Provider dort löschen oder einen anderen Namen der Anwendung wählen |
+| … kein Zertifikat mit privatem Schlüssel | *System → Certificates* leer | dort ein Zertifikat erzeugen (*Generate*) |
+| Authentik leitet um / ist nicht erreichbar – beim Einrichten | Adresse mit http, Pfad oder interner Port; DNS, Firewall | die öffentliche https-Adresse ohne Pfad; `sso.verbinden_ueber` |
+| authentik hat die Anmeldung abgebrochen: The request is otherwise malformed | Grant-Typ *Authorization Code* fehlt am Provider (Authentik 2026.5) | „Verbindung prüfen“ (mit Token) ergänzt ihn; sonst in Authentik am Provider anhaken |
 | Die Uhr … geht falsch (`exp`, `iat`, `nbf`) | Zeitabweichung über 60 s | Zeitsynchronisation (chrony auf dem Host) |
 | Das Anmeldetoken ist ungültig (`kid`, `signatur`) | Schlüssel in Authentik gewechselt | „Verbindung prüfen“ (lädt die Schlüssel neu) |
 | Das Anmeldetoken ist ungültig (`alg`) | Signing Key in Authentik auf eine andere Art gewechselt (RSA ↔ EC) – die gespeicherte Discovery kennt das Verfahren noch nicht | geht meist von selbst: die Discovery wird dann einmal neu geholt (frühestens alle 5 Minuten); sonst „Verbindung prüfen“ |
@@ -510,7 +606,14 @@ Secret.
   Verwaltung trägt sie auch bei Konten aus SSO in der Benutzerverwaltung
   ein.
 
-Nicht dabei: Back-Channel-Logout, Einrichtung über die API von Authentik,
+- **API von Authentik** (nur zum Einrichten, Prüfen und Trennen): nur eine
+  feste Liste von Pfaden unter `/api/v3/`, nie eine Umleitung, höchstens
+  512 KiB je Antwort, je Instanz nur ein Einrichten oder Trennen zur Zeit.
+  Ins Log kommen nur Schritt, Status und Dauer, in Meldungen von Authentik
+  nur Status, Feldnamen und eine gekürzte erste Meldung – nie Token,
+  Secret oder der Rumpf der Antwort.
+
+Nicht dabei: Back-Channel-Logout, Bindungen in Authentik anlegen,
 OIDC-Tokens für `/api`, HS256/EdDSA/ES384 und verschlüsselte ID-Tokens.
 
 ## Prüfen
@@ -518,6 +621,7 @@ OIDC-Tokens für `/api`, HS256/EdDSA/ES384 und verschlüsselte ID-Tokens.
 | Skript | prüft |
 |---|---|
 | `tests/sso.php` | ID-Token (RS256/ES256, `iss`/`aud`/`exp`/`iat`/`nonce`, `alg`-Verwechslung, Schlüsselwechsel), Discovery und Secret-Probe, Einstellungen, Verknüpfung nur über `iss`+`sub` (auch Groß/Klein), Anfragen, automatische Konten, Gruppen → Rollen und Kunden, Prüfkette, Sitzung (auch Änderungen während des Wartens auf Authentik), nur SSO und Notzugang (auch Enddaten), Bestätigen (mit MFA-Pflicht; auch gescheitert zählt fürs Abmelden), Verwaltungsrechte (auch „PowerManagement aktualisieren“), Bremse, keine Geheimnisse, Kommandozeile, Wartung, `verbinden_ueber`/`ca_datei` mit echtem TLS, während eines Updates (nichts geschrieben, auch wenn das Update während des Wartens beginnt), Migration 017 nach der Sicherung und Zurückrollen, das Secret danach (eigene Instanz, OIDC-Attrappe) |
+| `tests/sso-authentik.php` | Einrichten über die API von Authentik: Token verschlüsselt und an die Adresse gebunden, Provider und Anwendung wie verlangt, eine ganze Anmeldung danach, Fehlerfälle ohne Reste (auch Update und Änderung während des Wartens – das neue Token geht nie an die alte Adresse –, Doppelklick, feste Pfadliste), Prüfen ergänzt den Grant-Typ (nicht während eines Updates), Gruppen als Vorschläge, Trennen löscht nur Eigenes (auch keine Anwendung mit Backchannel-Providern), keine Geheimnisse, über HTTP mit CSRF und Recht (eigene Instanz, OIDC-Attrappe mit API, zwei PHP-Server) |
 | `tests/sso-web.php` | im Browser-Ablauf: Anmeldung, `state` einmalig, Login-CSRF, HEAD verbraucht nichts, neue Sitzung, Abmelden mit `end_session`, Verbinden (erst das Kennwort), Anfrage, Einstellungsseite, nur SSO, Bestätigen für Kundenmodus und Token, Kundenzugang, während eines Updates (Hinweise, nichts geschrieben, Abmelden danach mit `prompt=login`, danach neu) (eigene Instanz, zwei PHP-Server) |
 | `tests/update.php` | `sso:*` als root abgelehnt (Wächter in `bin/power`), auch der Notausgang |
 | `tests/sitzung.php` | Rückruf, Start, „Prüfen“ und „Einschalten“ halten die Sitzung nicht, während sie auf den Anmeldedienst warten |
