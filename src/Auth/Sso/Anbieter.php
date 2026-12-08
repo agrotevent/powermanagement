@@ -361,6 +361,11 @@ final class Anbieter
                 default             => 'Das Client-Secret fehlt.',
             });
         }
+        // Eingerichtet über die API von Authentik: dort einen fehlenden Grant-Typ ergänzen (vor der
+        // Token-Probe – ohne ihn lehnt Authentik ab 2026.5 jede Anmeldung ab) und die Gruppen holen.
+        foreach (Authentik::nachpruefen() as $b) {
+            $b['ok'] ? $gut($b['text']) : $schlecht($b['text']);
+        }
 
         try {
             $d = self::discoveryHolen($aussteller);

@@ -7,6 +7,7 @@
  * und E-Mail einer Anfrage). Das Secret steht nie in der Seite.
  *
  * @var array<string,mixed> $zustand Einstellungen::zustand()
+ * @var array<string,mixed> $authentik Authentik::zustand() – ohne Token
  * @var list<array<string,mixed>> $zuordnungen Gruppe → Rolle
  * @var array{verfuegbar:bool,darf:bool,gruppen:list<array<string,mixed>>,waehlbar:list<array{id:int,name:string}>} $kunden Gruppe → Kunde
  * @var list<array{id:int,name:string,verwaltend:bool,waehlbar:bool,freigaben:int}> $rollen
@@ -51,6 +52,16 @@ $grundText = ['kein_konto' => 'noch kein Konto', 'name' => 'Benutzername vergebe
 $waehlbar = array_values(array_filter($rollen, static fn (array $r): bool => $r['waehlbar']));
 $kunden = ($kunden ?? null) ?: ['verfuegbar' => false, 'darf' => false, 'gruppen' => [], 'waehlbar' => []];
 $kundenAn = !empty($schalter['kunden']);
+$ak = ($authentik ?? null) ?: ['adresse' => '', 'vorschlag' => '', 'token' => 'fehlt', 'einrichtung' => null, 'gruppen' => [], 'gruppen_am' => null,
+    'slug' => 'powermanagement', 'anwendung' => 'PowerManagement'];
+$akEinrichtung = $ak['einrichtung'];
+$tokenText = [
+    'hinterlegt'     => ['ok', 'hinterlegt'],
+    'fehlt'          => ['', 'nicht eingetragen'],
+    'andere_adresse' => ['warn', 'gilt für eine andere Adresse – bitte neu eingeben'],
+    'unlesbar'       => ['bad', 'lässt sich nicht entschlüsseln (app.key geändert?) – bitte neu eingeben'],
+][(string) $ak['token']] ?? ['', 'nicht eingetragen'];
+$einrichtenMoeglich = $akEinrichtung === null && $ak['adresse'] !== '' && $ak['token'] === 'hinterlegt' && $z['app_url_fehler'] === null;
 $gruppenListe = static function (array $gruppen): string {
     if ($gruppen === []) {
         return '–';
@@ -158,6 +169,78 @@ $gruppenListe = static function (array $gruppen): string {
         </div>
     </div>
 
+    <div class="card" id="authentik">
+        <div class="card-head"><h2>In Authentik einrichten</h2></div>
+        <div class="card-body">
+            <p class="small">Mit einem API-Token legt PowerManagement in Authentik Provider und Anwendung an und trägt die Verbindung hier ein –
+                wie Rentalmanagement und Servermanager. Von Hand geht es weiter unter „Verbindung“.</p>
+            <?php if ($akEinrichtung !== null): ?>
+                <dl class="kv">
+                    <dt>Anwendung</dt><dd><code><?= View::e((string) $akEinrichtung['slug']) ?></code></dd>
+                    <dt>Provider</dt><dd>Nr. <?= (int) $akEinrichtung['provider'] ?></dd>
+                    <dt>bei</dt><dd><?= View::e((string) $akEinrichtung['adresse']) ?></dd>
+                    <dt>eingerichtet</dt><dd><?= (int) $akEinrichtung['am'] > 0 ? View::e(Zeit::anzeige(gmdate('c', (int) $akEinrichtung['am']))) : '–' ?></dd>
+                </dl>
+                <?php if (!$akEinrichtung['passt']): ?>
+                    <p class="notice warn">Die Verbindung unten ist seitdem von Hand geändert. „Trennen“ löscht trotzdem Anwendung und Provider dieser
+                        Einrichtung in Authentik und die Verbindung hier.</p>
+                <?php endif; ?>
+                <?php if (!$akEinrichtung['gleiche_adresse']): ?>
+                    <p class="notice warn">Eingetragen ist eine andere Adresse als die der Einrichtung – „Verbindung prüfen“ und „Trennen“ ändern in Authentik nichts.</p>
+                <?php endif; ?>
+            <?php endif; ?>
+            <form method="post" action="/system/sso/authentik">
+                <?= Csrf::field() ?>
+                <div class="field"><label for="ak-adresse">Adresse von Authentik</label>
+                    <input id="ak-adresse" name="adresse" type="url" inputmode="url" maxlength="255" autocomplete="off" spellcheck="false"
+                           value="<?= View::e((string) ($ak['adresse'] !== '' ? $ak['adresse'] : $ak['vorschlag'])) ?>" placeholder="https://auth.example.com">
+                    <div class="help">Die öffentliche Adresse, ohne Pfad – dieselbe, unter der sich die Browser anmelden. Ohne Hairpin-NAT gilt
+                        <code>sso.verbinden_ueber</code> aus config.php auch für die API.</div></div>
+                <div class="field"><label for="ak-token">API-Token <span class="badge <?= $tokenText[0] ?>"><?= View::e($tokenText[1]) ?></span></label>
+                    <input id="ak-token" name="token" type="password" autocomplete="new-password" maxlength="512"
+                           placeholder="<?= $ak['token'] === 'hinterlegt' ? 'hinterlegt – leer lassen zum Behalten' : '' ?>">
+                    <div class="help">In Authentik unter <em>Directory → Tokens and App passwords → Create</em>, Intent <em>API Token</em>, für einen
+                        Administrator (oder ein Dienstkonto mit den Rechten für Provider, Anwendungen, Flows, Property Mappings, Zertifikate und Gruppen).
+                        Leer = unverändert, „-“ = entfernen. Liegt verschlüsselt und gilt nur für diese Adresse. Für die Anmeldung selbst wird es nicht
+                        gebraucht und darf nach dem Einrichten weg; solange es da ist, ergänzt „Verbindung prüfen“ einen fehlenden Grant-Typ am Provider
+                        und holt die Gruppen als Vorschläge.</div></div>
+                <button class="btn" type="submit">Zugang speichern</button>
+            </form>
+            <?php if ($akEinrichtung === null): ?>
+                <form method="post" action="/system/sso/authentik/einrichten" class="mt" data-laeuft="richtet ein …"
+                      data-laeuft-hinweis="Legt in Authentik Provider und Anwendung an und prüft danach die Verbindung – das dauert bis zu einer Minute."
+                      <?php if ($z['aussteller'] !== '' || $z['client_id'] !== ''): ?>data-confirm="Die eingetragene Verbindung (Aussteller, Client-ID, Secret) wird durch die neue Anwendung in Authentik ersetzt<?= $z['aktiv'] ? '; die Anmeldung über SSO ist dabei kurz aus, laufende SSO-Sitzungen enden' : '' ?>. Weiter?"<?php endif; ?>>
+                    <?= Csrf::field() ?>
+                    <div class="field-row">
+                        <div class="field"><label for="ak-anwendung">Name der Anwendung</label>
+                            <input id="ak-anwendung" name="anwendung" maxlength="60" value="<?= View::e((string) $ak['anwendung']) ?>"></div>
+                        <div class="field"><label for="ak-slug">Slug</label>
+                            <input id="ak-slug" name="slug" maxlength="50" pattern="[a-z0-9][a-z0-9-]{1,49}" spellcheck="false" autocapitalize="off"
+                                   value="<?= View::e((string) $ak['slug']) ?>"></div>
+                    </div>
+                    <label class="check"><input type="checkbox" name="einschalten" value="1" checked> danach prüfen und einschalten</label>
+                    <p class="help">Legt in Authentik einen OAuth2/OpenID-Provider an (vertraulicher Client, Grant-Typ Authorization Code, nur die
+                        Rückruf-Adresse <?= $z['rueckruf'] !== '' ? '<code>' . View::e((string) $z['rueckruf']) . '</code>' : '' ?>, Signaturschlüssel,
+                        Scopes openid, email, profile, Subjekt „gehashte Benutzer-ID“) und die Anwendung – sie erscheint dann auch als Kachel im Portal
+                        von Authentik. Wer sich anmelden darf, regeln danach die Bindungen der Anwendung in Authentik (ohne Bindung: alle) oder hier die
+                        Pflichtgruppen.</p>
+                    <button class="btn btn-primary" type="submit"<?= $einrichtenMoeglich ? '' : ' disabled' ?>>In Authentik einrichten</button>
+                    <?php if (!$einrichtenMoeglich && $z['app_url_fehler'] === null): ?>
+                        <span class="small muted">erst Adresse und API-Token speichern</span>
+                    <?php endif; ?>
+                </form>
+            <?php else: ?>
+                <form method="post" action="/system/sso/authentik/trennen" class="mt" data-laeuft="trennt …"
+                      data-confirm="Trennen? Die Anmeldung über <?= View::e($name) ?> ist dann aus, laufende SSO-Sitzungen enden, Rollen aus Gruppen sind weg, Client-ID und Secret sind entfernt<?= $ak['token'] === 'hinterlegt' && $akEinrichtung['gleiche_adresse'] ? ', und in Authentik werden Anwendung und Provider dieser Einrichtung gelöscht' : '' ?>. Verknüpfte Konten und Zuordnungen bleiben.">
+                    <?= Csrf::field() ?>
+                    <button class="btn btn-ghost" type="submit">Trennen</button>
+                    <span class="small muted"><?= $ak['token'] === 'hinterlegt' && $akEinrichtung['gleiche_adresse'] ? 'löscht auch Anwendung und Provider in Authentik'
+                        : 'ohne API-Token: in Authentik bleibt alles, von Hand löschen' ?></span>
+                </form>
+            <?php endif; ?>
+        </div>
+    </div>
+
     <form method="post" action="/system/sso/verbindung" class="card" id="verbindung">
         <?= Csrf::field() ?>
         <div class="card-head"><h2>Verbindung</h2></div>
@@ -246,7 +329,7 @@ $gruppenListe = static function (array $gruppen): string {
                     <input type="hidden" name="art" value="rolle">
                     <div class="field-row">
                         <div class="field"><label for="sso-gruppe">Gruppe beim Anmeldedienst</label>
-                            <input id="sso-gruppe" name="gruppe" maxlength="150" required spellcheck="false" placeholder="pm-planung"></div>
+                            <input id="sso-gruppe" name="gruppe" maxlength="150" required spellcheck="false" placeholder="pm-planung"<?= $ak['gruppen'] !== [] ? ' list="sso-gruppen-vorschlag"' : '' ?>></div>
                         <div class="field"><label for="sso-rolle">Rolle</label>
                             <select id="sso-rolle" name="ziel_id" required>
                                 <option value="">Rolle wählen …</option>
@@ -318,7 +401,7 @@ $gruppenListe = static function (array $gruppen): string {
                         <input type="hidden" name="art" value="kunde">
                         <div class="field-row">
                             <div class="field"><label for="sso-kgruppe">Gruppe beim Anmeldedienst</label>
-                                <input id="sso-kgruppe" name="gruppe" maxlength="150" required spellcheck="false" autocapitalize="off" placeholder="pm-kunde-…"></div>
+                                <input id="sso-kgruppe" name="gruppe" maxlength="150" required spellcheck="false" autocapitalize="off" placeholder="pm-kunde-…"<?= $ak['gruppen'] !== [] ? ' list="sso-gruppen-vorschlag"' : '' ?>></div>
                             <div class="field"><label for="sso-kunde">Kunde</label>
                                 <select id="sso-kunde" name="ziel_id" required>
                                     <option value="">Kunde wählen …</option>
@@ -509,3 +592,8 @@ $gruppenListe = static function (array $gruppen): string {
     </div>
 </div>
 
+<?php if ($ak['gruppen'] !== []): ?>
+<datalist id="sso-gruppen-vorschlag">
+    <?php foreach ($ak['gruppen'] as $g): ?><option value="<?= View::e((string) $g) ?>"></option><?php endforeach; ?>
+</datalist>
+<?php endif; ?>

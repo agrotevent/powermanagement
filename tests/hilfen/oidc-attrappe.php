@@ -36,6 +36,20 @@ declare(strict_types=1);
  *   iss_param, kennung (steht in Codes und Access-Tokens – für die Suche nach Geheimnissen),
  *   verzoegerung (Sekunden, die jede Anfrage außer authorize wartet – ein träger Anmeldedienst;
  *   gewartet wird vor der Sperre des Zustands).
+ *
+ * Dazu die API von Authentik (/api/v3/, Bearer-Token aus apiToken(); ohne Token ist die API zu):
+ *   GET admin/version/, core/groups/ (seitenweise), flows/instances/?designation=…,
+ *   propertymappings/provider/scope/, crypto/certificatekeypairs/?has_key=true,
+ *   GET/DELETE core/applications/<slug>/, POST core/applications/,
+ *   POST providers/oauth2/, GET/PATCH/DELETE providers/oauth2/<pk>/.
+ * Eine Anwendung mit dem Slug der Attrappe („pm-test“) wird ihr Client: Client-ID, Secret,
+ * Rückruf- und Abmelde-Adressen kommen dann vom Provider dieser Anwendung, ohne Anwendung ist
+ * die Discovery 404. Fehlt am Provider der Grant-Typ authorization_code (ab 2026.5), endet
+ * authorize mit invalid_request. Abweichungen über steuern(): api_403, api_umleiten,
+ * api_nur_lesen (nur GET), api_ohne_schluessel, api_ohne_flow (authorization|invalidation),
+ * api_alt (kennt weder redirect_uri_type noch grant_types), api_ohne_secret,
+ * api_anwendung_fehler; gross = 'api' bläht die Antworten auf (gross_bytes, Vorgabe 70000).
+ * Das Protokoll nennt API-Anfragen als pfad „api:<METHODE> <pfad>“ mit token_ok – nie das Token.
  */
 final class OidcAttrappe
 {
@@ -94,6 +108,8 @@ final class OidcAttrappe
             'tokens'        => [],
             'protokoll'     => [],
             'versatz'       => 0,
+            'api'           => ['token' => null, 'naechste' => 1, 'provider' => [], 'anwendungen' => [],
+                'gruppen' => ['pm-personal', 'pm-planung', 'pm-technik']],
         ]);
         return $idp;
     }
@@ -170,6 +186,56 @@ final class OidcAttrappe
         return $this->lesen()['protokoll'];
     }
 
+    /** Das API-Token, das die API von Authentik annimmt (null: die API ist zu). */
+    public function apiToken(?string $token): void
+    {
+        $this->aendern(static function (array &$z) use ($token): void {
+            $z['api']['token'] = $token;
+        });
+    }
+
+    /** @param list<string> $gruppen die Gruppen in „Authentik“ */
+    public function apiGruppen(array $gruppen): void
+    {
+        $this->aendern(static function (array &$z) use ($gruppen): void {
+            $z['api']['gruppen'] = array_values($gruppen);
+        });
+    }
+
+    /** Der Zustand der API: provider (pk → Felder samt Secret), anwendungen (slug → Felder). */
+    public function api(): array
+    {
+        return $this->lesen()['api'];
+    }
+
+    /** Einen Provider „in Authentik“ ändern (etwa grant_types leeren, client_id tauschen); null entfernt ein Feld. */
+    public function apiProviderAendern(int $pk, array $felder): void
+    {
+        $this->aendern(function (array &$z) use ($pk, $felder): void {
+            if (!isset($z['api']['provider'][(string) $pk])) {
+                throw new RuntimeException('OidcAttrappe: kein Provider ' . $pk);
+            }
+            foreach ($felder as $k => $v) {
+                if ($v === null) {
+                    unset($z['api']['provider'][(string) $pk][$k]);
+                } else {
+                    $z['api']['provider'][(string) $pk][$k] = $v;
+                }
+            }
+            $this->clientAusAnwendung($z);
+        });
+    }
+
+    /** Eine Anwendung „in Authentik“ von Hand anlegen (ohne Prüfung). */
+    public function apiAnwendung(string $slug, ?int $provider, string $herausgeber = '', string $beschreibung = ''): void
+    {
+        $this->aendern(function (array &$z) use ($slug, $provider, $herausgeber, $beschreibung): void {
+            $z['api']['anwendungen'][$slug] = ['pk' => bin2hex(random_bytes(16)), 'slug' => $slug, 'name' => $slug, 'provider' => $provider,
+                'meta_launch_url' => '', 'meta_publisher' => $herausgeber, 'meta_description' => $beschreibung, 'policy_engine_mode' => 'any'];
+            $this->clientAusAnwendung($z);
+        });
+    }
+
     /**
      * Eine Anfrage beantworten.
      *
@@ -178,7 +244,7 @@ final class OidcAttrappe
      * @param array<string,string> $kopf
      * @return array{status:int, kopf:array<string,string>, rumpf:string}
      */
-    public function bearbeiten(string $methode, string $pfad, array $query, array $post, array $kopf): array
+    public function bearbeiten(string $methode, string $pfad, array $query, array $post, array $kopf, string $roh = ''): array
     {
         $methode = strtoupper($methode);
         $kopf = array_change_key_case($kopf, CASE_LOWER);
@@ -186,6 +252,9 @@ final class OidcAttrappe
         $warten = (float) ($this->lesen()['steuern']['verzoegerung'] ?? 0);
         if ($warten > 0 && $pfad !== $basis . 'authorize/') {
             usleep((int) ($warten * 1000000));
+        }
+        if (str_starts_with($pfad, '/api/v3/')) {
+            return $this->apiAnfrage($methode, substr($pfad, 8), $query, $kopf, $roh);
         }
         return match (true) {
             $pfad === $basis . self::SLUG . '/.well-known/openid-configuration' => $this->discovery(),
@@ -215,10 +284,11 @@ final class OidcAttrappe
             }
             parse_str((string) ($p['query'] ?? ''), $query);
             $post = [];
-            if (isset($optionen['rumpf'])) {
-                parse_str((string) $optionen['rumpf'], $post);
+            $roh = (string) ($optionen['rumpf'] ?? '');
+            if (isset($optionen['rumpf']) && !str_starts_with((string) ($p['path'] ?? ''), '/api/v3/')) {
+                parse_str($roh, $post);
             }
-            $a = $this->bearbeiten($methode, (string) ($p['path'] ?? '/'), $query, $post, (array) ($optionen['kopf'] ?? []));
+            $a = $this->bearbeiten($methode, (string) ($p['path'] ?? '/'), $query, $post, (array) ($optionen['kopf'] ?? []), $roh);
             $max = isset($optionen['max']) ? (int) $optionen['max'] : 0;
             if ($max > 0 && strlen($a['rumpf']) > $max) {
                 return ['ok' => false, 'status' => $a['status'], 'rumpf' => '', 'fehler' => 'Die Antwort ist zu groß – abgebrochen.', 'nummer' => 63];
@@ -395,6 +465,12 @@ final class OidcAttrappe
             if ($redirect === null || !in_array($redirect, $z['redirect_uris'], true)) {
                 $eintrag['fehler'] = 'redirect_uri';
                 return ['status' => 400, 'kopf' => ['Content-Type' => 'text/html'], 'rumpf' => '<h1>Redirect URI Error</h1>'];
+            }
+            // Authentik ab 2026.5: ein Provider erlaubt nur die angehakten Grant-Typen.
+            if (is_array($z['grant_types'] ?? null) && !in_array('authorization_code', $z['grant_types'], true)) {
+                $eintrag['fehler'] = 'grant_type';
+                $p = ['error' => 'invalid_request', 'error_description' => 'The request is otherwise malformed', 'state' => $q['state'] ?? ''];
+                return $this->umleitung($redirect . (str_contains($redirect, '?') ? '&' : '?') . http_build_query($p, '', '&', PHP_QUERY_RFC3986));
             }
             $zurueck = function (array $p) use ($redirect, $q, $s): array {
                 $p['state'] = $q['state'] ?? '';
@@ -623,11 +699,240 @@ final class OidcAttrappe
         return false;
     }
 
+    // ------------------------------------------------------------ API von Authentik
+
+    private const FLOWS = [
+        ['pk' => 'f0000000-0000-4000-8000-000000000001', 'slug' => 'default-provider-authorization-explicit-consent', 'designation' => 'authorization'],
+        ['pk' => 'f0000000-0000-4000-8000-000000000002', 'slug' => 'default-provider-authorization-implicit-consent', 'designation' => 'authorization'],
+        ['pk' => 'f0000000-0000-4000-8000-000000000003', 'slug' => 'default-invalidation-flow', 'designation' => 'invalidation'],
+        ['pk' => 'f0000000-0000-4000-8000-000000000004', 'slug' => 'default-provider-invalidation-flow', 'designation' => 'invalidation'],
+    ];
+    private const SCOPES = [
+        ['pk' => 's0000000-0000-4000-8000-000000000001', 'managed' => 'goauthentik.io/providers/oauth2/scope-email', 'scope_name' => 'email'],
+        ['pk' => 's0000000-0000-4000-8000-000000000002', 'managed' => 'goauthentik.io/providers/oauth2/scope-offline_access', 'scope_name' => 'offline_access'],
+        ['pk' => 's0000000-0000-4000-8000-000000000003', 'managed' => 'goauthentik.io/providers/oauth2/scope-openid', 'scope_name' => 'openid'],
+        ['pk' => 's0000000-0000-4000-8000-000000000004', 'managed' => null, 'scope_name' => 'eigenes'],
+        ['pk' => 's0000000-0000-4000-8000-000000000005', 'managed' => 'goauthentik.io/providers/oauth2/scope-profile', 'scope_name' => 'profile'],
+    ];
+    private const SCHLUESSEL_PK = ['k0000000-0000-4000-8000-000000000001' => 'eigenes Zertifikat', 'k0000000-0000-4000-8000-000000000002' => 'authentik Self-signed Certificate'];
+
+    private function apiAnfrage(string $methode, string $pfad, array $query, array $kopf, string $roh): array
+    {
+        $z = $this->lesen();
+        $s = $z['steuern'];
+        $token = $z['api']['token'];
+        $tokenOk = is_string($token) && hash_equals('Bearer ' . $token, (string) ($kopf['authorization'] ?? ''));
+        $this->protokollieren(['pfad' => 'api:' . $methode . ' ' . $pfad, 'methode' => $methode, 'token_ok' => $tokenOk]);
+        $fehler = fn (int $status, array $daten): array => $this->jsonAntwort($status, $daten, 'api');
+        if (!empty($s['api_umleiten'])) {
+            return $this->umleitung($z['basis'] . '/if/flow/default-authentication-flow/');
+        }
+        if (!$tokenOk || !empty($s['api_403'])) {
+            return $fehler(403, ['detail' => 'Authentication credentials were not provided.']);
+        }
+        if (!empty($s['api_nur_lesen']) && $methode !== 'GET') {
+            return $fehler(403, ['detail' => 'You do not have permission to perform this action.']);
+        }
+        $rumpf = $roh === '' ? [] : json_decode($roh, true);
+        if (!is_array($rumpf)) {
+            return $fehler(400, ['non_field_errors' => ['Invalid JSON']]);
+        }
+        $liste = function (array $alle) use ($query): array {
+            $seite = max(1, (int) ($query['page'] ?? 1));
+            $groesse = min(100, max(1, (int) ($query['page_size'] ?? 20)));
+            $teil = array_slice($alle, ($seite - 1) * $groesse, $groesse);
+            $weiter = $seite * $groesse < count($alle) ? $seite + 1 : 0;
+            $daten = ['pagination' => ['next' => $weiter, 'previous' => $seite > 1 ? $seite - 1 : 0, 'count' => count($alle), 'current' => $seite,
+                'total_pages' => max(1, (int) ceil(count($alle) / $groesse))], 'results' => array_values($teil)];
+            return $this->jsonAntwort(200, $daten, 'api');
+        };
+        if ($methode === 'GET' && $pfad === 'admin/version/') {
+            return $this->jsonAntwort(200, ['version_current' => '2026.5.1', 'version_latest' => '2026.5.1'], 'api');
+        }
+        if ($methode === 'GET' && $pfad === 'core/groups/') {
+            return $liste(array_map(static fn (string $g): array => ['pk' => hash('md5', $g), 'name' => $g], $z['api']['gruppen']));
+        }
+        if ($methode === 'GET' && $pfad === 'flows/instances/') {
+            $ohne = $s['api_ohne_flow'] ?? null;
+            return $liste(array_values(array_filter(self::FLOWS, static fn (array $f): bool
+                => (!isset($query['designation']) || $f['designation'] === $query['designation']) && $f['designation'] !== $ohne)));
+        }
+        if ($methode === 'GET' && $pfad === 'propertymappings/provider/scope/') {
+            return $liste(self::SCOPES);
+        }
+        if ($methode === 'GET' && $pfad === 'crypto/certificatekeypairs/') {
+            return $liste(!empty($s['api_ohne_schluessel']) ? [] : array_map(static fn (string $pk, string $name): array
+                => ['pk' => $pk, 'name' => $name], array_keys(self::SCHLUESSEL_PK), self::SCHLUESSEL_PK));
+        }
+        if (preg_match('#^core/applications/([^/]+)/$#', $pfad, $m) === 1) {
+            $slug = $m[1];
+            if (!isset($z['api']['anwendungen'][$slug])) {
+                return $fehler(404, ['detail' => 'No Application matches the given query.']);
+            }
+            if ($methode === 'GET') {
+                return $this->jsonAntwort(200, $z['api']['anwendungen'][$slug], 'api');
+            }
+            if ($methode === 'DELETE') {
+                $this->aendern(function (array &$z) use ($slug): void {
+                    unset($z['api']['anwendungen'][$slug]);
+                    $this->clientAusAnwendung($z);
+                });
+                return ['status' => 204, 'kopf' => [], 'rumpf' => ''];
+            }
+        }
+        if ($methode === 'POST' && $pfad === 'core/applications/') {
+            if (!empty($s['api_anwendung_fehler'])) {
+                return $fehler(400, ['meta_launch_url' => ['Enter a valid URL.']]);
+            }
+            $slug = $rumpf['slug'] ?? null;
+            if (!is_string($slug) || preg_match('/^[-a-zA-Z0-9_]+$/', $slug) !== 1
+                || in_array($slug, ['authorize', 'token', 'device', 'userinfo', 'introspect', 'revoke'], true)) {
+                return $fehler(400, ['slug' => ['Enter a valid slug.']]);
+            }
+            if (isset($z['api']['anwendungen'][$slug])) {
+                return $fehler(400, ['slug' => ['Application with this slug already exists.']]);
+            }
+            $prov = $rumpf['provider'] ?? null;
+            if ($prov !== null && (!is_int($prov) || !isset($z['api']['provider'][(string) $prov]))) {
+                return $fehler(400, ['provider' => ['Invalid pk - object does not exist.']]);
+            }
+            foreach ($z['api']['anwendungen'] as $a) {
+                if ($prov !== null && $a['provider'] === $prov) {
+                    return $fehler(400, ['provider' => ['Application with this provider already exists.']]);
+                }
+            }
+            $neu = ['pk' => bin2hex(random_bytes(16)), 'slug' => $slug, 'name' => (string) ($rumpf['name'] ?? ''), 'provider' => $prov,
+                'meta_launch_url' => (string) ($rumpf['meta_launch_url'] ?? ''), 'meta_publisher' => (string) ($rumpf['meta_publisher'] ?? ''),
+                'meta_description' => (string) ($rumpf['meta_description'] ?? ''), 'policy_engine_mode' => (string) ($rumpf['policy_engine_mode'] ?? 'any')];
+            $this->aendern(function (array &$z) use ($slug, $neu): void {
+                $z['api']['anwendungen'][$slug] = $neu;
+                $this->clientAusAnwendung($z);
+            });
+            return $this->jsonAntwort(201, $neu, 'api');
+        }
+        if ($methode === 'POST' && $pfad === 'providers/oauth2/') {
+            $alt = !empty($s['api_alt']);
+            $pflicht = ['name', 'authorization_flow'] + ($alt ? [] : [2 => 'invalidation_flow']);
+            $fehlend = array_values(array_filter($pflicht, static fn (string $f): bool => !is_string($rumpf[$f] ?? null) || $rumpf[$f] === ''));
+            if ($fehlend !== []) {
+                return $fehler(400, array_fill_keys($fehlend, ['This field is required.']));
+            }
+            foreach ($z['api']['provider'] as $p) {
+                if ($p['name'] === $rumpf['name']) {
+                    return $fehler(400, ['name' => ['provider with this name already exists.']]);
+                }
+            }
+            $uris = [];
+            foreach ((array) ($rumpf['redirect_uris'] ?? []) as $u) {
+                if (!is_array($u) || !in_array($u['matching_mode'] ?? null, ['strict', 'regex'], true) || !is_string($u['url'] ?? null)) {
+                    return $fehler(400, ['redirect_uris' => ['Invalid redirect URI']]);
+                }
+                $typ = $u['redirect_uri_type'] ?? 'authorization';
+                if (!$alt && !in_array($typ, ['authorization', 'logout'], true)) {
+                    return $fehler(400, ['redirect_uris' => [['redirect_uri_type' => ['"' . (string) $typ . '" is not a valid choice.']]]]);
+                }
+                $uris[] = $alt ? ['matching_mode' => $u['matching_mode'], 'url' => $u['url']]
+                    : ['matching_mode' => $u['matching_mode'], 'url' => $u['url'], 'redirect_uri_type' => $typ];
+            }
+            $grants = $rumpf['grant_types'] ?? [];
+            if (!$alt && (!is_array($grants) || array_diff($grants, ['authorization_code', 'implicit', 'hybrid', 'refresh_token', 'client_credentials', 'password']) !== [])) {
+                return $fehler(400, ['grant_types' => ['Invalid grant type']]);
+            }
+            $neu = null;
+            $this->aendern(function (array &$z) use ($rumpf, $uris, $grants, $alt, $s, &$neu): void {
+                $pk = (int) $z['api']['naechste'];
+                $z['api']['naechste'] = $pk + 1;
+                $neu = ['pk' => $pk, 'name' => $rumpf['name'], 'authorization_flow' => $rumpf['authorization_flow'],
+                    'invalidation_flow' => $rumpf['invalidation_flow'] ?? null, 'client_type' => (string) ($rumpf['client_type'] ?? 'confidential'),
+                    'client_id' => bin2hex(random_bytes(20)), 'client_secret' => 'Se%41cr+et:/~' . bin2hex(random_bytes(40)),
+                    'redirect_uris' => $uris, 'property_mappings' => array_values((array) ($rumpf['property_mappings'] ?? [])),
+                    'signing_key' => $rumpf['signing_key'] ?? null, 'sub_mode' => (string) ($rumpf['sub_mode'] ?? 'hashed_user_id'),
+                    'issuer_mode' => (string) ($rumpf['issuer_mode'] ?? 'per_provider'),
+                    'include_claims_in_id_token' => (bool) ($rumpf['include_claims_in_id_token'] ?? true),
+                    'access_code_validity' => (string) ($rumpf['access_code_validity'] ?? 'minutes=1')];
+                if (!$alt) {
+                    $neu['grant_types'] = array_values($grants);
+                }
+                $z['api']['provider'][(string) $pk] = $neu;
+                if (!empty($s['api_ohne_secret'])) {
+                    unset($neu['client_secret']);
+                }
+            });
+            return $this->jsonAntwort(201, (array) $neu, 'api');
+        }
+        if (preg_match('#^providers/oauth2/(\d+)/$#', $pfad, $m) === 1) {
+            $pk = $m[1];
+            if (!isset($z['api']['provider'][$pk])) {
+                return $fehler(404, ['detail' => 'No OAuth2 Provider matches the given query.']);
+            }
+            if ($methode === 'GET') {
+                return $this->jsonAntwort(200, $z['api']['provider'][$pk], 'api');
+            }
+            if ($methode === 'PATCH') {
+                $p = null;
+                $this->aendern(function (array &$z) use ($pk, $rumpf, &$p): void {
+                    foreach (['grant_types', 'redirect_uris', 'name'] as $f) {
+                        if (array_key_exists($f, $rumpf) && ($f !== 'grant_types' || array_key_exists('grant_types', $z['api']['provider'][$pk]))) {
+                            $z['api']['provider'][$pk][$f] = $rumpf[$f];
+                        }
+                    }
+                    $this->clientAusAnwendung($z);
+                    $p = $z['api']['provider'][$pk];
+                });
+                return $this->jsonAntwort(200, (array) $p, 'api');
+            }
+            if ($methode === 'DELETE') {
+                $this->aendern(function (array &$z) use ($pk): void {
+                    unset($z['api']['provider'][$pk]);
+                    foreach ($z['api']['anwendungen'] as $slug => $a) {
+                        if ($a['provider'] === (int) $pk) {
+                            $z['api']['anwendungen'][$slug]['provider'] = null;
+                        }
+                    }
+                    $this->clientAusAnwendung($z);
+                });
+                return ['status' => 204, 'kopf' => [], 'rumpf' => ''];
+            }
+        }
+        return $fehler(405, ['detail' => 'Method "' . $methode . '" not allowed.']);
+    }
+
+    /**
+     * Die Anwendung mit dem Slug der Attrappe bestimmt den Client (Client-ID,
+     * Secret, Rückruf- und Abmelde-Adressen, Grant-Typen) – sobald es über
+     * die API je eine gab. Ohne sie (oder ohne Provider) ist die Discovery 404.
+     */
+    private function clientAusAnwendung(array &$z): void
+    {
+        $a = $z['api']['anwendungen'][self::SLUG] ?? null;
+        $p = is_array($a) && $a['provider'] !== null ? ($z['api']['provider'][(string) $a['provider']] ?? null) : null;
+        if (!is_array($p)) {
+            if (is_array($a) || ($z['api']['client_aus_api'] ?? false)) {
+                $z['steuern']['discovery_404'] = true;
+                $z['client'] = ['id' => 'geloescht-' . bin2hex(random_bytes(4)), 'secret' => bin2hex(random_bytes(20))];
+            }
+            return;
+        }
+        $z['api']['client_aus_api'] = true;
+        unset($z['steuern']['discovery_404']);
+        $z['client'] = ['id' => $p['client_id'], 'secret' => $p['client_secret']];
+        $z['redirect_uris'] = [];
+        $z['logout_uris'] = [];
+        foreach ($p['redirect_uris'] as $u) {
+            if (($u['redirect_uri_type'] ?? 'authorization') === 'logout') {
+                $z['logout_uris'][] = $u['url'];
+            } else {
+                $z['redirect_uris'][] = $u['url'];
+            }
+        }
+        $z['grant_types'] = $p['grant_types'] ?? null;
+    }
+
     private function jsonAntwort(int $status, array $daten, string $endpunkt): array
     {
         $s = $this->lesen()['steuern'];
         if ($this->trifft($s['gross'] ?? null, $endpunkt)) {
-            $daten['fuellung'] = str_repeat('x', 70000);
+            $daten['fuellung'] = str_repeat('x', (int) ($s['gross_bytes'] ?? 70000));
         }
         return ['status' => $status, 'kopf' => ['Content-Type' => 'application/json', 'Cache-Control' => 'no-store'], 'rumpf' => self::json($daten)];
     }
@@ -710,7 +1015,7 @@ if (PHP_SAPI === 'cli-server' && is_string(getenv('OIDC_ATTRAPPE')) && getenv('O
     $idp = OidcAttrappe::laden((string) getenv('OIDC_ATTRAPPE'));
     $kopf = function_exists('getallheaders') ? (getallheaders() ?: []) : [];
     $antwort = $idp->bearbeiten((string) $_SERVER['REQUEST_METHOD'], (string) parse_url((string) $_SERVER['REQUEST_URI'], PHP_URL_PATH),
-        $_GET, $_POST, $kopf);
+        $_GET, $_POST, $kopf, (string) file_get_contents('php://input'));
     http_response_code($antwort['status']);
     foreach ($antwort['kopf'] as $name => $wert) {
         header($name . ': ' . $wert);

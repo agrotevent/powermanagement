@@ -61,6 +61,8 @@ final class Settings
     public const GEHEIM_EVENTWORX_TOKEN = 'eventworx.token_enc';
     /** Client-Secret der Anmeldung über SSO – gilt nur für `sso.secret_fuer` (App\Auth\Sso\Einstellungen). */
     public const GEHEIM_SSO_SECRET = 'sso.client_secret_enc';
+    /** API-Token für Authentik (App\Auth\Sso\Authentik: Einrichten, Prüfen, Trennen) – gilt nur für `sso.authentik_adresse`. */
+    public const GEHEIM_AUTHENTIK_TOKEN = 'sso.authentik_token_enc';
 
     /**
      * Geheimnis → Schlüssel seiner Bindung. put() schreibt sie beim Setzen,
@@ -73,6 +75,7 @@ final class Settings
         self::GEHEIM_INFLUX_KENNWORT => 'influx.password_fuer',
         self::GEHEIM_MQTT_KENNWORT   => 'mqtt.password_fuer',
         self::GEHEIM_REPO_TOKEN      => 'inventory.token_fuer',
+        self::GEHEIM_AUTHENTIK_TOKEN => 'sso.authentik_token_fuer',
     ];
 
     /**
@@ -89,6 +92,7 @@ final class Settings
         self::GEHEIM_INFLUX_KENNWORT => ['influx.url', 'influx.username'],
         self::GEHEIM_MQTT_KENNWORT   => ['mqtt.host', 'mqtt.port', 'mqtt.username'],
         self::GEHEIM_REPO_TOKEN      => ['inventory.repo_url'],
+        self::GEHEIM_AUTHENTIK_TOKEN => ['sso.authentik_adresse'],
     ];
 
     /** Dieselben Vorgaben wie in Influx::url() und Mqtt::ausKonfiguration(). */
@@ -99,6 +103,7 @@ final class Settings
         'mqtt.port'          => '1883',
         'mqtt.username'      => '',
         'inventory.repo_url' => '',
+        'sso.authentik_adresse' => '',
     ];
 
     private static ?array $cache = null;
@@ -338,6 +343,7 @@ final class Settings
             self::GEHEIM_INFLUX_KENNWORT => self::adresse($w['influx.url']) . ' ' . $w['influx.username'],
             self::GEHEIM_MQTT_KENNWORT   => 'mqtt://' . strtolower($w['mqtt.host']) . ':' . (int) $w['mqtt.port'] . ' ' . $w['mqtt.username'],
             self::GEHEIM_REPO_TOKEN      => \App\Services\LocationSync::server($w['inventory.repo_url']),
+            self::GEHEIM_AUTHENTIK_TOKEN => $w['sso.authentik_adresse'] === '' ? '' : self::adresse($w['sso.authentik_adresse']),
             default                      => '',
         };
     }
