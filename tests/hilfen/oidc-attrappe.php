@@ -38,8 +38,9 @@ declare(strict_types=1);
  *   gewartet wird vor der Sperre des Zustands).
  *
  * Dazu die API von Authentik (/api/v3/, Bearer-Token aus apiToken(); ohne Token ist die API zu):
- *   GET admin/version/, core/groups/ (seitenweise), flows/instances/?designation=…,
- *   propertymappings/provider/scope/, crypto/certificatekeypairs/?has_key=true,
+ *   GET admin/version/, core/groups/ (seitenweise, je Gruppe die Nummern der Mitglieder),
+ *   flows/instances/?designation=…, propertymappings/provider/scope/,
+ *   crypto/certificatekeypairs/?has_key=true, providers/oauth2/?name=…,
  *   GET/DELETE core/applications/<slug>/, POST core/applications/,
  *   POST providers/oauth2/, GET/PATCH/DELETE providers/oauth2/<pk>/.
  * Eine Anwendung mit dem Slug der Attrappe („pm-test“) wird ihr Client: Client-ID, Secret,
@@ -226,11 +227,22 @@ final class OidcAttrappe
         });
     }
 
+    /** Felder einer Anwendung „in Authentik“ ändern (etwa backchannel_providers). */
+    public function apiAnwendungAendern(string $slug, array $felder): void
+    {
+        $this->aendern(function (array &$z) use ($slug, $felder): void {
+            foreach ($felder as $k => $v) {
+                $z['api']['anwendungen'][$slug][$k] = $v;
+            }
+            $this->clientAusAnwendung($z);
+        });
+    }
+
     /** Eine Anwendung „in Authentik“ von Hand anlegen (ohne Prüfung). */
     public function apiAnwendung(string $slug, ?int $provider, string $herausgeber = '', string $beschreibung = ''): void
     {
         $this->aendern(function (array &$z) use ($slug, $provider, $herausgeber, $beschreibung): void {
-            $z['api']['anwendungen'][$slug] = ['pk' => bin2hex(random_bytes(16)), 'slug' => $slug, 'name' => $slug, 'provider' => $provider,
+            $z['api']['anwendungen'][$slug] = ['pk' => bin2hex(random_bytes(16)), 'slug' => $slug, 'name' => $slug, 'provider' => $provider, 'backchannel_providers' => [],
                 'meta_launch_url' => '', 'meta_publisher' => $herausgeber, 'meta_description' => $beschreibung, 'policy_engine_mode' => 'any'];
             $this->clientAusAnwendung($z);
         });
@@ -750,7 +762,12 @@ final class OidcAttrappe
             return $this->jsonAntwort(200, ['version_current' => '2026.5.1', 'version_latest' => '2026.5.1'], 'api');
         }
         if ($methode === 'GET' && $pfad === 'core/groups/') {
-            return $liste(array_map(static fn (string $g): array => ['pk' => hash('md5', $g), 'name' => $g], $z['api']['gruppen']));
+            // Wie Authentik: auch mit include_users=false die Nummern aller Mitglieder.
+            return $liste(array_map(static fn (string $g): array => ['pk' => hash('md5', $g), 'name' => $g, 'users' => range(1, 40)], $z['api']['gruppen']));
+        }
+        if ($methode === 'GET' && $pfad === 'providers/oauth2/') {
+            return $liste(array_values(array_filter($z['api']['provider'], static fn (array $p): bool
+                => !isset($query['name']) || $p['name'] === $query['name'])));
         }
         if ($methode === 'GET' && $pfad === 'flows/instances/') {
             $ohne = $s['api_ohne_flow'] ?? null;
@@ -801,7 +818,7 @@ final class OidcAttrappe
                     return $fehler(400, ['provider' => ['Application with this provider already exists.']]);
                 }
             }
-            $neu = ['pk' => bin2hex(random_bytes(16)), 'slug' => $slug, 'name' => (string) ($rumpf['name'] ?? ''), 'provider' => $prov,
+            $neu = ['pk' => bin2hex(random_bytes(16)), 'slug' => $slug, 'name' => (string) ($rumpf['name'] ?? ''), 'provider' => $prov, 'backchannel_providers' => [],
                 'meta_launch_url' => (string) ($rumpf['meta_launch_url'] ?? ''), 'meta_publisher' => (string) ($rumpf['meta_publisher'] ?? ''),
                 'meta_description' => (string) ($rumpf['meta_description'] ?? ''), 'policy_engine_mode' => (string) ($rumpf['policy_engine_mode'] ?? 'any')];
             $this->aendern(function (array &$z) use ($slug, $neu): void {

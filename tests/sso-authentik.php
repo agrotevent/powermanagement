@@ -22,13 +22,20 @@ declare(strict_types=1);
  *    403, Umleitung, ohne Secret, Anwendung abgelehnt (Provider wieder weg,
  *    nur Feldname, kein Rumpf), älteres Authentik (nur die Rückruf-Adresse),
  *    Update während des Wartens, Verbindung während des Wartens geändert,
- *    Sperre gegen den Doppelklick, nur Pfade aus der festen Liste, Frist
- *    der ganzen Web-Anfrage (Anfragezeit).
+ *    Adresse und Token während des Wartens geändert (das neue Token geht
+ *    nie an die alte Adresse), Provider-Name schon vergeben, keine Antwort
+ *    beim Anlegen, Sperre gegen den Doppelklick (keine Sperrdatei bleibt),
+ *    nur Pfade aus der festen Liste und nur an die eingetragene Adresse,
+ *    Frist der ganzen Web-Anfrage (Anfragezeit).
  * D. Prüfen: fehlender Grant ergänzt (Audit), abgelehnt → ✗, ohne Token und
- *    fremder Provider nur Hinweis, Gruppen seitenweise, gekürzt, gefiltert.
+ *    fremder Provider nur Hinweis, während eines Updates und bei von Hand
+ *    geänderter Verbindung nichts in Authentik, Gruppen in Seiten zu 20,
+ *    gekürzt, gefiltert.
  * E. Trennen: SSO aus, Client-ID/Secret/Einrichtung weg, in Authentik nur
- *    Eigenes gelöscht (andere Client-ID, fremde Anwendung, Lesezeichen),
- *    ohne Token nur hier, API-Fehler → nichts, Update → nichts hier,
+ *    Eigenes gelöscht (andere Client-ID, fremde Anwendung, Lesezeichen,
+ *    Anwendung ohne Provider mit fremdem Herausgeber, Backchannel-Provider),
+ *    Meldung und Audit sagen, was wirklich gelöscht ist, ohne Token nur
+ *    hier, API-Fehler → nichts, Update beim Löschen → nichts hier,
  *    Verknüpfungen und Zuordnungen bleiben.
  * F. Keine Geheimnisse (API-Token, Client-Secret) in Log, Audit, Zustand,
  *    Protokoll der Attrappe.
@@ -263,13 +270,39 @@ $idp->apiProviderAendern($pk, ['client_id' => 'fremd-' . $kennung, 'grant_types'
 $p = Anbieter::pruefen();
 pruefe(str_contains(implode("\n", array_column($p['befunde'], 'text')), 'gehört nicht zu dieser Einrichtung') && ($idp->api()['provider'][(string) $pk]['grant_types'] ?? null) === [],
     'D.4: andere Client-ID am Provider → Hinweis, nichts geändert');
-$idp->apiProviderAendern($pk, ['client_id' => $echteId, 'grant_types' => ['authorization_code']]);
+$idp->apiProviderAendern($pk, ['client_id' => $echteId, 'grant_types' => []]);
+// D.6 Während eines Updates: nichts in Authentik geändert, keine Gruppen gemerkt, nur ein Hinweis (auch in bin/power pruefen).
+$updD = (string) Config::get('update.verzeichnis');
+@mkdir($updD . '/ist', 0700, true);
+file_put_contents($updD . '/ist/wartung', UpdateService::KOPF_WARTUNG . "\nseit " . time() . "\nkennung -\n");
+UpdateService::vergessen();
+$n = $apiAnfragen();
+$gruppenVorher = Settings::get(Authentik::GRUPPEN_AM);
+$p = Anbieter::pruefen();
+@unlink($updD . '/ist/wartung');
+UpdateService::vergessen();
+pruefe(str_contains(implode("\n", array_column($p['befunde'], 'text')), 'Während eines Updates') && $apiAnfragen() === $n
+    && ($idp->api()['provider'][(string) $pk]['grant_types'] ?? null) === [] && Settings::get(Authentik::GRUPPEN_AM) === $gruppenVorher,
+    'D.6: während eines Updates keine Anfrage an die API, Grant-Typ nicht ergänzt, Gruppen nicht gemerkt');
+// D.7 Die Verbindung ist von Hand auf einen anderen Provider umgestellt → dessen Einrichtung geht diese nichts an.
+$clientJetzt = Einstellungen::clientId();
+Settings::put(Einstellungen::CLIENT_ID, 'von-hand-' . $kennung);
+$n = $apiAnfragen();
+$p = Anbieter::pruefen();
+pruefe(str_contains(implode("\n", array_column($p['befunde'], 'text')), 'von Hand geändert') && $apiAnfragen() === $n
+    && ($idp->api()['provider'][(string) $pk]['grant_types'] ?? null) === [], 'D.7: Verbindung von Hand geändert → am Provider der Einrichtung nichts geprüft oder geändert');
+Settings::put(Einstellungen::CLIENT_ID, $clientJetzt);
+Anbieter::pruefen();
+gleich($idp->api()['provider'][(string) $pk]['grant_types'] ?? null, ['authorization_code'], 'D.7: danach wieder ergänzt');
 $viele = [];
 for ($i = 0; $i < 150; $i++) {
     $viele[] = sprintf('gruppe-%03d', 149 - $i);
 }
 $idp->apiGruppen(array_merge($viele, ["mit\nsteuerzeichen", str_repeat('l', 151), 'Zeta']));
+$vorherGruppen = count(array_filter($idp->protokoll(), static fn (array $e): bool => $e['pfad'] === 'api:GET core/groups/'));
 Anbieter::pruefen();
+gleich(count(array_filter($idp->protokoll(), static fn (array $e): bool => $e['pfad'] === 'api:GET core/groups/')) - $vorherGruppen, 8,
+    'D.5: Gruppen in Seiten zu 20 (Authentik nennt je Gruppe alle Mitglieder) – 153 Gruppen, 8 Seiten');
 $g = Authentik::gruppen();
 pruefe(count($g) === 151 && $g[0] === 'gruppe-000' && $g[149] === 'gruppe-149' && end($g) === 'Zeta' && !in_array("mit\nsteuerzeichen", $g, true),
     'D.5: Gruppen über zwei Seiten, sortiert ohne Groß/Klein, Steuerzeichen und über 150 Zeichen übergangen');
@@ -323,7 +356,8 @@ $fremd = max(array_map('intval', array_keys($idp->api()['provider'])));
 $idp->bearbeiten('DELETE', '/api/v3/core/applications/pm-test/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);
 $idp->apiAnwendung('pm-test', $fremd);
 $r = Authentik::trennen();
-pruefe($r['ok'] && str_contains($r['message'], 'nur den Provider') && !isset($idp->api()['provider'][(string) $e['provider']])
+pruefe($r['ok'] && str_contains($r['message'], 'den Provider in Authentik gelöscht') && str_contains($r['message'], 'hängt an einem anderen Provider')
+    && !str_contains($r['message'], 'Anwendung und Provider in Authentik gelöscht') && !isset($idp->api()['provider'][(string) $e['provider']])
     && isset($idp->api()['provider'][(string) $fremd]) && ($idp->api()['anwendungen']['pm-test']['provider'] ?? null) === $fremd,
     'E.5: Anwendung an einem fremden Provider → nur der eigene Provider gelöscht, die Anwendung bleibt');
 $idp->bearbeiten('DELETE', '/api/v3/core/applications/pm-test/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);
@@ -341,8 +375,8 @@ $idp->bearbeiten('DELETE', '/api/v3/providers/oauth2/' . $e['provider'] . '/', [
 $idp->bearbeiten('DELETE', '/api/v3/core/applications/pm-test/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);
 $idp->apiAnwendung('pm-test', null, 'Jemand', 'Lesezeichen von Hand');
 $r = Authentik::trennen();
-pruefe($r['ok'] && !empty($r['warnung']) && str_contains($r['message'], 'nichts gelöscht') && isset($idp->api()['anwendungen']['pm-test']) && Authentik::einrichtung() === null,
-    'E.6: … ein Lesezeichen von Hand (anderer Herausgeber) bleibt, mit Hinweis; hier getrennt');
+pruefe($r['ok'] && !empty($r['warnung']) && str_contains($r['message'], 'nichts gelöscht') && !str_contains($r['message'], 'in Authentik gelöscht')
+    && isset($idp->api()['anwendungen']['pm-test']) && Authentik::einrichtung() === null, 'E.6: … ein Lesezeichen von Hand (anderer Herausgeber) bleibt, mit Hinweis; hier getrennt');
 $idp->bearbeiten('DELETE', '/api/v3/core/applications/pm-test/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);
 
 // E.7 Dieselbe Nummer mit einer anderen Client-ID (neues Authentik?) → dort gar nichts.
@@ -351,10 +385,55 @@ $e = (array) Authentik::einrichtung();
 $idp->apiProviderAendern((int) $e['provider'], ['client_id' => 'andere-' . $kennung]);
 $r = Authentik::trennen();
 pruefe($r['ok'] && !empty($r['warnung']) && isset($idp->api()['provider'][(string) $e['provider']]) && isset($idp->api()['anwendungen']['pm-test'])
-    && Authentik::einrichtung() === null, 'E.7: andere Client-ID → in Authentik weder Provider noch Anwendung gelöscht, hier getrennt');
+    && Authentik::einrichtung() === null && !str_contains($r['message'], 'in Authentik gelöscht')
+    && str_contains((string) Database::scalar("SELECT details FROM audit_log WHERE action = 'einstellungen.sso' ORDER BY id DESC LIMIT 1"), '"dort_geloescht":[]'),
+    'E.7: andere Client-ID → in Authentik weder Provider noch Anwendung gelöscht (Meldung und Audit sagen es), hier getrennt');
 $idp->bearbeiten('DELETE', '/api/v3/core/applications/pm-test/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);
 $idp->bearbeiten('DELETE', '/api/v3/providers/oauth2/' . $e['provider'] . '/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);
 gleich($dort(), [[], []], 'E.7: aufgeräumt');
+
+// E.8 Der eigene Provider steht noch, die Anwendung mit dem Slug hat keinen Provider und einen anderen Herausgeber → nur der Provider.
+pruefe(Authentik::einrichten('pm-test', 'PowerManagement')['ok'], 'E.8: eingerichtet');
+$e = (array) Authentik::einrichtung();
+$idp->bearbeiten('DELETE', '/api/v3/core/applications/pm-test/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);
+$idp->apiAnwendung('pm-test', null, 'IT-Abteilung', 'Lesezeichen');
+$r = Authentik::trennen();
+pruefe($r['ok'] && isset($idp->api()['anwendungen']['pm-test']) && !isset($idp->api()['provider'][(string) $e['provider']])
+    && str_contains($r['message'], 'den Provider in Authentik gelöscht') && str_contains($r['message'], 'keinen Provider'),
+    'E.8: eigener Provider da, Anwendung ohne Provider mit fremdem Herausgeber → nur der Provider gelöscht, die Anwendung bleibt');
+$idp->bearbeiten('DELETE', '/api/v3/core/applications/pm-test/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);
+
+// E.9 Backchannel-Provider an der Anwendung: Authentik löschte sie mit → die Anwendung bleibt.
+pruefe(Authentik::einrichten('pm-test', 'PowerManagement')['ok'], 'E.9: eingerichtet');
+$e = (array) Authentik::einrichtung();
+$idp->apiAnwendungAendern('pm-test', ['backchannel_providers' => [99]]);
+$r = Authentik::trennen();
+pruefe($r['ok'] && isset($idp->api()['anwendungen']['pm-test']) && !isset($idp->api()['provider'][(string) $e['provider']])
+    && str_contains($r['message'], 'Backchannel'), 'E.9: Backchannel-Provider an der Anwendung → nur der eigene Provider gelöscht, die Anwendung bleibt, mit Hinweis');
+$idp->bearbeiten('DELETE', '/api/v3/core/applications/pm-test/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);
+
+// E.10 Trennen, während ein Update beginnt: dort gelöscht, hier nichts – danach geht es.
+pruefe(Authentik::einrichten('pm-test', 'PowerManagement')['ok'], 'E.10: eingerichtet');
+$updE = (string) Config::get('update.verzeichnis');
+@mkdir($updE . '/ist', 0700, true);
+$durchE = $idp->http();
+Http::$attrappe = static function (string $m, string $u, array $o = []) use ($durchE, $updE): array {
+    if ($m === 'DELETE' && str_contains((string) parse_url($u, PHP_URL_PATH), '/providers/oauth2/')) {
+        file_put_contents($updE . '/ist/wartung', UpdateService::KOPF_WARTUNG . "\nseit " . time() . "\nkennung -\n");
+        UpdateService::vergessen();
+    }
+    return $durchE($m, $u, $o);
+};
+$vorher = $hier();
+$r = Authentik::trennen();
+Http::$attrappe = $durchE;
+@unlink($updE . '/ist/wartung');
+UpdateService::vergessen();
+pruefe(!$r['ok'] && !empty($r['wartung']) && $hier() === $vorher && $dort() === [[], []] && str_contains($r['message'], 'Anwendung und Provider in Authentik gelöscht'),
+    'E.10: Update beginnt beim Löschen → dort gelöscht, hier nichts geändert, „wartung“');
+$r = Authentik::trennen();
+pruefe($r['ok'] && Authentik::einrichtung() === null && Einstellungen::clientId() === '' && !str_contains($r['message'], 'in Authentik gelöscht'),
+    'E.10: danach noch einmal → hier getrennt (dort war schon alles weg)');
 
 // ================================================================ C. Fehlerfälle ohne Reste
 $hierLeer = $hier();
@@ -374,8 +453,28 @@ $scheitert(['api_ohne_flow' => 'invalidation'], 'Invalidierungs-Flow', 'C.3: kei
 $scheitert(['api_ohne_flow' => 'authorization'], 'Autorisierungs-Flow', 'C.3: kein Autorisierungs-Flow → abgelehnt');
 $scheitert(['api_403' => true], 'verweigert', 'C.4: 403 → abgelehnt');
 $scheitert(['api_umleiten' => true], 'leitet um', 'C.5: Umleitung → abgelehnt (nie gefolgt)');
-$scheitert(['api_ohne_secret' => true], 'wieder gelöscht', 'C.6: Antwort ohne Secret → Provider wieder gelöscht');
+$scheitert(['api_ohne_secret' => true], 'In Authentik wieder gelöscht.', 'C.6: Antwort ohne Secret → Provider wieder gelöscht (und das sagt die Meldung)');
 $scheitert(['api_anwendung_fehler' => true], 'meta_launch_url', 'C.7: Anwendung abgelehnt → Provider wieder gelöscht, Feldname in der Meldung');
+// C.15 Ein Provider mit dem Namen gibt es schon (Authentik lässt ihn beim Löschen einer Anwendung stehen) → klare Meldung, nichts angelegt.
+$idp->bearbeiten('POST', '/api/v3/providers/oauth2/', [], [], ['Authorization' => 'Bearer ' . $apiToken],
+    (string) json_encode(['name' => 'Provider for PowerManagement', 'authorization_flow' => 'f0000000-0000-4000-8000-000000000001', 'invalidation_flow' => 'f0000000-0000-4000-8000-000000000003']));
+$r = Authentik::einrichten('pm-test', 'PowerManagement');
+pruefe(!$r['ok'] && str_contains($r['message'], 'schon einen Provider „Provider for PowerManagement“') && count($idp->api()['provider']) === 1 && $hier() === $hierLeer,
+    'C.15: Provider-Name schon vergeben → abgelehnt, bevor etwas angelegt ist');
+foreach (array_keys($idp->api()['provider']) as $x) {
+    $idp->bearbeiten('DELETE', '/api/v3/providers/oauth2/' . $x . '/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);
+}
+// C.16 Keine Antwort auf das Anlegen des Providers (Zeit) → hier nichts, mit dem Rat, in Authentik nachzusehen.
+$durchC = $idp->http();
+Http::$attrappe = static function (string $m, string $u, array $o = []) use ($durchC): array {
+    if ($m === 'POST' && str_ends_with((string) parse_url($u, PHP_URL_PATH), '/providers/oauth2/')) {
+        return ['ok' => false, 'status' => 0, 'rumpf' => '', 'fehler' => 'Operation timed out', 'nummer' => 28];
+    }
+    return $durchC($m, $u, $o);
+};
+$r = Authentik::einrichten('pm-test', 'PowerManagement');
+Http::$attrappe = $durchC;
+pruefe(!$r['ok'] && str_contains($r['message'], 'trotzdem angelegt') && $hier() === $hierLeer, 'C.16: keine Antwort beim Anlegen des Providers → Rat, dort nachzusehen; hier nichts');
 $idp->steuern(['api_anwendung_fehler' => true]);
 $r = Authentik::einrichten('pm-test', 'PowerManagement');
 $idp->zuruecksetzen();
@@ -425,6 +524,25 @@ pruefe(!$r['ok'] && str_contains($r['message'], 'geändert') && Einstellungen::c
     && $dort() === [[], []], 'C.11: Verbindung während des Wartens geändert → dort gelöscht, die Änderung hier bleibt');
 Settings::forget(Einstellungen::CLIENT_ID);
 
+// C.17 Adresse und Token ändern sich, während gewartet wird: Das neue Token geht nie an die alte Adresse –
+// aufgeräumt wird mit dem Token vom Start (das für die alte Adresse galt).
+$tokenNeu = 'neu-' . $kennung . '-' . bin2hex(random_bytes(20));
+$gesehen = [];
+Http::$attrappe = static function (string $m, string $u, array $o = []) use ($durchC, &$gesehen, $tokenNeu): array {
+    $gesehen[] = [(string) parse_url($u, PHP_URL_HOST) . ':' . (int) parse_url($u, PHP_URL_PORT), (string) ($o['kopf']['Authorization'] ?? '')];
+    if ($m === 'POST' && str_ends_with((string) parse_url($u, PHP_URL_PATH), '/core/applications/')) {
+        Authentik::zugangSpeichern('http://localhost:' . (int) parse_url($u, PHP_URL_PORT), $tokenNeu);
+    }
+    return $durchC($m, $u, $o);
+};
+$r = Authentik::einrichten('pm-test', 'PowerManagement');
+Http::$attrappe = $durchC;
+$neuGesendet = array_filter($gesehen, static fn (array $g): bool => str_contains($g[1], $tokenNeu));
+pruefe(!$r['ok'] && str_contains($r['message'], 'geändert') && $neuGesendet === [] && $dort() === [[], []] && str_contains($r['message'], 'In Authentik wieder gelöscht.'),
+    'C.17: Adresse und Token während des Wartens geändert → das neue Token ging nirgends hin, mit dem alten aufgeräumt');
+Authentik::zugangSpeichern($idpBasis, $apiToken);
+$hierLeer = $hier();
+
 // C.12 Doppelklick: Hält eine andere Anfrage die Sperre, fragt diese nicht einmal Authentik.
 $datenbank = [];
 foreach (['driver', 'path', 'host', 'port', 'database'] as $k) {
@@ -438,11 +556,14 @@ $r1 = Authentik::einrichten('pm-test', 'PowerManagement');
 flock($griff, LOCK_UN);
 fclose($griff);
 pruefe(!$r1['ok'] && str_contains($r1['message'], 'gerade schon') && $apiAnfragen() === $n && $dort() === [[], []], 'C.12: Sperre belegt → „gerade schon“, keine Anfrage an Authentik');
+@unlink($sperrPfad);
+pruefe(Authentik::einrichten('pm-test', 'PowerManagement')['ok'] && !is_file($sperrPfad), 'C.12: nach einem Lauf bleibt keine Sperrdatei liegen');
+pruefe(Authentik::trennen()['ok'] && $dort() === [[], []] && !is_file($sperrPfad), 'C.12: … auch nach dem Trennen nicht');
 
 // C.13 Nur Pfade aus der festen Liste – sonst gar keine Anfrage.
 $anfrage = new ReflectionMethod(Authentik::class, 'anfrage');
 foreach ([['GET', 'core/users/'], ['POST', 'core/tokens/'], ['DELETE', 'core/groups/'], ['GET', 'core/applications/../users/'], ['PATCH', 'core/applications/pm-test/'],
-    ['GET', 'providers/oauth2/0/'], ['PUT', 'providers/oauth2/1/']] as [$m, $pf]) {
+    ['GET', 'providers/oauth2/0/'], ['PUT', 'providers/oauth2/1/'], ['GET', 'admin/version/']] as [$m, $pf]) {
     $n = $apiAnfragen();
     try {
         $anfrage->invoke(null, $idpBasis, $m, $pf);
@@ -452,6 +573,14 @@ foreach ([['GET', 'core/users/'], ['POST', 'core/tokens/'], ['DELETE', 'core/gro
     }
     pruefe($abgelehnt && $apiAnfragen() === $n, 'C.13: ' . $m . ' ' . $pf . ' → nicht aufgerufen');
 }
+$n = $apiAnfragen();
+try {
+    $anfrage->invoke(null, 'http://localhost:' . $portB, 'GET', 'core/groups/');
+    $abgelehnt = false;
+} catch (AuthentikFehler $f) {
+    $abgelehnt = str_contains($f->getMessage(), 'Kein API-Token für diese Adresse');
+}
+pruefe($abgelehnt && $apiAnfragen() === $n, 'C.13: an eine andere Adresse als die eingetragene geht das Token nie (keine Anfrage)');
 
 // C.14 Die Frist der ganzen Web-Anfrage (Anfragezeit) gilt: fast um → nichts mehr an Authentik.
 Anfragezeit::$beginn = microtime(true) - Anfragezeit::SEKUNDEN + 0.5;

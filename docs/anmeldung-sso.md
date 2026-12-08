@@ -73,17 +73,23 @@ Provider, Claims im ID-Token, Code eine Minute gültig, Flows
 Hier stehen danach Aussteller, Client-ID und Secret wie nach einer
 Einrichtung von Hand.
 
-- **Scheitert** ein Schritt (Anwendung mit dem Slug gibt es schon, kein
-  Zertifikat mit Schlüssel, Token ohne Rechte, die Anwendung wird abgelehnt
-  …), löscht PowerManagement den schon angelegten Provider wieder; hier
-  ändert sich nichts. Ebenso, wenn während des Wartens ein Update beginnt
-  oder jemand die Verbindung hier ändert.
+- **Scheitert** ein Schritt (Anwendung mit dem Slug oder Provider mit dem
+  Namen gibt es schon, kein Zertifikat mit Schlüssel, Token ohne Rechte,
+  die Anwendung wird abgelehnt …), löscht PowerManagement den schon
+  angelegten Provider wieder und sagt, ob das ging; hier ändert sich
+  nichts. Ebenso, wenn während des Wartens ein Update beginnt oder jemand
+  die Verbindung hier ändert – aufgeräumt wird dann mit dem Token vom
+  Start, ein inzwischen für eine andere Adresse eingetragenes geht nie an
+  die alte. Kommt auf das Anlegen des Providers keine Antwort, sagt die
+  Meldung, dass er dort trotzdem entstanden sein kann.
 - **Verbindung prüfen**: Solange das Token gespeichert ist, ergänzt die
   Prüfung am Provider dieser Einrichtung einen fehlenden Grant-Typ
   *Authorization Code* (seit Authentik 2026.5 erlaubt ein Provider nur die
   angehakten – ohne ihn endet jede Anmeldung mit „The request is otherwise
   malformed“; andere Grant-Typen bleiben, Eintrag im Audit) und holt die
-  Gruppen als Vorschläge.
+  Gruppen als Vorschläge. Während eines Updates und wenn die Verbindung
+  seit der Einrichtung von Hand geändert ist, ändert sie in Authentik
+  nichts.
 - **Das Token darf danach weg** („-“ ins Feld, *Zugang speichern*) – die
   Anmeldung selbst braucht es nie. Ohne Token prüft „Verbindung prüfen“ den
   Provider nicht, und „Trennen“ löscht in Authentik nichts.
@@ -99,7 +105,9 @@ Einrichtung von Hand.
   einem fremden Provider gehören; dann bleibt dort alles, und die Seite sagt
   es. Die Anwendung nur, wenn sie an diesem Provider hängt oder – ohne
   Provider – Herausgeber und Beschreibung dieser Einrichtung trägt (ein von
-  Hand angelegtes Lesezeichen bleibt).
+  Hand angelegtes Lesezeichen bleibt), und nie, wenn an ihr
+  Backchannel-Provider hängen – die löschte Authentik mit. Die Meldung sagt,
+  was dort wirklich gelöscht ist.
 - **Erreichbarkeit**: Die API geht an dieselbe öffentliche Adresse; ohne
   Hairpin-NAT gilt `sso.verbinden_ueber` aus `config/config.php` auch für
   sie (Host und Port wie die des Ausstellers), eine interne CA über
@@ -537,6 +545,7 @@ Secret.
 | Anmeldecode nicht angenommen (`token`) | Rückruf-Adresse nicht *Strict* eingetragen, Grant fehlt, Code zu alt | Adresse aus *System → Anmeldung (SSO)* kopieren, Grant *Authorization Code* erlauben |
 | Authentik verweigert den Zugriff (HTTP 403) – beim Einrichten | API-Token falsch, abgelaufen oder ohne Rechte | neues Token (Administrator oder Dienstkonto mit den Rechten oben) |
 | In Authentik gibt es schon eine Anwendung „…“ | Slug belegt (auch von einer früheren Einrichtung von Hand) | dort löschen oder einen anderen Slug wählen |
+| In Authentik gibt es schon einen Provider „Provider for …“ | Authentik lässt den Provider beim Löschen einer Anwendung stehen | den Provider dort löschen oder einen anderen Namen der Anwendung wählen |
 | … kein Zertifikat mit privatem Schlüssel | *System → Certificates* leer | dort ein Zertifikat erzeugen (*Generate*) |
 | Authentik leitet um / ist nicht erreichbar – beim Einrichten | Adresse mit http, Pfad oder interner Port; DNS, Firewall | die öffentliche https-Adresse ohne Pfad; `sso.verbinden_ueber` |
 | authentik hat die Anmeldung abgebrochen: The request is otherwise malformed | Grant-Typ *Authorization Code* fehlt am Provider (Authentik 2026.5) | „Verbindung prüfen“ (mit Token) ergänzt ihn; sonst in Authentik am Provider anhaken |
@@ -612,7 +621,7 @@ OIDC-Tokens für `/api`, HS256/EdDSA/ES384 und verschlüsselte ID-Tokens.
 | Skript | prüft |
 |---|---|
 | `tests/sso.php` | ID-Token (RS256/ES256, `iss`/`aud`/`exp`/`iat`/`nonce`, `alg`-Verwechslung, Schlüsselwechsel), Discovery und Secret-Probe, Einstellungen, Verknüpfung nur über `iss`+`sub` (auch Groß/Klein), Anfragen, automatische Konten, Gruppen → Rollen und Kunden, Prüfkette, Sitzung (auch Änderungen während des Wartens auf Authentik), nur SSO und Notzugang (auch Enddaten), Bestätigen (mit MFA-Pflicht; auch gescheitert zählt fürs Abmelden), Verwaltungsrechte (auch „PowerManagement aktualisieren“), Bremse, keine Geheimnisse, Kommandozeile, Wartung, `verbinden_ueber`/`ca_datei` mit echtem TLS, während eines Updates (nichts geschrieben, auch wenn das Update während des Wartens beginnt), Migration 017 nach der Sicherung und Zurückrollen, das Secret danach (eigene Instanz, OIDC-Attrappe) |
-| `tests/sso-authentik.php` | Einrichten über die API von Authentik: Token verschlüsselt und an die Adresse gebunden, Provider und Anwendung wie verlangt, eine ganze Anmeldung danach, Fehlerfälle ohne Reste (auch Update und Änderung während des Wartens, Doppelklick, feste Pfadliste), Prüfen ergänzt den Grant-Typ, Gruppen als Vorschläge, Trennen löscht nur Eigenes, keine Geheimnisse, über HTTP mit CSRF und Recht (eigene Instanz, OIDC-Attrappe mit API, zwei PHP-Server) |
+| `tests/sso-authentik.php` | Einrichten über die API von Authentik: Token verschlüsselt und an die Adresse gebunden, Provider und Anwendung wie verlangt, eine ganze Anmeldung danach, Fehlerfälle ohne Reste (auch Update und Änderung während des Wartens – das neue Token geht nie an die alte Adresse –, Doppelklick, feste Pfadliste), Prüfen ergänzt den Grant-Typ (nicht während eines Updates), Gruppen als Vorschläge, Trennen löscht nur Eigenes (auch keine Anwendung mit Backchannel-Providern), keine Geheimnisse, über HTTP mit CSRF und Recht (eigene Instanz, OIDC-Attrappe mit API, zwei PHP-Server) |
 | `tests/sso-web.php` | im Browser-Ablauf: Anmeldung, `state` einmalig, Login-CSRF, HEAD verbraucht nichts, neue Sitzung, Abmelden mit `end_session`, Verbinden (erst das Kennwort), Anfrage, Einstellungsseite, nur SSO, Bestätigen für Kundenmodus und Token, Kundenzugang, während eines Updates (Hinweise, nichts geschrieben, Abmelden danach mit `prompt=login`, danach neu) (eigene Instanz, zwei PHP-Server) |
 | `tests/update.php` | `sso:*` als root abgelehnt (Wächter in `bin/power`), auch der Notausgang |
 | `tests/sitzung.php` | Rückruf, Start, „Prüfen“ und „Einschalten“ halten die Sitzung nicht, während sie auf den Anmeldedienst warten |

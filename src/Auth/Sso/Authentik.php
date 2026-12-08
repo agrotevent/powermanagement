@@ -36,8 +36,12 @@ use App\Support\Settings;
  *   angelegt hat: der Provider nur mit der hier gemerkten Client-ID
  *   (eigenerProvider), die Anwendung nur, wenn sie an diesem Provider hängt
  *   oder – ohne Provider – Herausgeber und Beschreibung dieser Einrichtung
- *   trägt. Zeigt die Adresse inzwischen auf ein anderes Authentik, kann
- *   dieselbe Nummer einem fremden Provider gehören.
+ *   trägt, und nie mit Backchannel-Providern (die löschte Authentik mit).
+ *   Zeigt die Adresse inzwischen auf ein anderes Authentik, kann dieselbe
+ *   Nummer einem fremden Provider gehören.
+ * - Das Token geht nur an die Adresse, für die es gilt: Ein Lauf nimmt das
+ *   vom Start (mitZugang) – auch fürs Aufräumen, wenn inzwischen jemand
+ *   Adresse und Token geändert hat.
  * - Jede Anfrage höchstens ZEIT Sekunden, alle zusammen nicht über die Frist
  *   der Web-Anfrage (App\Support\Anfragezeit).
  * - Ins Log nur Schritt, Status und Dauer; in Meldungen von Authentik nur
@@ -47,7 +51,9 @@ use App\Support\Settings;
  *   Sitzungssperre: je Instanz nur einmal zur Zeit (Sperre ohne Warten), und
  *   vor dem Schreiben hier noch einmal die Schreibsperre eines Updates und
  *   der Stand der Verbindung – sonst wird das in Authentik Angelegte wieder
- *   gelöscht.
+ *   gelöscht. „Verbindung prüfen“ ändert während eines Updates nichts in
+ *   Authentik und merkt sich keine Gruppen (auch nicht in bin/power pruefen
+ *   unter der Schreibsperre).
  */
 final class Authentik
 {
@@ -68,13 +74,16 @@ final class Authentik
 
     /** Die einzigen Pfade der API, die PowerManagement aufruft (nach /api/v3/). */
     private const PFADE = [
-        'GET'    => ['admin/version/', 'core/groups/', 'flows/instances/', 'propertymappings/provider/scope/',
+        'GET'    => ['core/groups/', 'flows/instances/', 'propertymappings/provider/scope/', 'providers/oauth2/',
             'crypto/certificatekeypairs/', '#^core/applications/' . self::SLUG . '/$#', '#^providers/oauth2/[1-9][0-9]{0,9}/$#'],
         'POST'   => ['providers/oauth2/', 'core/applications/'],
         'PATCH'  => ['#^providers/oauth2/[1-9][0-9]{0,9}/$#'],
         'DELETE' => ['#^providers/oauth2/[1-9][0-9]{0,9}/$#', '#^core/applications/' . self::SLUG . '/$#'],
     ];
     private const KOPF = ['Accept' => 'application/json', 'User-Agent' => 'PowerManagement'];
+
+    /** Während eines Laufs (mitZugang): [Adresse, Token] – jede Anfrage nur dorthin und nur damit. */
+    private static ?array $zugang = null;
 
     // ------------------------------------------------------------ Zustand (ohne Netz)
 
@@ -278,13 +287,21 @@ final class Authentik
         if (isset($vorher['message'])) {
             return ['ok' => false, 'message' => $vorher['message']];
         }
-        return self::gesperrt(static function () use ($slug, $anwendung, $kommandozeile, $vorher): array {
+        // Das Token vom Anfang (gebunden an diese Adresse) gilt für alle Anfragen dieses Laufs – auch fürs
+        // Aufräumen, wenn inzwischen jemand Adresse und Token geändert hat: Es geht nie an eine andere Adresse.
+        return self::gesperrt(static fn (): array => self::mitZugang($vorher['adresse'], $vorher['token'], static function () use ($slug, $anwendung, $kommandozeile, $vorher): array {
             $adresse = $vorher['adresse'];
             $rueckruf = Einstellungen::rueckrufAdresse();
             $abmelden = Einstellungen::abmeldeRueckkehr();
+            $providerName = 'Provider for ' . $anwendung;
             try {
                 if (self::anwendung($adresse, $slug) !== null) {
-                    return ['ok' => false, 'message' => 'In Authentik gibt es schon eine Anwendung „' . $slug . '“ – dort löschen oder einen anderen Slug wählen. Hier ist nichts geändert.'];
+                    return ['ok' => false, 'message' => 'In Authentik gibt es schon eine Anwendung „' . $slug . '“ – dort löschen (Authentik lässt dabei ihren Provider stehen, auch den löschen) oder einen anderen Slug und Namen wählen. Hier ist nichts geändert.'];
+                }
+                foreach (self::alle($adresse, 'providers/oauth2/', ['name' => $providerName]) as $vorhanden) {
+                    if (($vorhanden['name'] ?? null) === $providerName) {
+                        return ['ok' => false, 'message' => 'In Authentik gibt es schon einen Provider „' . $providerName . '“ (von einer früheren Einrichtung?) – dort löschen oder einen anderen Namen der Anwendung wählen. Hier ist nichts geändert.'];
+                    }
                 }
                 $flow = self::flow($adresse, 'authorization', 'default-provider-authorization-implicit-consent');
                 $ende = self::flow($adresse, 'invalidation', 'default-provider-invalidation-flow');
@@ -303,8 +320,12 @@ final class Authentik
                 if ($abmelden !== '') {
                     $uris[] = ['matching_mode' => 'strict', 'url' => $abmelden, 'redirect_uri_type' => 'logout'];
                 }
+            } catch (AuthentikFehler $e) {
+                return ['ok' => false, 'message' => $e->getMessage() . ' Hier ist nichts geändert.'];
+            }
+            try {
                 $provider = self::anfrage($adresse, 'POST', 'providers/oauth2/', [
-                    'name'                       => 'Provider for ' . $anwendung,
+                    'name'                       => $providerName,
                     'authorization_flow'         => $flow,
                     'invalidation_flow'          => $ende,
                     'client_type'                => 'confidential',
@@ -318,25 +339,30 @@ final class Authentik
                     'access_code_validity'       => 'minutes=1',
                 ]);
             } catch (AuthentikFehler $e) {
-                return ['ok' => false, 'message' => $e->getMessage() . ' Hier ist nichts geändert.'];
+                // Ohne Antwort (Zeit, Verbindung) oder mit 5xx kann der Provider trotzdem entstanden sein.
+                $unklar = $e->status === 0 || $e->status >= 500;
+                return ['ok' => false, 'message' => $e->getMessage() . ' Hier ist nichts geändert.'
+                    . ($unklar ? ' Ob Authentik den Provider „' . $providerName . '“ trotzdem angelegt hat, dort nachsehen und ihn gegebenenfalls löschen.' : '')];
             }
             $pk = $provider['pk'] ?? null;
             $clientId = is_string($provider['client_id'] ?? null) ? $provider['client_id'] : '';
             $secret = is_string($provider['client_secret'] ?? null) ? $provider['client_secret'] : '';
             if (!is_int($pk) || $pk < 1) {
-                return ['ok' => false, 'message' => 'Authentik hat den Provider angelegt, aber ohne Nummer geantwortet – in Authentik „Provider for ' . $anwendung . '“ prüfen und von Hand löschen.'];
+                return ['ok' => false, 'message' => 'Authentik hat den Provider angelegt, aber ohne Nummer geantwortet – in Authentik „' . $providerName . '“ prüfen und von Hand löschen.'];
             }
+            // Wieder löschen, was dieser Lauf angelegt hat, und sagen, was daraus wurde. Hier ist dann nichts geändert.
             $aufraeumen = static function (string $grund) use ($adresse, $pk, $slug, $clientId): array {
-                $notiz = '';
                 try {
-                    self::loeschen($adresse, $slug, $pk, $clientId);
+                    $l = self::loeschen($adresse, $slug, $pk, $clientId);
+                    $ausgang = in_array('provider', $l['geloescht'], true) ? 'In Authentik wieder gelöscht.' : 'In Authentik nichts gelöscht.';
+                    $ausgang .= $l['notizen'] === [] ? '' : ' ' . implode(' ', $l['notizen']);
                 } catch (AuthentikFehler $e) {
-                    $notiz = ' Wieder löschen ging nicht (' . $e->getMessage() . ') – in Authentik Anwendung „' . $slug . '“ und Provider ' . $pk . ' von Hand löschen.';
+                    $ausgang = 'Wieder löschen ging nicht (' . $e->getMessage() . ') – in Authentik Anwendung „' . $slug . '“ und Provider ' . $pk . ' von Hand löschen.';
                 }
-                return ['ok' => false, 'message' => $grund . $notiz];
+                return ['ok' => false, 'message' => $grund . ' Hier ist nichts geändert. ' . $ausgang];
             };
             if (preg_match('/^[\x21-\x7e]{1,255}$/', $clientId) !== 1 || preg_match('/^[\x21-\x7e]{16,512}$/', $secret) !== 1) {
-                return $aufraeumen('Authentik hat Client-ID oder Secret nicht mitgeschickt (darf das Token Provider lesen?) – wieder gelöscht, hier ist nichts geändert.');
+                return $aufraeumen('Authentik hat Client-ID oder Secret nicht mitgeschickt (darf das Token Provider lesen?).');
             }
             try {
                 // Ältere Authentik kennen den Typ einer Rücksprung-Adresse nicht – dann wäre /login eine weitere
@@ -355,7 +381,7 @@ final class Authentik
                     'meta_publisher' => self::HERAUSGEBER, 'meta_description' => self::BESCHREIBUNG, 'policy_engine_mode' => 'any',
                 ]);
             } catch (AuthentikFehler $e) {
-                return $aufraeumen($e->getMessage() . ' Den Provider hat PowerManagement wieder gelöscht, hier ist nichts geändert.');
+                return $aufraeumen($e->getMessage());
             }
             $gruppen = null;
             try {
@@ -367,15 +393,15 @@ final class Authentik
             // Lange gewartet: Hat inzwischen ein Update begonnen oder jemand die Verbindung geändert, nichts eintragen.
             Settings::vergessen();
             if (UpdateService::wartungAktiv()) {
-                return $aufraeumen('Gerade läuft ein Update – in Authentik wieder gelöscht, hier nichts eingetragen. Bitte in etwa einer Minute noch einmal.') + ['wartung' => true];
+                return $aufraeumen('Gerade läuft ein Update – bitte in etwa einer Minute noch einmal.') + ['wartung' => true];
             }
             if (self::einrichtung() !== null || Einstellungen::aussteller() !== $vorher['aussteller'] || Einstellungen::clientId() !== $vorher['client_id']
                 || self::adresse() !== $adresse || !hash_equals(self::token(), $vorher['token'])) {
-                return $aufraeumen('Während des Einrichtens hat sich die Verbindung hier geändert – in Authentik wieder gelöscht, hier nichts eingetragen. Seite neu laden und noch einmal.');
+                return $aufraeumen('Während des Einrichtens hat sich die Verbindung hier geändert – Seite neu laden und noch einmal.');
             }
             $r = Einstellungen::verbindungSpeichern(self::aussteller($adresse, $slug), $clientId, $secret, Einstellungen::name(), $kommandozeile);
             if (!$r['ok']) {
-                return $aufraeumen($r['message'] . ' In Authentik wieder gelöscht.');
+                return $aufraeumen($r['message']);
             }
             // Was verbindungSpeichern sonst noch zu sagen hat (SSO war an und ist jetzt aus, Verknüpfungen eines anderen Ausstellers).
             $zusatz = trim(str_replace(['Verbindung gespeichert.', 'Bitte noch das Client-Secret eintragen.', 'Für eine neue Verbindung bitte das Secret neu eingeben.'], '', $r['message']));
@@ -392,7 +418,7 @@ final class Authentik
                 . ($logout ? ' und Rücksprung nach dem Abmelden' : '') . '. Aussteller, Client-ID und Secret sind eingetragen.'
                 . ' Wer sich anmelden darf, regeln die Bindungen der Anwendung in Authentik (ohne Bindung: alle) oder hier die Pflichtgruppen.'
                 . ($zusatz === '' ? '' : ' ' . $zusatz)];
-        });
+        }));
     }
 
     /**
@@ -411,44 +437,59 @@ final class Authentik
         if ($e === null) {
             return [];
         }
+        if (UpdateService::wartungAktiv()) {
+            return [['ok' => true, 'text' => 'Hinweis: Während eines Updates sind Grant-Typ und Gruppen in Authentik nicht geprüft.']];
+        }
         if (self::adresse() !== $e['adresse']) {
             return [['ok' => true, 'text' => 'Hinweis: Die Einrichtung in Authentik gehört zu ' . $e['adresse'] . ', eingetragen ist eine andere Adresse – dort nichts geprüft.']];
         }
-        if (self::token() === '') {
+        // Von Hand auf einen anderen Provider umgestellt: dessen Grant-Typen gehen diese Einrichtung nichts an.
+        if (!hash_equals($e['client_id'], Einstellungen::clientId()) || self::aussteller($e['adresse'], $e['slug']) !== Einstellungen::aussteller()) {
+            return [['ok' => true, 'text' => 'Hinweis: Die Verbindung ist seit der Einrichtung in Authentik von Hand geändert – dort nichts geprüft oder geändert.']];
+        }
+        $token = self::token();
+        if ($token === '') {
             return [['ok' => true, 'text' => 'Hinweis: Ohne API-Token für Authentik sind Grant-Typ und Gruppen am Provider ' . $e['provider'] . ' nicht geprüft.']];
         }
-        $befunde = [];
-        try {
-            $provider = self::eigenerProvider($e['adresse'], $e['provider'], $e['client_id']);
-            $hat = $provider['grant_types'] ?? null;
-            if (is_array($hat)) {
-                $fehlt = array_values(array_diff(self::GRANT_TYPES, $hat));
-                if ($fehlt === []) {
-                    $befunde[] = ['ok' => true, 'text' => 'Provider ' . $e['provider'] . ' in Authentik: Grant-Typ Authorization Code ist gesetzt.'];
-                } else {
-                    try {
-                        self::anfrage($e['adresse'], 'PATCH', 'providers/oauth2/' . $e['provider'] . '/',
-                            ['grant_types' => array_values(array_merge(array_filter($hat, 'is_string'), $fehlt))]);
-                        Audit::log('einstellungen.sso', 'settings', '', ['authentik' => ['grant_types_ergaenzt' => $fehlt, 'provider' => $e['provider']]]);
-                        $befunde[] = ['ok' => true, 'text' => 'Provider ' . $e['provider'] . ' in Authentik: Grant-Typ Authorization Code ergänzt (fehlte – ohne ihn scheitert jede Anmeldung ab Authentik 2026.5).'];
-                    } catch (AuthentikFehler $f) {
-                        $befunde[] = ['ok' => false, 'text' => 'Am Provider ' . $e['provider'] . ' in Authentik fehlt der Grant-Typ Authorization Code, und ergänzen ging nicht (' . $f->getMessage() . ') – in Authentik den Provider bearbeiten, Grant Types → Authorization Code anhaken.'];
+        return self::mitZugang($e['adresse'], $token, static function () use ($e): array {
+            $befunde = [];
+            try {
+                $provider = self::eigenerProvider($e['adresse'], $e['provider'], $e['client_id']);
+                $hat = $provider['grant_types'] ?? null;
+                if (is_array($hat)) {
+                    $fehlt = array_values(array_diff(self::GRANT_TYPES, $hat));
+                    if ($fehlt === []) {
+                        $befunde[] = ['ok' => true, 'text' => 'Provider ' . $e['provider'] . ' in Authentik: Grant-Typ Authorization Code ist gesetzt.'];
+                    } elseif (UpdateService::wartungAktiv()) {
+                        // Hat inzwischen ein Update begonnen: nichts mehr ändern (das Audit nähme ein Zurückrollen mit).
+                        $befunde[] = ['ok' => true, 'text' => 'Hinweis: Am Provider ' . $e['provider'] . ' in Authentik fehlt der Grant-Typ Authorization Code – während eines Updates nicht ergänzt, danach noch einmal prüfen.'];
+                    } else {
+                        try {
+                            self::anfrage($e['adresse'], 'PATCH', 'providers/oauth2/' . $e['provider'] . '/',
+                                ['grant_types' => array_values(array_merge(array_filter($hat, 'is_string'), $fehlt))]);
+                            Audit::log('einstellungen.sso', 'settings', '', ['authentik' => ['grant_types_ergaenzt' => $fehlt, 'provider' => $e['provider']]]);
+                            $befunde[] = ['ok' => true, 'text' => 'Provider ' . $e['provider'] . ' in Authentik: Grant-Typ Authorization Code ergänzt (fehlte – ohne ihn scheitert jede Anmeldung ab Authentik 2026.5).'];
+                        } catch (AuthentikFehler $f) {
+                            $befunde[] = ['ok' => false, 'text' => 'Am Provider ' . $e['provider'] . ' in Authentik fehlt der Grant-Typ Authorization Code, und ergänzen ging nicht (' . $f->getMessage() . ') – in Authentik den Provider bearbeiten, Grant Types → Authorization Code anhaken.'];
+                        }
                     }
                 }
+            } catch (FremderProvider $f) {
+                $befunde[] = ['ok' => true, 'text' => 'Hinweis: ' . $f->getMessage() . ' – dort nichts geprüft oder geändert.'];
+            } catch (AuthentikFehler $f) {
+                $befunde[] = ['ok' => true, 'text' => 'Hinweis: Authentik-API: ' . $f->getMessage()];
             }
-        } catch (FremderProvider $f) {
-            $befunde[] = ['ok' => true, 'text' => 'Hinweis: ' . $f->getMessage() . ' – dort nichts geprüft oder geändert.'];
-        } catch (AuthentikFehler $f) {
-            $befunde[] = ['ok' => true, 'text' => 'Hinweis: Authentik-API: ' . $f->getMessage()];
-        }
-        try {
-            $gruppen = self::gruppenHolen($e['adresse']);
-            self::gruppenMerken($gruppen);
-            $befunde[] = ['ok' => true, 'text' => count($gruppen) . ' Gruppe(n) aus Authentik als Vorschläge geholt.'];
-        } catch (AuthentikFehler $f) {
-            $befunde[] = ['ok' => true, 'text' => 'Hinweis: Gruppen aus Authentik nicht geholt (' . $f->getMessage() . ').'];
-        }
-        return $befunde;
+            try {
+                $gruppen = self::gruppenHolen($e['adresse']);
+                if (!UpdateService::wartungAktiv()) {
+                    self::gruppenMerken($gruppen);
+                    $befunde[] = ['ok' => true, 'text' => count($gruppen) . ' Gruppe(n) aus Authentik als Vorschläge geholt.'];
+                }
+            } catch (AuthentikFehler $f) {
+                $befunde[] = ['ok' => true, 'text' => 'Hinweis: Gruppen aus Authentik nicht geholt (' . $f->getMessage() . ').'];
+            }
+            return $befunde;
+        });
     }
 
     /**
@@ -468,21 +509,29 @@ final class Authentik
         }
         return self::gesperrt(static function () use ($e): array {
             $notizen = [];
-            $geloescht = false;
-            if (self::adresse() !== $e['adresse'] || self::token() === '') {
+            $geloescht = [];
+            $token = self::token();
+            if (self::adresse() !== $e['adresse'] || $token === '') {
                 $notizen[] = 'In Authentik nichts gelöscht (' . (self::adresse() !== $e['adresse'] ? 'eingetragen ist eine andere Adresse' : 'kein API-Token')
                     . ') – dort von Hand die Anwendung „' . $e['slug'] . '“ und ihren Provider löschen.';
             } else {
                 try {
-                    $notizen = self::loeschen($e['adresse'], $e['slug'], $e['provider'], $e['client_id']);
-                    $geloescht = true;
+                    $l = self::mitZugang($e['adresse'], $token, static fn (): array => self::loeschen($e['adresse'], $e['slug'], $e['provider'], $e['client_id']));
+                    $notizen = $l['notizen'];
+                    $geloescht = $l['geloescht'];
                 } catch (AuthentikFehler $f) {
                     return ['ok' => false, 'message' => 'Nicht getrennt: ' . $f->getMessage() . ' Hier ist nichts geändert. Ohne Authentik zu fragen, trennt es nach dem Entfernen des API-Tokens („-“).'];
                 }
             }
+            $dort = match (true) {
+                $geloescht === ['anwendung', 'provider'] => 'Anwendung und Provider in Authentik gelöscht',
+                $geloescht === ['provider']              => 'den Provider in Authentik gelöscht',
+                $geloescht === ['anwendung']             => 'die Anwendung in Authentik gelöscht',
+                default                                  => '',
+            };
             Settings::vergessen();
             if (UpdateService::wartungAktiv()) {
-                return ['ok' => false, 'wartung' => true, 'message' => ($geloescht ? 'In Authentik gelöscht, aber hier' : 'Hier') . ' wegen eines laufenden Updates noch nicht getrennt – bitte in etwa einer Minute noch einmal.'];
+                return ['ok' => false, 'wartung' => true, 'message' => ($dort !== '' ? ucfirst($dort) . ', aber hier' : 'Hier') . ' wegen eines laufenden Updates noch nicht getrennt – bitte in etwa einer Minute noch einmal.'];
             }
             $jetzt = self::einrichtung();
             if ($jetzt === null || $jetzt['provider'] !== $e['provider'] || $jetzt['adresse'] !== $e['adresse']) {
@@ -496,7 +545,7 @@ final class Authentik
             }
             Audit::log('einstellungen.sso', 'settings', '', ['authentik' => ['getrennt' => $e['slug'], 'provider' => $e['provider'], 'dort_geloescht' => $geloescht]]);
             return ['ok' => true, 'warnung' => $notizen !== [], 'message' => 'Getrennt: Die Anmeldung über ' . Einstellungen::name() . ' ist aus, Client-ID und Secret sind entfernt'
-                . ($geloescht ? ', Anwendung und Provider in Authentik gelöscht' : '') . '. Verknüpfte Konten und Gruppen-Zuordnungen bleiben.'
+                . ($dort !== '' ? ', ' . $dort : '') . '. Verknüpfte Konten und Gruppen-Zuordnungen bleiben.'
                 . ($notizen === [] ? '' : ' ' . implode(' ', $notizen))];
         });
     }
@@ -604,7 +653,8 @@ final class Authentik
     private static function gruppenHolen(string $adresse): array
     {
         $namen = [];
-        foreach (self::alle($adresse, 'core/groups/', ['include_users' => 'false']) as $g) {
+        // Kleine Seiten: Authentik nennt je Gruppe auch ohne include_users die Nummern aller Mitglieder.
+        foreach (self::alle($adresse, 'core/groups/', ['include_users' => 'false'], 20, intdiv(self::MAX_GRUPPEN, 20) + 1) as $g) {
             $n = is_string($g['name'] ?? null) ? trim($g['name']) : '';
             if ($n !== '' && preg_match('//u', $n) === 1 && preg_match('/[\x00-\x1F\x7F]/', $n) !== 1 && mb_strlen($n) <= 150) {
                 $namen[$n] = true;
@@ -645,13 +695,14 @@ final class Authentik
     }
 
     /**
-     * Anwendung und Provider dieser Einrichtung löschen, nichts anderes (wie
-     * Rentalmanagement): den Provider nur mit der gemerkten Client-ID, die
-     * Anwendung nur ohne Provider oder an diesem – ist der eigene Provider
-     * schon weg, eine Anwendung ohne Provider nur mit Herausgeber und
-     * Beschreibung dieser Einrichtung. Gibt Hinweise zurück, was blieb.
+     * Anwendung und Provider dieser Einrichtung löschen, nichts anderes: den
+     * Provider nur mit der gemerkten Client-ID; die Anwendung nur, wenn sie an
+     * diesem Provider hängt oder – ohne Provider – Herausgeber und
+     * Beschreibung dieser Einrichtung trägt, und nie, wenn Backchannel-
+     * Provider an ihr hängen (die löschte Authentik mit). Gibt zurück, was
+     * gelöscht wurde (anwendung, provider) und Hinweise, was blieb.
      *
-     * @return list<string>
+     * @return array{geloescht:list<string>, notizen:list<string>}
      */
     private static function loeschen(string $adresse, string $slug, int $pk, string $clientId): array
     {
@@ -663,7 +714,7 @@ final class Authentik
         } catch (FremderProvider $e) {
             if ($e->status !== 404) {
                 // Andere Client-ID: dieselbe Nummer gehört dort jemand anderem – weder Provider noch Anwendung anfassen.
-                return ['In Authentik nichts gelöscht: ' . $e->getMessage() . ' – Anwendung „' . $slug . '“ und ihren Provider dort von Hand prüfen.'];
+                return ['geloescht' => [], 'notizen' => ['In Authentik nichts gelöscht: ' . $e->getMessage() . ' – Anwendung „' . $slug . '“ und ihren Provider dort von Hand prüfen.']];
             }
             $weg = $e->getMessage();
         }
@@ -673,29 +724,37 @@ final class Authentik
         if ($app !== null) {
             $lose = array_key_exists('provider', $app) && $app['provider'] === null;
             $hierAngelegt = $lose && ($app['meta_publisher'] ?? null) === self::HERAUSGEBER && ($app['meta_description'] ?? null) === self::BESCHREIBUNG;
-            if (($eigen && ($lose || ($app['provider'] ?? null) === $pk)) || $hierAngelegt) {
-                $pfade[] = 'core/applications/' . $slug . '/';
-            } elseif ($eigen) {
-                $notizen[] = 'In Authentik nur den Provider ' . $pk . ' gelöscht: Die Anwendung „' . $slug . '“ dort hängt an einem anderen Provider.';
+            $backchannel = is_array($app['backchannel_providers'] ?? null) && $app['backchannel_providers'] !== [];
+            if (($eigen && ($app['provider'] ?? null) === $pk) || $hierAngelegt) {
+                if ($backchannel) {
+                    $notizen[] = 'Die Anwendung „' . $slug . '“ bleibt in Authentik: An ihr hängen Backchannel-Provider, die Authentik mit ihr löschen würde – erst umhängen, dann die Anwendung von Hand löschen.';
+                } else {
+                    $pfade['anwendung'] = 'core/applications/' . $slug . '/';
+                }
+            } elseif ($eigen || $weg === '') {
+                $notizen[] = 'Die Anwendung „' . $slug . '“ in Authentik bleibt: Sie ' . ($lose ? 'hat keinen Provider und trägt nicht Herausgeber und Beschreibung dieser Einrichtung (von Hand angelegt?)'
+                    : 'hängt an einem anderen Provider') . ' – gehört sie doch dazu, dort von Hand löschen.';
             } else {
-                $notizen[] = 'In Authentik nichts gelöscht: ' . ($weg !== '' ? $weg . ', und die' : 'Die') . ' Anwendung „' . $slug . '“ dort '
+                $notizen[] = 'In Authentik nichts gelöscht: ' . $weg . ', und die Anwendung „' . $slug . '“ dort '
                     . ($lose ? 'trägt nicht Herausgeber und Beschreibung dieser Einrichtung (von Hand angelegt?)' : 'hängt an einem anderen Provider')
                     . ' – gehört sie doch dazu, dort von Hand löschen.';
             }
         }
         if ($eigen) {
-            $pfade[] = 'providers/oauth2/' . $pk . '/';
+            $pfade['provider'] = 'providers/oauth2/' . $pk . '/';
         }
-        foreach ($pfade as $pfad) {
+        $geloescht = [];
+        foreach ($pfade as $was => $pfad) {
             try {
                 self::anfrage($adresse, 'DELETE', $pfad);
+                $geloescht[] = $was;
             } catch (AuthentikFehler $e) {
                 if ($e->status !== 404) {
                     throw $e;
                 }
             }
         }
-        return $notizen;
+        return ['geloescht' => $geloescht, 'notizen' => $notizen];
     }
 
     /**
@@ -719,30 +778,63 @@ final class Authentik
         if ($griff === false) {
             return ['ok' => false, 'message' => 'storage/cache ist nicht beschreibbar – nichts geändert.'];
         }
-        if (!flock($griff, LOCK_EX | LOCK_NB)) {
+        $frei = flock($griff, LOCK_EX | LOCK_NB);
+        if ($frei) {
+            // Noch dieselbe Datei? Sonst hat sie der Vorgänger schon gelöscht.
+            clearstatcache(true, $pfad);
+            $jetzt = @stat($pfad);
+            $meine = fstat($griff);
+            $frei = $jetzt !== false && $meine !== false && $jetzt['ino'] === $meine['ino'] && $jetzt['dev'] === $meine['dev'];
+            if (!$frei) {
+                flock($griff, LOCK_UN);
+            }
+        }
+        if (!$frei) {
             fclose($griff);
             return ['ok' => false, 'message' => 'In Authentik wird gerade schon eingerichtet oder getrennt – nichts doppelt gemacht. Gleich die Seite neu laden.'];
         }
         try {
             return $arbeit();
         } finally {
+            @unlink($pfad);
             flock($griff, LOCK_UN);
             fclose($griff);
         }
     }
 
     /**
-     * Alle Seiten einer Liste (results, pagination.next) – höchstens
-     * MAX_SEITEN zu je 100.
+     * $arbeit mit diesem Zugang ausführen: Jede Anfrage dabei geht nur an
+     * $adresse und mit genau diesem Token (dem, das beim Start für diese
+     * Adresse galt) – liest also nie ein inzwischen für eine andere Adresse
+     * eingetragenes Token.
+     *
+     * @template T
+     * @param callable():T $arbeit
+     * @return T
+     */
+    private static function mitZugang(string $adresse, #[\SensitiveParameter] string $token, callable $arbeit): mixed
+    {
+        $vorher = self::$zugang;
+        self::$zugang = [$adresse, $token];
+        try {
+            return $arbeit();
+        } finally {
+            self::$zugang = $vorher;
+        }
+    }
+
+    /**
+     * Alle Seiten einer Liste (results, pagination.next) – höchstens $seiten
+     * zu je $groesse.
      *
      * @param array<string,string> $query
      * @return list<array>
      */
-    private static function alle(string $adresse, string $pfad, array $query = []): array
+    private static function alle(string $adresse, string $pfad, array $query = [], int $groesse = 100, int $seiten = self::MAX_SEITEN): array
     {
         $alle = [];
-        for ($seite = 1; $seite <= self::MAX_SEITEN; $seite++) {
-            $j = self::anfrage($adresse, 'GET', $pfad, null, $query + ['page' => (string) $seite, 'page_size' => '100']);
+        for ($seite = 1; $seite <= $seiten; $seite++) {
+            $j = self::anfrage($adresse, 'GET', $pfad, null, $query + ['page' => (string) $seite, 'page_size' => (string) $groesse]);
             foreach ((array) ($j['results'] ?? []) as $x) {
                 if (is_array($x)) {
                     $alle[] = $x;
@@ -768,9 +860,18 @@ final class Authentik
         if (!self::pfadErlaubt($methode, $pfad)) {
             throw new AuthentikFehler('PowerManagement ruft ' . $methode . ' ' . $pfad . ' bei Authentik nicht auf.', 0);
         }
-        $token = self::token();
+        // Das Token nur an die Adresse, für die es gilt: im Lauf das vom Start (mitZugang), sonst das
+        // eingetragene nur für die eingetragene Adresse.
+        if (self::$zugang !== null) {
+            [$fuer, $token] = self::$zugang;
+            if ($fuer !== $adresse) {
+                throw new AuthentikFehler('PowerManagement schickt das API-Token nur an ' . $fuer . '.', 0);
+            }
+        } else {
+            $token = self::adresse() === $adresse ? self::token() : '';
+        }
         if ($token === '') {
-            throw new AuthentikFehler('Kein API-Token für Authentik hinterlegt.', 0);
+            throw new AuthentikFehler('Kein API-Token für diese Adresse von Authentik hinterlegt.', 0);
         }
         $url = $adresse . '/api/v3/' . $pfad . ($query === [] ? '' : '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986));
         // Jede Anfrage bis ZEIT, alle zusammen nicht über die Frist der Web-Anfrage (Einrichten sind ein Dutzend).
@@ -792,7 +893,7 @@ final class Authentik
             'ms' => (int) round((hrtime(true) - $start) / 1e6)]);
         if (!($a['ok'] ?? false)) {
             if ((int) ($a['nummer'] ?? 0) === Http::ZU_GROSS) {
-                throw new AuthentikFehler('Die Antwort von Authentik ist zu groß – Adresse prüfen.', $status);
+                throw new AuthentikFehler('Die Antwort von Authentik ist zu groß (über ' . intdiv(self::MAX_ANTWORT, 1024) . ' KiB) – abgebrochen.', $status);
             }
             throw new AuthentikFehler('Authentik ist nicht erreichbar (' . self::kurz((string) ($a['fehler'] ?? '')) . ') – Adresse, DNS und ausgehendes HTTPS prüfen.', 0);
         }
