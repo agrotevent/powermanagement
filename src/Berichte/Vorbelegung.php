@@ -297,15 +297,15 @@ final class Vorbelegung
     }
 
     /**
-     * Das Inventarstück, das jetzt als diese Anlage steht: ein Verteiler aus
-     * dem Inventar, sonst ein Zwischenstecker an der Einspeisung – nicht einer
-     * an einem Abgang (der misst nur diesen Abgang).
+     * Das Inventarstück, das jetzt als diese Anlage steht: ein Verteiler oder
+     * Generator aus dem Inventar, sonst ein Zwischenstecker an der Einspeisung
+     * – nicht einer an einem Abgang (der misst nur diesen Abgang).
      */
     public static function einsatz(int $objektId): ?array
     {
         $einsaetze = InventarService::einsaetzeAnObjekt($objektId);
         foreach ($einsaetze as $e) {
-            if ($e['inventar_art'] === 'verteilung') {
+            if (in_array($e['inventar_art'], ['verteilung', 'generator'], true)) {
                 return $e;
             }
         }

@@ -234,7 +234,8 @@ final class VerteilerBundle
                 'synced_hash' => (string) $v['synced_hash'], 'synced_at' => (string) ($v['synced_at'] ?? ''),
             ];
         }
-        foreach (Database::select('SELECT id, kennung, name, synced_hash, synced_at FROM inventar ORDER BY kennung') as $i) {
+        // Generatoren aus dem Inventar gehen (noch) nicht über den Abgleich – ältere Instanzen kennen die Art nicht.
+        foreach (Database::select("SELECT id, kennung, name, synced_hash, synced_at FROM inventar WHERE art <> 'generator' ORDER BY kennung") as $i) {
             $daten = self::stueckLesen((int) $i['id']);
             if ($daten === null) {
                 continue;
@@ -446,6 +447,9 @@ final class VerteilerBundle
             return ['ok' => false, 'message' => $fehler, 'hinweis' => ''];
         }
         $s = self::inhalt($daten);
+        if (($s['art'] ?? '') === 'generator') {
+            return ['ok' => false, 'message' => 'Generatoren aus dem Inventar gehen noch nicht über den Verteiler-Abgleich.', 'hinweis' => ''];
+        }
         $kennung = trim((string) ($s['kennung'] ?? ''));
         $vorhanden = Database::first('SELECT id FROM inventar WHERE sync_key = ?', [$schluessel])
             ?? ($kennung !== '' ? Database::first("SELECT id FROM inventar WHERE sync_key = '' AND LOWER(kennung) = LOWER(?)", [$kennung]) : null);

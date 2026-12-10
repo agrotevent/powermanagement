@@ -441,6 +441,22 @@ try {
     $tankTyp = AnlagenService::find($tankTypId);
     gleich([count(AnlagenService::anschluesse($tankTypId)), $tankTyp['nennleistung_kva'], (int) $tankTyp['ist_vorlage']], [0, null, 1], 'ein Tank-Typ bleibt ohne Anschlüsse und Leistung');
 
+    // ------------------------------------------------ Generator aus dem Inventar: (noch) nicht im Abgleich
+    // Ältere Instanzen kennen die Art nicht – weder hinaus noch herein.
+    $genStueck = (int) InventarService::speichern(null, ['art' => 'generator', 'kennung' => $K . '-G1', 'seriennummer' => 'SN-' . $k,
+        'messgeraete' => [['geraet' => 'shellypro3em-gen-' . $k, 'kanal' => 'em:0', 'stelle' => 'erzeugung']]])['id'];
+    $genKey = VerteilerBundle::stueckSchluessel($genStueck);
+    pruefe(!isset(VerteilerBundle::hier()['inventar'][$genKey]) && isset(VerteilerBundle::hier()['inventar'][$tsKey]), 'Generator steht nicht unter „hier“ (Vergleich, Hochladen)');
+    $hoch = VerteilerSync::hochladen([['inventar', $genKey]], 'pruefung');
+    pruefe(!is_file($kopie . '/verteiler/inventar/' . $genKey . '.json') && $dortDatei('verteiler/inventar/' . $genKey . '.json') === null,
+        'Generator nicht hochgeladen: ' . $hoch['message']);
+    $genDaten = VerteilerBundle::stueckLesen($genStueck);
+    $genDaten['schluessel'] = 'fremd-generator-' . $k;
+    $an = VerteilerBundle::stueckAnwenden('fremd-generator-' . $k, $genDaten, static fn (string $s): ?int => null);
+    pruefe(!$an['ok'] && str_contains($an['message'], 'Generatoren aus dem Inventar gehen noch nicht')
+        && (int) Database::scalar('SELECT COUNT(*) FROM inventar WHERE sync_key = ?', ['fremd-generator-' . $k]) === 0, 'Generator aus einer Datei nicht übernommen');
+    InventarService::loeschen($genStueck);
+
     // ------------------------------------------------ Verweise (Symlinks) im Repository
     // Die andere Installation macht verteiler/inventar zu einem Verweis auf
     // einen Ordner des App-Benutzers und eine Typ-Datei zu einem auf eine

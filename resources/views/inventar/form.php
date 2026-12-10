@@ -8,14 +8,17 @@ $neu = (int) $item['id'] === 0;
 $art = (string) $item['art'];
 $zs = $art === 'zwischenstecker';
 $ts = $art === 'tanksensor';
+$gen = $art === 'generator';
 $title = $neu ? match ($art) {
     'zwischenstecker' => 'Neuer Zwischenstecker',
     'tanksensor'      => 'Neuer Tanksensor',
+    'generator'       => 'Neuer Generator',
     default           => 'Neuer Verteiler',
 } : $item['kennung'] . ' bearbeiten';
 $subtitle = match ($art) {
     'zwischenstecker' => 'Messadapter bis 125 A – misst, wo er gesteckt wird',
     'tanksensor'      => 'Füllstandsonde mit ihrem Shelly – misst im Tank, in den sie eingebaut wird',
+    'generator'       => 'Stromerzeugungsaggregat aus dem Lager mit seinen Shellys – steht beim Aufbau als Generator',
     default           => 'Verteiler aus dem Lager mit seinen Shellys',
 };
 $stellen = match ($art) {
@@ -46,9 +49,9 @@ $u4 = TankRechnung::zahlLesen($sensor['u_bei_4ma'] ?? null);
         <div class="grid grid-2">
             <div>
                 <div class="field"><label for="kennung">Inventarnummer (Aufkleber)</label>
-                    <input id="kennung" name="kennung" required value="<?= View::e($item['kennung']) ?>" placeholder="<?= match ($art) { 'zwischenstecker' => 'z. B. ZS-63-02', 'tanksensor' => 'z. B. TS-01', default => 'z. B. PD63-07' } ?>"></div>
+                    <input id="kennung" name="kennung" required value="<?= View::e($item['kennung']) ?>" placeholder="<?= match ($art) { 'zwischenstecker' => 'z. B. ZS-63-02', 'tanksensor' => 'z. B. TS-01', 'generator' => 'z. B. G-60-03', default => 'z. B. PD63-07' } ?>"></div>
                 <div class="field"><label for="name">Name</label>
-                    <input id="name" name="name" value="<?= View::e($item['name']) ?>" placeholder="<?= $ts ? 'optional, z. B. „Sonde 0–2 m, 5 m Kabel“' : 'optional, z. B. „roter PD 63 mit 3EM“' ?>"></div>
+                    <input id="name" name="name" value="<?= View::e($item['name']) ?>" placeholder="<?= $ts ? 'optional, z. B. „Sonde 0–2 m, 5 m Kabel“' : ($gen ? 'optional, z. B. „SG 60 im Anhänger“' : 'optional, z. B. „roter PD 63 mit 3EM“') ?>"></div>
                 <?php if ($zs): ?>
                     <div class="field"><label for="steckertyp_id">Steckverbinder</label>
                         <select id="steckertyp_id" name="steckertyp_id" required>
@@ -58,7 +61,7 @@ $u4 = TankRechnung::zahlLesen($sensor['u_bei_4ma'] ?? null);
                             <?php endforeach; ?>
                         </select></div>
                 <?php elseif (!$ts): ?>
-                    <div class="field"><label for="vorlage_id">Typ (Standard-Verteiler)</label>
+                    <div class="field"><label for="vorlage_id"><?= $gen ? 'Generator-Typ (Katalog)' : 'Typ (Standard-Verteiler)' ?></label>
                         <select id="vorlage_id" name="vorlage_id" data-stellen-je-typ="<?= View::e((string) json_encode($stellenJeTyp, JSON_UNESCAPED_UNICODE)) ?>">
                             <option value="">– ohne Typ –</option>
                             <?php foreach ($vorlagen as $v): ?>
@@ -75,6 +78,7 @@ $u4 = TankRechnung::zahlLesen($sensor['u_bei_4ma'] ?? null);
                 <h3><?= $ts ? 'Messkanal' : 'Shellys' ?></h3>
                 <p class="help"><?= match ($art) {
                     'zwischenstecker' => 'Der Shelly im Zwischenstecker misst den Durchgang – am Abgang oder an der Einspeisung, wo der Stecker beim Aufbau steckt.',
+                    'generator'       => 'Ein Shelly am Ausgang misst, was der Generator erzeugt; Shellys an einzelnen Abgängen messen, was dort hängt.',
                     'tanksensor'      => 'Der Shelly, an dem die Sonde hängt – etwa ein Plus Uni (voltmeter:100), ein Plus mit Add-on (input:100) oder ein Uni (adc:0). Er meldet nur den Rohwert; Füllhöhe und Liter rechnet die App aus der Kennlinie.',
                     default           => 'Ein Shelly an der Einspeisung misst den ganzen Verteiler; Shellys an einzelnen Abgängen messen, was dort hängt. Beides geht auch zusammen.',
                 } ?></p>

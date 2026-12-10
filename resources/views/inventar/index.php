@@ -4,7 +4,7 @@ use App\Support\View;
 use App\Support\Zeit;
 
 $title = 'Inventar';
-$subtitle = 'Verteiler, Zwischenstecker und Tanksensoren mit ihren Shellys – beim Aufbau in geplante Anlagen eingesetzt';
+$subtitle = 'Verteiler, Zwischenstecker, Generatoren und Tanksensoren mit ihren Shellys – beim Aufbau in geplante Anlagen eingesetzt';
 $zustand = [
     'lager'      => ['im Lager', 'ok'],
     'im_einsatz' => ['im Einsatz', 'info'],
@@ -27,6 +27,7 @@ $zustand = [
     <?php if ($darf): ?>
         <a class="btn btn-primary btn-sm" href="/inventar/neu?art=verteilung">+ Verteiler</a>
         <a class="btn btn-sm" href="/inventar/neu?art=zwischenstecker">+ Zwischenstecker</a>
+        <a class="btn btn-sm" href="/inventar/neu?art=generator">+ Generator</a>
         <a class="btn btn-sm" href="/inventar/neu?art=tanksensor">+ Tanksensor</a>
     <?php endif; ?>
 </div>

@@ -15,8 +15,8 @@ use App\Tanks\TankRechnung;
 use App\Tanks\TankService;
 
 /**
- * Inventar: Verteiler, Zwischenstecker und Tanksensoren aus dem Lager, mit
- * ihren Shellys.
+ * Inventar: Verteiler, Zwischenstecker, Generatoren und Tanksensoren aus dem
+ * Lager, mit ihren Shellys.
  *
  * Ein Inventarstück ist ein bestimmtes Gerät (Aufkleber PD63-07). Seine
  * Shellys sind ihm fest zugeordnet – an der Einspeisung, an einzelnen
@@ -35,12 +35,19 @@ use App\Tanks\TankService;
  * und wird dort zum Messpunkt „Füllstand“; mit dem Einbau entsteht seine
  * erste Kennlinie (TankService::einsatzKalibrieren). Ein neuer Sensor im
  * selben Tank ersetzt den alten.
+ *
+ * Ein **Generator** (Stromerzeugungsaggregat mit Katalog-Typ, Seriennummer
+ * und Shellys am Ausgang bzw. an Abgängen) geht nur in eine Anlage der Art
+ * Generator, an keinen Anschluss; ein neuer Generator in derselben Anlage
+ * ersetzt den alten. Inbetriebnahmeprotokolle nennen ihn über
+ * bericht_aggregate. Über den Verteiler-Abgleich geht er (noch) nicht.
  */
 final class InventarService
 {
     public const ARTEN = [
         'verteilung'      => 'Verteiler',
         'zwischenstecker' => 'Zwischenstecker',
+        'generator'       => 'Generator',
         'tanksensor'      => 'Tanksensor',
     ];
 
@@ -129,7 +136,7 @@ final class InventarService
         $i['art_name'] = self::ARTEN[$i['art']] ?? $i['art'];
         $i['eigenschaften'] = TankService::sensordaten($i['eigenschaften'] ?? null);
         $i['typ'] = match ($i['art']) {
-            'verteilung' => (string) ($i['vorlage_modell'] ?: $i['vorlage_name'] ?: 'ohne Typ'),
+            'verteilung', 'generator' => (string) ($i['vorlage_modell'] ?: $i['vorlage_name'] ?: 'ohne Typ'),
             'tanksensor' => $i['eigenschaften'] !== [] ? TankRechnung::sensorKurz($i['eigenschaften']) : 'ohne Sensordaten',
             default      => (string) ($i['stecker_name'] ?? 'ohne Stecker'),
         };
@@ -157,7 +164,8 @@ final class InventarService
         if ($item['art'] === 'tanksensor') {
             return ['fuellstand' => 'Füllstand'];
         }
-        $out = ['einspeisung' => 'Einspeisung'];
+        // Ein Generator speist ein: sein Shelly am Ausgang misst die Erzeugung.
+        $out = $item['art'] === 'generator' ? ['erzeugung' => 'Ausgang (Erzeugung)'] : ['einspeisung' => 'Einspeisung'];
         if (!empty($item['vorlage_id'])) {
             foreach (AnlagenService::anschluesse((int) $item['vorlage_id']) as $a) {
                 if ($a['richtung'] === 'abgang') {
@@ -223,6 +231,11 @@ final class InventarService
         if ($alt !== null && ($alt['art'] === 'tanksensor') !== ($art === 'tanksensor')) {
             return ['ok' => false, 'message' => 'Aus einem Tanksensor wird kein Verteiler oder Zwischenstecker (und umgekehrt) – bitte neu anlegen.'];
         }
+        // Ein Generator erzeugt, ein Verteiler verteilt: die Messpunkte und die
+        // Inbetriebnahmeprotokolle hängen an der Art.
+        if ($alt !== null && ($alt['art'] === 'generator') !== ($art === 'generator')) {
+            return ['ok' => false, 'message' => 'Aus einem Generator wird kein Verteiler oder Zwischenstecker (und umgekehrt) – bitte neu anlegen.'];
+        }
         $kennung = trim((string) ($daten['kennung'] ?? ''));
         if ($kennung === '') {
             return ['ok' => false, 'message' => 'Das Stück braucht eine Inventarnummer (den Aufkleber).'];
@@ -237,6 +250,11 @@ final class InventarService
         if ($art === 'verteilung') {
             if ($vorlageId > 0 && Database::first("SELECT id FROM objekte WHERE id = ? AND ist_vorlage = 1 AND art = 'verteilung'", [$vorlageId]) === null) {
                 return ['ok' => false, 'message' => 'Diesen Verteiler-Typ gibt es im Katalog nicht.'];
+            }
+            $steckerId = 0;
+        } elseif ($art === 'generator') {
+            if ($vorlageId > 0 && Database::first("SELECT id FROM objekte WHERE id = ? AND ist_vorlage = 1 AND art = 'generator'", [$vorlageId]) === null) {
+                return ['ok' => false, 'message' => 'Diesen Generator-Typ gibt es im Katalog nicht.'];
             }
             $steckerId = 0;
         } elseif ($art === 'tanksensor') {
@@ -270,7 +288,7 @@ final class InventarService
             }
             $stelle = (string) ($g['stelle'] ?? '');
             if (!isset($stellen[$stelle])) {
-                $stelle = (string) array_key_first($stellen);    // Einspeisung, Durchgang bzw. Füllstand
+                $stelle = (string) array_key_first($stellen);    // Einspeisung, Erzeugung, Durchgang bzw. Füllstand
             }
             $schluessel = $geraet . '|' . $kanal;
             if (isset($geraete[$schluessel])) {
@@ -369,11 +387,12 @@ final class InventarService
     /**
      * Ein Stück in eine Anlage einsetzen: „der PD63-07 steht jetzt als
      * Foodtruck-Verteiler“, „der Zwischenstecker ZS-63-02 steckt am Abgang X3
-     * des Aggregats“, „TS-01 misst jetzt im Tank Aggregat 1“. Steckt das
+     * des Aggregats“, „TS-01 misst jetzt im Tank Aggregat 1“, „G-60-03 steht
+     * jetzt als Aggregat 2“. Steckt das
      * Stück noch woanders, endet der alte Einsatz. Was vorher an derselben
      * Stelle steckte, ebenso.
      *
-     * @param bool $typUebernehmen Verteiler: die Anlage auf den Typ des Stücks umstellen, wenn er abweicht
+     * @param bool $typUebernehmen Verteiler und Generator: die Anlage auf den Typ des Stücks umstellen, wenn er abweicht
      * @param array{offset_mm?:mixed,d_leer_mm?:mixed} $einbau Tanksensor: Sondenspitze bzw. Sensorfläche über dem Boden (mm)
      * @return array{ok:bool,message:string,einsatz_id?:int}
      */
@@ -391,6 +410,12 @@ final class InventarService
         if ($item['art'] === 'verteilung') {
             if ($objekt['art'] !== 'verteilung') {
                 return ['ok' => false, 'message' => 'Ein Verteiler aus dem Inventar gehört in eine Verteilung, nicht in „' . $objekt['art_name'] . '“.'];
+            }
+            $anschlussId = null;
+        } elseif ($item['art'] === 'generator') {
+            // Vor dem Zweig „elektrisch“: ein Generator steckt an keinem Anschluss.
+            if ($objekt['art'] !== 'generator') {
+                return ['ok' => false, 'message' => 'Ein Generator aus dem Inventar gehört in einen Generator, nicht in „' . $objekt['art_name'] . '“.'];
             }
             $anschlussId = null;
         } elseif ($item['art'] === 'tanksensor') {
@@ -422,6 +447,7 @@ final class InventarService
         foreach (self::einsaetzeAnObjekt($objektId) as $e) {
             $gleicheStelle = match ($item['art']) {
                 'verteilung' => $e['inventar_art'] === 'verteilung',
+                'generator'  => $e['inventar_art'] === 'generator',     // ein Aggregat je Anlage: das neue ersetzt das alte
                 'tanksensor' => $e['inventar_art'] === 'tanksensor',    // ein Sensor je Tank: der neue ersetzt den alten
                 default      => $e['inventar_art'] === 'zwischenstecker' && (int) ($e['anschluss_id'] ?? 0) === (int) ($anschlussId ?? 0),
             };
@@ -431,7 +457,7 @@ final class InventarService
             }
         }
 
-        if ($item['art'] === 'verteilung') {
+        if ($item['art'] === 'verteilung' || $item['art'] === 'generator') {
             $vorlage = !empty($item['vorlage_id']) ? AnlagenService::find((int) $item['vorlage_id']) : null;
             if ($vorlage !== null && $typUebernehmen && trim((string) $vorlage['modell']) !== trim((string) $objekt['modell'])) {
                 $umstellung = AnlagenService::typUebernehmen($objektId, (int) $vorlage['id']);
@@ -488,6 +514,9 @@ final class InventarService
             if ($g['stelle'] === 'fuellstand') {
                 // Tanksensor: misst den Füllstand des Tanks, an keinem Anschluss.
                 $rolle = 'fuellstand';
+            } elseif ($g['stelle'] === 'erzeugung') {
+                // Generator: misst am Ausgang, was er erzeugt – an keinem Anschluss.
+                $rolle = 'erzeugung';
             } elseif ($g['stelle'] === 'durchgang') {
                 // Zwischenstecker: misst, wo er steckt – am Abgang oder an der Einspeisung.
                 $anschlussId = $einsatz['anschluss_id'] !== null ? (int) $einsatz['anschluss_id'] : null;
