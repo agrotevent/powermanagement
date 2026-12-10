@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <?= View::partial('partials/webapp-kopf') ?>
-<title><?= View::e(($title ?? 'Anmeldung') . ' · ' . ($appName ?? 'MasterAdmin')) ?></title>
+<title><?= View::e(($title ?? 'Anmeldung') . ' · ' . ($appName ?? 'PowerManagement')) ?></title>
 <link rel="stylesheet" href="<?= View::asset('/assets/css/app.css') ?>">
 </head>
 <body>

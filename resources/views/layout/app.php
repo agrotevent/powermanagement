@@ -1,5 +1,6 @@
 <?php
 /** @var string $content */
+use App\Support\Symbole;
 use App\Support\View;
 
 $title    = $title ?? ($appName ?? 'PowerManagement');
@@ -25,7 +26,6 @@ try {
     }
 } catch (e) { /* privater Modus: dann eben breit */ }
 </script>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23b45309'/><path d='M18 3 7 18h7l-2 11 11-15h-7z' fill='white'/></svg>">
 </head>
 <body>
 <div class="layout">
@@ -50,6 +50,11 @@ try {
             <button class="nav-toggle" type="button" id="nav-toggle" aria-label="Navigation anzeigen" aria-expanded="false">
                 <span></span>
             </button>
+            <?php /* Das Logo in der Kopfleiste nur, solange die Seitenleiste zu ist (app.css, unter 1000 px). */ ?>
+            <a class="topbar-logo" href="<?= View::e(\App\Auth\Auth::landingPath()) ?>">
+                <img class="logo-hell" src="<?= View::asset('/assets/img/setnetz-logo.svg') ?>" alt="Setnetz" width="70" height="28">
+                <img class="logo-dunkel" src="<?= View::asset('/assets/img/setnetz-logo-inverse.svg') ?>" alt="Setnetz" width="70" height="28" loading="lazy">
+            </a>
             <div>
                 <h1 class="page-title"><?= View::e($title) ?></h1>
                 <?php if ($subtitle !== ''): ?><div class="page-sub"><?= View::e($subtitle) ?></div><?php endif; ?>
@@ -59,26 +64,26 @@ try {
             <?php $auswahl = count(\App\Services\MesspunktService::auswertung()); ?>
             <?php if ($auswahl > 0 && View::can('statistik.view')): ?>
                 <a class="auswertung-zeichen" href="/statistik" title="Messgeräte in der Auswertung">
-                    <span aria-hidden="true">📈</span> <span data-auswertung-zahl><?= $auswahl ?></span>
+                    <?= Symbole::svg('statistik') ?> <span data-auswertung-zahl><?= $auswahl ?></span>
                     <span class="sr-only">Messgeräte in der Auswertung</span>
                 </a>
             <?php endif; ?>
             <?php $updateHinweis = empty($demoMode) && View::can('system.update') ? \App\Services\UpdateService::navHinweis() : null; ?>
             <?php if ($updateHinweis !== null): ?>
                 <a class="update-zeichen <?= View::e($updateHinweis['stufe']) ?>" href="/system/update" title="<?= View::e($updateHinweis['text']) ?>">
-                    <span aria-hidden="true">⟳</span> <span class="zahl"><?= isset($updateHinweis['zahl']) ? (int) $updateHinweis['zahl'] : '!' ?></span>
+                    <?= Symbole::svg('neu') ?> <span class="zahl"><?= isset($updateHinweis['zahl']) ? (int) $updateHinweis['zahl'] : '!' ?></span>
                     <span class="sr-only"><?= View::e($updateHinweis['text']) ?></span>
                 </a>
             <?php endif; ?>
             <div class="userbox">
                 <div class="avatar"><?= View::e($initials) ?></div>
                 <div class="userbox-name">
-                    <div style="font-weight:600"><?= View::e($user !== null ? (string) ($user['full_name'] ?: $user['username']) : '') ?></div>
+                    <div><?= View::e($user !== null ? (string) ($user['full_name'] ?: $user['username']) : '') ?></div>
                     <div class="small muted"><a href="/profil">Profil</a></div>
                 </div>
                 <form method="post" action="/logout" style="margin:0">
                     <?= \App\Support\Csrf::field() ?>
-                    <button class="btn btn-sm btn-ghost" type="submit">Abmelden</button>
+                    <button class="btn btn-sm btn-ghost" type="submit" title="Abmelden" aria-label="Abmelden"><?= Symbole::svg('abmelden') ?><span class="abmelden-wort">Abmelden</span></button>
                 </form>
             </div>
         </header>

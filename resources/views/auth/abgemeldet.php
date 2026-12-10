@@ -10,13 +10,9 @@
 ?>
 <div class="login-wrap">
     <div class="login-card">
-        <div class="brand">
-            <div class="logo"><?= View::e($appShort ?? 'PM') ?></div>
-            <div>
-                <strong><?= View::e($appName ?? 'PowerManagement') ?></strong>
-                <div class="small muted"><?= View::e($appSubtitle ?: 'Stromverteilung & Energiedaten') ?></div>
-            </div>
-        </div>
+        <img class="login-logo" src="<?= View::asset('/assets/img/setnetz-logo.svg') ?>" alt="Setnetz – Network &amp; Power" width="170" height="68">
+        <p class="label"><?= View::e($appName ?? 'PowerManagement') ?> · <?= View::e($appSubtitle ?: 'Stromverteilung & Energiedaten') ?></p>
+        <h1>Abgemeldet</h1>
 
         <?= View::partial('partials/flash', ['flashes' => $flashes ?? []]) ?>
 
@@ -24,4 +20,5 @@
         <p><a class="btn btn-primary btn-block" href="<?= View::e($adresse) ?>" rel="noreferrer">Auch bei <?= View::e($name) ?> abmelden</a></p>
         <p><a class="btn btn-block" href="/login">Zur Anmeldung</a></p>
     </div>
+    <footer class="login-fuss">Setnetz GmbH · Network &amp; Power</footer>
 </div>

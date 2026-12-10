@@ -7,7 +7,9 @@ messen, auswerten und, wo erlaubt, schalten.
 
 Gebaut wie [MasterAdmin](https://github.com/agrotevent/mikrotik-masteradmin):
 PHP ohne Framework, SQLite, Leaflet-Grundrisse und derselbe
-Location-Abgleich über Git. Für Smartphone und Tablet ausgelegt.
+Location-Abgleich über Git. Für Smartphone und Tablet ausgelegt. Das
+Erscheinungsbild folgt der Setnetz-CI wie Rentalmanagement (helle
+Seitenleiste mit dem Setnetz-Logo, Inter, Setnetz-Blau).
 
 ![Karte des Demo-Geländes mit Feststromanschlüssen, mobilen Verteilern, Kabeln und Livewerten](docs/bilder/karte.png)
 
@@ -226,6 +228,8 @@ database/migrations/      SQL-Migrationen (SQLite; MySQL/MariaDB vorbereitet)
 deploy/                   Installation/Update Debian, nginx, PHP-FPM, systemd, Mosquitto, Node-RED-Flows
 docs/                     Dokumentation
 public/                   Einstieg index.php, CSS, JS (Leaflet, uPlot, pdf.js mitgeliefert)
+public/assets/fonts/      Inter und IBM Plex Mono für die Oberfläche (SIL OFL 1.1, Lizenzen daneben)
+public/assets/img/        Setnetz-Logo, Favicon und App-Symbole
 resources/views/          Vorlagen (PHP)
 resources/fonts/          Liberation Sans für die PDF (SIL OFL 1.1)
 resources/hilfe/          Hilfe-Seite des Kundenbereichs (Markdown)
@@ -244,3 +248,12 @@ src/Tanks/                Tanks: Rechnung Rohwert → Füllhöhe → Liter (Tank
 storage/                  Datenbank, Grundrisse, Kacheln, Zwischenspeicher, Protokolle, eingegangene Vorschläge
 tests/                    Prüfskripte
 ```
+
+## Mitgelieferte Fremdkomponenten
+
+Die Schriften der Oberfläche, Inter und IBM Plex Mono (SIL Open Font License
+1.1, `public/assets/fonts/`, Lizenztexte daneben), die Schrift der PDF,
+Liberation Sans (SIL Open Font License 1.1, `resources/fonts/`), sowie
+Leaflet, uPlot und pdf.js (`public/assets/vendor/`, jeweils mit ihrer
+Lizenz). Logo, Favicon und App-Symbole unter `public/assets/img/` sind die
+der Setnetz GmbH (wie in Rentalmanagement).

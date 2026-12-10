@@ -12,6 +12,7 @@ $eingaenge = array_values(array_filter($anschluesse, static fn ($a) => $a['richt
 ?>
 <div class="druck-blatt">
     <header class="druck-kopf">
+        <img class="druck-logo" src="<?= View::asset('/assets/img/setnetz-logo.svg') ?>" alt="Setnetz – Network &amp; Power" width="160" height="64">
         <div>
             <h1><?= View::e($objekt['name']) ?></h1>
             <div><?= View::e($art['name']) ?><?= $objekt['kennung'] !== '' ? ' · ' . View::e($objekt['kennung']) : '' ?>

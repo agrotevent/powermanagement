@@ -6,6 +6,10 @@
  * Anmeldedienst. Bei „nur SSO“ ist das Kennwortformular eingeklappt (für
  * Kundenzugänge und den Notzugang), ganz ohne JavaScript (<details>).
  *
+ * Aufbau wie die Anmeldung von Rentalmanagement (Setnetz-CI): das Logo,
+ * darunter klein der Name der Oberfläche (app.name, mit app.subtitle),
+ * „Anmelden“, unten der Fuß „Setnetz GmbH · Network & Power“.
+ *
  * @var ?string $sso Beschriftung („Authentik“) oder null ohne SSO
  * @var bool $nurSso
  * @var bool $lokal Kennwortformular aufgeklappt
@@ -32,13 +36,9 @@ $formular = static function (bool $hauptweg) use ($next): string {
 ?>
 <div class="login-wrap">
     <div class="login-card">
-        <div class="brand">
-            <div class="logo"><?= View::e($appShort ?? 'PM') ?></div>
-            <div>
-                <strong style="font-size:1.05rem"><?= View::e($appName ?? 'PowerManagement') ?></strong>
-                <div class="small muted"><?= View::e($appSubtitle ?: 'Stromverteilung & Energiedaten') ?></div>
-            </div>
-        </div>
+        <img class="login-logo" src="<?= View::asset('/assets/img/setnetz-logo.svg') ?>" alt="Setnetz – Network &amp; Power" width="170" height="68">
+        <p class="label"><?= View::e($appName ?? 'PowerManagement') ?> · <?= View::e($appSubtitle ?: 'Stromverteilung & Energiedaten') ?></p>
+        <h1>Anmelden</h1>
 
         <?= View::partial('partials/flash', ['flashes' => $flashes ?? []]) ?>
 
@@ -68,4 +68,5 @@ $formular = static function (bool $hauptweg) use ($next): string {
             </div>
         <?php endif; ?>
     </div>
+    <footer class="login-fuss">Setnetz GmbH · Network &amp; Power</footer>
 </div>

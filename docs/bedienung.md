@@ -5,6 +5,12 @@ funktioniert sie genauso. Sie lässt sich als Web-App auf den Startbildschirm
 legen (Browser-Menü → *Zum Startbildschirm*). Livewerte aktualisieren sich
 alle 5 Sekunden, solange die Seite offen ist.
 
+Das Erscheinungsbild folgt der Setnetz-CI wie Rentalmanagement. Die
+Seitenleiste lässt sich am PC mit dem Knopf neben dem Logo schmal stellen –
+dann bleiben nur die Symbole, die Beschriftung steht im Tooltip (gut für
+die Karte). Unter 1000 px Breite ist sie zu und klappt über den Knopf oben
+links aus. Mit dem Finger sind Knöpfe und Felder größer als mit der Maus.
+
 Die Bilder zeigen das Demo-Gelände (`php bin/power demo:seed`): ein
 Festivalgelände mit Netzanschluss, Energiesäulen, Aggregat mit Tank,
 Speicher, Verteilern, einer Foodtruck-Meile, einem laufenden Aufbau,

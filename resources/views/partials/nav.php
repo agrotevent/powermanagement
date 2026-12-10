@@ -1,62 +1,64 @@
 <?php
+use App\Support\Symbole;
 use App\Support\View;
 
 $path = parse_url((string) ($activePath ?? '/'), PHP_URL_PATH) ?: '/';
 $is = static fn (string $prefix): string => ($path === $prefix || str_starts_with($path, rtrim($prefix, '/') . '/')) ? ' active' : '';
 
 /*
- * Die Gruppen der Seitenleiste – aufgebaut wie in MasterAdmin: schmale
- * Gruppen, einklappbar, die Gruppe der aktuellen Seite steht offen.
+ * Die Gruppen der Seitenleiste: einklappbar, die Gruppe der aktuellen
+ * Seite steht offen. Dritter Wert: das Symbol (App\Support\Symbole) –
+ * schmal gestellt bleibt nur es stehen, die Beschriftung steht im Tooltip.
  * Vierter Wert: das Recht, ohne das der Eintrag nicht erscheint.
  */
 $groups = [
     'Übersicht' => [
-        ['/dashboard', 'Übersicht & Live', null, 'dashboard.view'],
-        ['/karte',     'Karte',            null, 'karte.view'],
-        ['/aufbau',    'Aufbau & Abgleich', null, 'anlagen.view'],
-        ['/berichte',  'Übergabeberichte', null, 'berichte.view'],
+        ['/dashboard', 'Übersicht & Live', 'uebersicht', 'dashboard.view'],
+        ['/karte',     'Karte',            'karte',      'karte.view'],
+        ['/aufbau',    'Aufbau & Abgleich', 'aufbau',    'anlagen.view'],
+        ['/berichte',  'Übergabeberichte', 'bericht',    'berichte.view'],
     ],
     'Anlagen' => [
-        ['/anlagen',              'Alle Anlagen',        null, 'anlagen.view'],
-        ['/anlagen?fest=1',        'Feststromanschlüsse', 'F', 'anlagen.view'],
-        ['/anlagen?art=verteilung','Verteilungen',        'V', 'anlagen.view'],
-        ['/anlagen?art=generator', 'Generatoren',         'G', 'anlagen.view'],
-        ['/anlagen?art=wechselrichter', 'Wechselrichter', 'W', 'anlagen.view'],
-        ['/anlagen?art=tank',      'Tanks',               'T', 'anlagen.view'],
-        ['/anlagen/baum',         'Verteilbaum',         null, 'anlagen.view'],
-        ['/anlagen/katalog',      'Standard-Verteiler',  null, 'anlagen.view'],
-        ['/inventar',             'Inventar',            null, 'datenquellen.view'],
-        ['/verteiler-abgleich',   'Verteiler-Abgleich',  null, 'inventory.pull'],
-        ['/stecker',              'Steckverbinder',      null, 'stecker.manage'],
+        ['/anlagen',              'Alle Anlagen',        'anlagen',        'anlagen.view'],
+        ['/anlagen?fest=1',        'Feststromanschlüsse', 'feststrom',     'anlagen.view'],
+        ['/anlagen?art=verteilung','Verteilungen',        'verteilung',    'anlagen.view'],
+        ['/anlagen?art=generator', 'Generatoren',         'generator',     'anlagen.view'],
+        ['/anlagen?art=wechselrichter', 'Wechselrichter', 'wechselrichter', 'anlagen.view'],
+        ['/anlagen?art=tank',      'Tanks',               'tank',          'anlagen.view'],
+        ['/anlagen/baum',         'Verteilbaum',         'verteilbaum',    'anlagen.view'],
+        ['/anlagen/katalog',      'Standard-Verteiler',  'katalog',        'anlagen.view'],
+        ['/inventar',             'Inventar',            'inventar',       'datenquellen.view'],
+        ['/verteiler-abgleich',   'Verteiler-Abgleich',  'abgleich',       'inventory.pull'],
+        ['/stecker',              'Steckverbinder',      'stecker',        'stecker.manage'],
     ],
     'Auswertung' => [
-        ['/statistik',            'Statistik',           null, 'statistik.view'],
-        ['/bereiche',             'Bereiche',            null, 'anlagen.view'],
-        ['/steuerung/protokoll',  'Schaltprotokoll',     null, 'steuern.protokoll'],
+        ['/statistik',            'Statistik',           'statistik',      'statistik.view'],
+        ['/bereiche',             'Bereiche',            'bereiche',       'anlagen.view'],
+        ['/steuerung/protokoll',  'Schaltprotokoll',     'schalten',       'steuern.protokoll'],
     ],
     'Messtechnik' => [
-        ['/datenquellen',         'Datenquellen & Geräte', null, 'datenquellen.view'],
-        ['/datenquellen/profile', 'Registerprofile',       null, 'datenquellen.view'],
-        ['/datenquellen/mqtt-zugaenge', 'MQTT-Zugänge',    null, 'datenquellen.view'],
+        ['/datenquellen',         'Datenquellen & Geräte', 'datenquellen', 'datenquellen.view'],
+        ['/datenquellen/profile', 'Registerprofile',       'liste',        'datenquellen.view'],
+        ['/datenquellen/mqtt-zugaenge', 'MQTT-Zugänge',    'schluessel',   'datenquellen.view'],
     ],
     'Standorte' => [
-        ['/standorte',            'Standorte & Etagen',  null, 'plans.manage'],
-        ['/location',             'Location-Abgleich',   null, 'inventory.pull'],
-        ['/instanzen',            'Andere Instanzen',    null, 'api.partner'],
-        ['/vorschlaege',          'Änderungsvorschläge', null, 'api.vorschlaege'],
+        ['/standorte',            'Standorte & Etagen',  'standorte',      'plans.manage'],
+        ['/location',             'Location-Abgleich',   'git',            'inventory.pull'],
+        ['/instanzen',            'Andere Instanzen',    'instanzen',      'api.partner'],
+        ['/vorschlaege',          'Änderungsvorschläge', 'eingang',        'api.vorschlaege'],
     ],
     'Kunden' => [
-        ['/kunden',               'Kunden & Kundenbereich', null, 'kunden.view'],
-        ['/geraetepruefung',      'Geräteprüfung',          null, 'geraetepruefung.view'],
+        ['/kunden',               'Kunden & Kundenbereich', 'kunden',      'kunden.view'],
+        ['/geraetepruefung',      'Geräteprüfung',          'pruefung',    'geraetepruefung.view'],
     ],
     'System' => [
-        ['/system/benutzer',      'Benutzer & Freigaben', null, 'system.users.manage'],
-        ['/system/rollen',        'Rollen & Rechte',      null, 'system.users.manage'],
-        ['/system/einstellungen', 'Einstellungen',        null, 'settings.manage'],
-        ['/system/schnittstelle', 'Schnittstelle (API)',  null, 'api.manage'],
-        ['/system/sso',           'Anmeldung (SSO)',      null, 'sso.manage'],
-        ['/audit',                'Audit-Log',            null, 'audit.view'],
-        ['/system/update',        'Update',               null, 'system.update'],
+        ['/system/benutzer',      'Benutzer & Freigaben', 'benutzer',      'system.users.manage'],
+        ['/system/rollen',        'Rollen & Rechte',      'rollen',        'system.users.manage'],
+        ['/system/einstellungen', 'Einstellungen',        'einstellungen', 'settings.manage'],
+        ['/system/schnittstelle', 'Schnittstelle (API)',  'code',          'api.manage'],
+        ['/system/sso',           'Anmeldung (SSO)',      'anmelden',      'sso.manage'],
+        ['/audit',                'Audit-Log',            'verlauf',       'audit.view'],
+        ['/system/update',        'Update',               'update',        'system.update'],
     ],
 ];
 $query = (string) (parse_url((string) ($activePath ?? '/'), PHP_URL_QUERY) ?? '');
@@ -73,17 +75,26 @@ foreach ($groups as $items) {
 }
 // Hinweise an Einträgen (neue Stände, gescheitertes Update) – nur für den, der handeln darf.
 $hinweise = View::can('system.update') ? array_filter(['/system/update' => \App\Services\UpdateService::navHinweis()]) : [];
+/*
+ * Kopf der Leiste wie in Rentalmanagement: das Setnetz-Logo, darunter klein
+ * der Name der Oberfläche (app.name). Schmal gestellt steht statt des Logos
+ * die Marke (app.short_name). Das helle Logo gilt; das inverse ist schon da
+ * für einen späteren Dunkelmodus (in app.css verborgen, „lazy“ – der
+ * Browser holt es nicht, solange es nicht zu sehen ist).
+ */
+$start = \App\Auth\Auth::landingPath();
 ?>
-<nav class="sidebar">
+<nav class="sidebar" aria-label="Hauptnavigation">
     <div class="brand">
-        <div class="logo"><?= View::e($appShort ?? 'PM') ?></div>
-        <div class="brand-text">
-            <strong><?= View::e($appName ?? 'PowerManagement') ?></strong>
-            <span><?= View::e($appSubtitle ?? '') ?></span>
-        </div>
+        <a class="brand-logo" href="<?= View::e($start) ?>">
+            <img class="logo-hell" src="<?= View::asset('/assets/img/setnetz-logo.svg') ?>" alt="Setnetz" width="112" height="45">
+            <img class="logo-dunkel" src="<?= View::asset('/assets/img/setnetz-logo-inverse.svg') ?>" alt="Setnetz" width="112" height="45" loading="lazy">
+            <span class="brand-name"><?= View::e($appName ?? 'PowerManagement') ?></span>
+        </a>
+        <a class="logo" href="<?= View::e($start) ?>" title="<?= View::e($appName ?? 'PowerManagement') ?>"><?= View::e($appShort ?? 'PM') ?></a>
         <button class="menue-schalter" type="button" id="menue-schalter"
                 aria-label="Menü schmaler stellen" aria-pressed="false"
-                title="Menü ein- und ausklappen"><span aria-hidden="true"></span></button>
+                title="Menü ein- und ausklappen"><?= Symbole::svg('menue') ?></button>
     </div>
 
     <?php foreach ($groups as $groupName => $items): ?>
@@ -122,13 +133,9 @@ $hinweise = View::can('system.update') ? array_filter(['/system/update' => \App\
                 <span class="nav-group-pfeil" aria-hidden="true"></span>
             </button>
             <div class="nav-group-items">
-            <?php foreach ($visible as [$href, $label, $num, $perm]): ?>
-                <?php $kuerzel = $num ?? mb_strtoupper(mb_substr($label, 0, 2)); ?>
-                <a class="nav-item<?= $aktivIn($href) ? ' active' : '' ?>" href="<?= View::e($href) ?>" title="<?= View::e($label) ?>">
-                    <span class="num">
-                        <span class="nav-text"><?= $num !== null ? View::e($num) : '·' ?></span>
-                        <span class="nav-kuerzel"><?= View::e($kuerzel) ?></span>
-                    </span>
+            <?php foreach ($visible as [$href, $label, $symbol, $perm]): ?>
+                <a class="nav-item<?= $aktivIn($href) ? ' active' : '' ?>" href="<?= View::e($href) ?>" title="<?= View::e($label) ?>"<?= $aktivIn($href) ? ' aria-current="page"' : '' ?>>
+                    <?= Symbole::svg($symbol, 'nav-symbol') ?>
                     <span class="nav-text"><?= View::e($label) ?></span>
                     <?php if (isset($hinweise[$href])): ?>
                         <span class="nav-hinweis <?= View::e($hinweise[$href]['stufe']) ?>" title="<?= View::e($hinweise[$href]['text']) ?>"><?= isset($hinweise[$href]['zahl']) ? (int) $hinweise[$href]['zahl'] : '!' ?><span class="sr-only"> – <?= View::e($hinweise[$href]['text']) ?></span></span>
@@ -140,7 +147,6 @@ $hinweise = View::can('system.update') ? array_filter(['/system/update' => \App\
     <?php endforeach; ?>
 
     <div class="sidebar-footer nav-text">
-        <?= View::e($appName ?? 'PowerManagement') ?><br>
         <?php if (!empty($demoMode)): ?>Demo-Daten aktiv<?php else: ?>Produktivbetrieb<?php endif; ?>
     </div>
 </nav>

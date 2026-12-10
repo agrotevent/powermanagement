@@ -352,6 +352,44 @@ try {
         pruefe(preg_match('/<script(?![^>]*\bsrc=)/i', $text) !== 1, $name . ': kein Inline-Skript');
         pruefe(preg_match('/\son[a-z]+\s*=/i', $text) !== 1 && stripos($text, 'javascript:') === false, $name . ': kein on…= und kein javascript:');
     }
+    // Setnetz-CI: Layouts, Fehlerseite, Navigation und Kopf der Web-App – jedes <script> mit Nonce
+    // oder aus einer Datei, kein on…=, nichts von außen (Schriften, Stile, Bilder: nur 'self').
+    $layouts = array_merge(glob(dirname(__DIR__) . '/resources/views/layout/*.php') ?: [], [dirname(__DIR__) . '/resources/views/errors/error.php',
+        dirname(__DIR__) . '/resources/views/partials/nav.php', dirname(__DIR__) . '/resources/views/partials/webapp-kopf.php',
+        dirname(__DIR__) . '/resources/views/auth/login.php', dirname(__DIR__) . '/resources/views/kundenbereich/einrichten.php']);
+    pruefe(count($layouts) >= 10, 'Layouts und Anmeldung gefunden');
+    foreach ($layouts as $datei) {
+        $text = (string) file_get_contents($datei);
+        $name = basename(dirname($datei)) . '/' . basename($datei);
+        pruefe(preg_match('/<script(?![^>]*\b(?:nonce|src)=)/i', $text) !== 1, $name . ': jedes <script> mit Nonce oder aus einer Datei');
+        pruefe(preg_match('/\son[a-z]+\s*=/i', $text) !== 1 && stripos($text, 'javascript:') === false, $name . ': kein on…= und kein javascript:');
+        pruefe(preg_match('#\b(?:href|src)="(?:https?:)?//#i', $text) !== 1 && stripos($text, 'googleapis') === false, $name . ': nichts von außen');
+    }
+    // Stylesheets nur mit eigenen Adressen (relativ oder data:), kein @import; jede Schrift aus
+    // @font-face liegt unter public/assets/fonts, mit Lizenz.
+    foreach (glob(dirname(__DIR__) . '/public/assets/css/*.css') ?: [] as $datei) {
+        $css = (string) file_get_contents($datei);
+        preg_match_all('/url\(\s*(["\']?)([^)"\']*)\1\s*\)/i', $css, $adressen);
+        $fremd = array_filter($adressen[2], static fn (string $u): bool => preg_match('#^(?:https?:)?//#i', $u) === 1);
+        pruefe($fremd === [] && stripos($css, '@import') === false, basename($datei) . ': nur eigene Adressen, kein @import');
+    }
+    $appCss = (string) file_get_contents(dirname(__DIR__) . '/public/assets/css/app.css');
+    preg_match_all('/@font-face\s*\{[^}]*\}/', $appCss, $schriften);
+    gleich(count($schriften[0]), 6, 'app.css: @font-face für Inter 400/500/600/700 und IBM Plex Mono 400/500');
+    foreach ($schriften[0] as $schrift) {
+        preg_match('#url\("\.\./fonts/([a-z0-9-]+\.woff2)"\)#', $schrift, $treffer);
+        pruefe(isset($treffer[1]) && is_file(dirname(__DIR__) . '/public/assets/fonts/' . $treffer[1]) && str_contains($schrift, 'font-display: swap'),
+            '@font-face ' . ($treffer[1] ?? '?') . ': Datei unter public/assets/fonts, font-display: swap');
+    }
+    pruefe(is_file(dirname(__DIR__) . '/public/assets/fonts/LICENSE-Inter.txt') && is_file(dirname(__DIR__) . '/public/assets/fonts/LICENSE-IBM-Plex.txt'),
+        'Lizenzen der Schriften liegen neben ihnen (SIL OFL 1.1)');
+    // Die Symbole der Navigation: nur Striche (path, rect, circle, ellipse), keine Verweise, kein Stil, kein Ereignis.
+    foreach (\App\Support\Symbole::PFADE as $name => $inhalt) {
+        pruefe(preg_match('#^(?:<(?:path|rect|circle|ellipse)(?: [a-z-]+="[^"<>]*")+/>)+$#', $inhalt) === 1
+            && preg_match('/\b(?:on[a-z]+|href|xlink|style)\s*=/i', $inhalt) !== 1, 'Symbol „' . $name . '“: nur Striche, keine Verweise');
+    }
+    pruefe(str_contains(\App\Support\Symbole::svg('karte', 'x"><script>'), 'class="x&quot;&gt;&lt;script&gt;"')
+        && str_contains(\App\Support\Symbole::svg('gibt-es-nicht'), '<circle cx="12" cy="12" r="2"/>'), 'Symbole::svg(): Klasse maskiert, unbekannter Name → Punkt');
 
     // Was der Anmeldedienst schickt (Name dort, Name, E-Mail, Gruppen einer Anfrage oder
     // Verknüpfung) und Befunde der Prüfung kommen auf /system/sso nur maskiert an.

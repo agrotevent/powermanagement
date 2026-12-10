@@ -26,8 +26,8 @@ final class Settings
     /** Schlüssel, die aus der Datenbank in die Konfiguration übernommen werden. */
     public const OVERRIDABLE = [
         'app.name'          => 'Titel der Oberfläche',
-        'app.subtitle'      => 'Untertitel neben dem Logo',
-        'app.short_name'    => 'Kürzel im Logo (1–3 Zeichen)',
+        'app.subtitle'      => 'Unterzeile neben dem Namen auf der Anmeldeseite',
+        'app.short_name'    => 'Marke in der schmal gestellten Seitenleiste (1–3 Zeichen)',
         'app.timezone'      => 'Zeitzone',
         'influx.url'        => 'Adresse der InfluxDB',
         'influx.database'   => 'Datenbank bzw. Bucket in der InfluxDB',
@@ -379,7 +379,7 @@ final class Settings
         return (self::all()[$schluessel] ?? '') !== '';
     }
 
-    /** Kürzel fürs Logo – aus dem Titel abgeleitet, wenn nichts gesetzt ist. */
+    /** Marke der schmal gestellten Seitenleiste – aus dem Titel abgeleitet, wenn nichts gesetzt ist. */
     public static function shortName(): string
     {
         $configured = trim((string) Config::get('app.short_name', ''));
