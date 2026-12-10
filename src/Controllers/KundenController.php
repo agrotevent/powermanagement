@@ -14,7 +14,7 @@ use App\Kunden\KundenEinstellungen;
 use App\Kunden\KundenService;
 use App\Kunden\Pruefnachweise;
 use App\Services\BenutzerService;
-use App\Services\Eventworx;
+use App\Services\Rentalmanagement;
 use App\Services\SiteService;
 use App\Support\EinmalMarke;
 use App\Support\Flash;
@@ -47,11 +47,13 @@ use App\Support\View;
  * nie im Kundenbereich, nie im Audit. Einen Kunden mit Prüflingen der
  * Geräteprüfung löscht KundenService nicht.
  *
- * Eventworx-Vorgänge (Reiter Vorgänge): suchen und verknüpfen mit
- * „kunden.manage“ und „berichte.eventworx“ (die Suche zeigt alle Vorgänge
- * des Mandanten). Beides wartet auf Eventworx und hält dabei die Sitzung
- * nicht (ohneSitzungssperre). Die Treffer stehen direkt in der Antwort;
- * die Sitzung merkt sich nur ihre Kennungen, Nummern und Arten.
+ * Rentalmanagement (Reiter Stammdaten): eine Firma der Merkliste suchen
+ * und verknüpfen mit „kunden.manage“ und „berichte.rental“ (die Suche zeigt
+ * alle Firmen). Die Suche gleicht womöglich erst die Merkliste ab und hält
+ * dabei die Sitzung nicht (ohneSitzungssperre); die Treffer stehen direkt in
+ * der Antwort. Verknüpfen und Lösen fragen Rentalmanagement nicht. Früher mit
+ * Eventworx verknüpfte Vorgänge (Reiter Vorgänge, nur solange es welche gibt)
+ * lassen sich nur noch ansehen und lösen.
  */
 final class KundenController extends Controller
 {
@@ -241,14 +243,14 @@ final class KundenController extends Controller
         $this->redirect(self::ZIEL . '/' . $id . '?tab=freigaben');
     }
 
-    // ------------------------------------------------------------ Vorgänge (Eventworx)
+    // ------------------------------------------------------------ Rentalmanagement
 
     /**
-     * Aufträge und Lieferscheine in Eventworx suchen (q). Die Treffer stehen
-     * direkt in dieser Antwort (nicht zwischengespeichert); gemerkt werden
-     * nur Kennung, Nummer und Art – Verknüpfen nimmt nur diese.
+     * Firmen in der Merkliste suchen (q). Die Treffer stehen direkt in dieser
+     * Antwort (nicht zwischengespeichert). Ist die Merkliste älter als zehn
+     * Minuten, wird vorher abgeglichen – ohne die Sitzung zu halten.
      */
-    public function eventworxSuche(Request $request, array $params): void
+    public function rentalSuche(Request $request, array $params): void
     {
         $kunde = $this->kunde($params);
         if ($kunde === null) {
@@ -256,51 +258,55 @@ final class KundenController extends Controller
         }
         $id = (int) $kunde['id'];
         $text = mb_substr($request->str('q'), 0, 100);
-        [$r, $angemeldet] = $this->ohneSitzungssperre(static fn (): array => KundenService::eventworxSuchen($id, $text));
+        [$r, $angemeldet] = $this->ohneSitzungssperre(static fn (): array => KundenService::rentalSuchen($id, $text));
         if (!$angemeldet) {
             $this->abgemeldet();
             return;
         }
         if (!$r['ok']) {
             Flash::error($r['message']);
-            $this->redirect(self::ZIEL . '/' . $id . '?tab=vorgaenge#eventworx-suche');
+            $this->redirect(self::ZIEL . '/' . $id . '?tab=stammdaten#rental');
             return;
         }
-        KundenService::trefferMerken($id, $r['treffer']);
         header('Cache-Control: no-store');
-        $this->seite($kunde, 'vorgaenge', ['suche' => ['text' => $text, 'treffer' => $r['treffer'], 'message' => $r['message']]]);
+        $this->seite(KundenService::find($id) ?? $kunde, 'stammdaten', ['rm_suche' => ['text' => $text, 'treffer' => $r['treffer'], 'message' => $r['message']]]);
     }
 
     /**
-     * Einen Treffer der Suche verknüpfen: job_id (nur aus den gemerkten
-     * Treffern), bestaetigt, stammdaten. Braucht es eine Bestätigung, steht
-     * die Rückfrage – mit dem Namen aus Eventworx – direkt in der Antwort.
+     * Eine Firma der Merkliste verknüpfen: firma_id, bestaetigt. Braucht es
+     * eine Bestätigung (anderer Name), steht die Rückfrage direkt in der
+     * Antwort.
      */
-    public function eventworxVerknuepfen(Request $request, array $params): void
+    public function rentalVerknuepfen(Request $request, array $params): void
     {
         $kunde = $this->kunde($params);
         if ($kunde === null) {
             return;
         }
         $id = (int) $kunde['id'];
-        $jobId = $request->str('job_id');
-        $bestaetigt = $request->bool('bestaetigt');
-        $stammdaten = $request->bool('stammdaten');
-        [$r, $angemeldet] = $this->ohneSitzungssperre(static fn (): array => KundenService::vorgangVerknuepfen($id, $jobId, $bestaetigt, $stammdaten));
-        if (!$angemeldet) {
-            $this->abgemeldet();
-            return;
-        }
+        $firma = $request->str('firma_id');
+        $r = KundenService::rentalVerknuepfen($id, $firma, $request->bool('bestaetigt'));
         if (!empty($r['bestaetigen'])) {
             header('Cache-Control: no-store');
-            $treffer = KundenService::treffer($id)[$jobId] ?? ['nummer' => '', 'art' => ''];
-            $this->seite(KundenService::find($id) ?? $kunde, 'vorgaenge', ['rueckfrage' => ['job_id' => $jobId, 'text' => $r['message'],
-                'nummer' => $treffer['nummer'], 'stammdaten' => $stammdaten]]);
+            $this->seite($kunde, 'stammdaten', ['rm_rueckfrage' => ['firma_id' => $firma, 'text' => $r['message']]]);
             return;
         }
         $r['ok'] ? Flash::success($r['message']) : Flash::error($r['message']);
-        $this->redirect(self::ZIEL . '/' . $id . '?tab=vorgaenge');
+        $this->redirect(self::ZIEL . '/' . $id . '?tab=stammdaten#rental');
     }
+
+    public function rentalLoesen(Request $request, array $params): void
+    {
+        $kunde = $this->kunde($params);
+        if ($kunde === null) {
+            return;
+        }
+        $r = KundenService::rentalLoesen((int) $kunde['id']);
+        $r['ok'] ? Flash::success($r['message']) : Flash::error($r['message']);
+        $this->redirect(self::ZIEL . '/' . (int) $kunde['id'] . '?tab=stammdaten#rental');
+    }
+
+    // ------------------------------------------------------------ Vorgänge (frühere Eventworx-Verknüpfungen)
 
     public function vorgangLoesen(Request $request, array $params): void
     {
@@ -357,8 +363,9 @@ final class KundenController extends Controller
 
     /**
      * Eine Kundenseite mit einem Reiter (Liste geprüft; ohne „kunden.manage“
-     * nur die Reiter ohne Zugänge, Freigaben, Abrufe). $extra kommt dazu –
-     * Treffer einer Suche, eine Rückfrage –, nur für diese Antwort.
+     * nur die Reiter ohne Zugänge, Freigaben, Abrufe; Vorgänge nur, solange
+     * es frühere aus Eventworx gibt). $extra kommt dazu – Treffer einer Suche,
+     * eine Rückfrage –, nur für diese Antwort.
      *
      * @param array<string,mixed> $kunde
      * @param array<string,mixed> $extra
@@ -366,7 +373,10 @@ final class KundenController extends Controller
     private function seite(array $kunde, string $tab, array $extra = []): void
     {
         $id = (int) $kunde['id'];
-        $tab = array_key_exists($tab, self::REITER) ? $tab : 'uebersicht';
+        $zahlen = KundenService::zahlen($id);
+        // Vorgänge gibt es nur noch aus der Zeit mit Eventworx – ohne sie kein Reiter.
+        $reiter = array_filter(self::REITER, static fn (array $r, string $k): bool => $k !== 'vorgaenge' || $zahlen['vorgaenge'] > 0, ARRAY_FILTER_USE_BOTH);
+        $tab = array_key_exists($tab, $reiter) ? $tab : 'uebersicht';
         $pflegen = Auth::can('kunden.manage');
         if (self::REITER[$tab][1] && !$pflegen) {
             Response::forbidden('Zugänge und Freigaben eines Kunden sieht nur, wer Kunden pflegen darf.');
@@ -376,15 +386,23 @@ final class KundenController extends Controller
         $daten = [
             'kunde'      => $kunde,
             'tab'        => $tab,
-            'reiter'     => array_filter(self::REITER, static fn (array $r): bool => !$r[1] || $pflegen),
+            'reiter'     => array_filter($reiter, static fn (array $r): bool => !$r[1] || $pflegen),
             'pflegen'    => $pflegen,
-            'zahlen'     => KundenService::zahlen($id),
+            'zahlen'     => $zahlen,
             'eingabe'    => $eingabe,
             // Geräteprüfung: Link „Prüflinge dieses Kunden“ nur, wer sie sehen darf.
             'prueflingeSehen' => Auth::can('geraetepruefung.view'),
         ];
         if ($tab === 'uebersicht') {
             $daten['uebersicht'] = KundenService::uebersicht($id);
+        } elseif ($tab === 'stammdaten') {
+            $daten['rental'] = [
+                'darf'         => $pflegen && Auth::can('berichte.rental'),
+                'eingerichtet' => Rentalmanagement::eingerichtet(),
+                'firma'        => KundenService::rentalFirma($kunde),
+                'suche'        => $extra['rm_suche'] ?? null,
+                'rueckfrage'   => $extra['rm_rueckfrage'] ?? null,
+            ];
         } elseif ($tab === 'zugaenge') {
             $daten['zugaenge'] = KundenService::zugaenge($id);
             $daten['darfAusgeben'] = KundenService::darfZugangAusgeben($id);
@@ -408,12 +426,6 @@ final class KundenController extends Controller
             $daten['standorte'] = $alles ? SiteService::all() : [];
         } elseif ($tab === 'vorgaenge') {
             $daten['vorgaenge'] = KundenService::vorgaenge($id);
-            $daten['darfSuchen'] = $pflegen && Auth::can('berichte.eventworx');
-            $daten['darfNachweise'] = Auth::can('kunden.nachweise');
-            $daten['eingerichtet'] = Eventworx::eingerichtet();
-            $daten['links'] = Auth::can('berichte.eventworx');
-            $daten['suche'] = $extra['suche'] ?? null;
-            $daten['rueckfrage'] = $extra['rueckfrage'] ?? null;
         } elseif ($tab === 'protokolle') {
             $daten['protokolle'] = KundenService::protokolle($id);
             $daten['rueckfrage'] = $pflegen ? KundenService::rueckfrage(null, $id) : null;
@@ -422,9 +434,7 @@ final class KundenController extends Controller
             $daten['nachweise'] = Pruefnachweise::fuerPersonal($id);
             $daten['darfNachweise'] = $darf;
             $daten['standorte'] = $darf ? Pruefnachweise::standorte($id) : [];
-            $daten['vorgaenge'] = $darf ? Pruefnachweise::vorgaenge($id) : [];
             $daten['inventar'] = $darf ? Pruefnachweise::inventar() : [];
-            $daten['eingerichtet'] = Eventworx::eingerichtet();
         } elseif ($tab === 'abrufe') {
             $daten['abrufe'] = Abrufe::fuerKunde($id);
         }

@@ -300,7 +300,7 @@ final class BerichtSchema
                 'ort' => 'z:120', 'qualifikation' => 'z:120', 'projektleiter_kunde' => 'z:190', 'projektleiter_montage' => 'z:190',
                 'anlagenverantwortlicher' => 'z:190', 'bereitschaft' => 'z:120',
                 'kunde'  => ['firma' => 'z:255', 'anschrift' => 't:1000', 'kundennummer' => 'z:64', 'ansprechpartner' => 'z:190',
-                    'telefon' => 'z:64', 'email' => 'z:190', 'quelle' => 'e:freitext|eventworx|bericht'],
+                    'telefon' => 'z:64', 'email' => 'z:190', 'quelle' => 'e:freitext|rental|bericht|eventworx'],
                 'anlage' => ['bezeichnung' => 'z:255', 'details' => 't:2000', 'aufstellort' => 't:1000'],
             ],
             'netz' => [

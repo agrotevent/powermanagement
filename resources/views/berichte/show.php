@@ -1,6 +1,5 @@
 <?php
 use App\Berichte\BerichtService;
-use App\Services\Eventworx;
 use App\Support\Csrf;
 use App\Support\View;
 use App\Support\Zeit;
@@ -16,7 +15,8 @@ $ereignisNamen = [
     'zurueckgezogen' => 'Unterschrift zurückgezogen', 'kundenmodus_start' => 'an den Kunden übergeben', 'kundenmodus_ende' => 'Kundenmodus beendet',
     'kundenmodus_abgemeldet' => 'Kundenmodus: abgemeldet (falsche Kennwörter)', 'kunde_unterschrieben' => 'vom Kunden unterschrieben',
     'ohne_kunde' => 'ohne Kunde abgeschlossen', 'korrektur_angelegt' => 'Korrektur angelegt', 'ersetzt' => 'durch Korrektur ersetzt',
-    'verworfen' => 'verworfen', 'eventworx_uebernommen' => 'aus Eventworx übernommen', 'eventworx_entfernt' => 'Eventworx-Verweis entfernt',
+    'verworfen' => 'verworfen', 'rental_uebernommen' => 'aus Rentalmanagement übernommen', 'rental_entfernt' => 'Verweis auf Rentalmanagement entfernt',
+    'eventworx_uebernommen' => 'aus Eventworx übernommen', 'eventworx_entfernt' => 'Eventworx-Verweis entfernt',
     'pdf_abgerufen' => 'PDF abgerufen', 'kunde_zugeordnet' => 'einem Kunden des Kundenbereichs zugeordnet',
     'kunde_entfernt' => 'aus dem Kundenbereich genommen', 'pdf_kunde' => 'PDF im Kundenbereich geladen', 'ansicht_kunde' => 'im Kundenbereich angesehen',
 ];
@@ -29,8 +29,10 @@ $ereignisNamen = [
         <?= !$b['abgeschlossen_am'] && $b['eingefroren_am'] ? 'unterschrieben ' . View::e(Zeit::anzeige((string) $b['eingefroren_am'])) : '' ?>
         <?= $b['status'] === 'entwurf' ? 'Entwurf – ausfüllen darf, wer am Standort „bearbeiten“ hat.' : '' ?>
     </span>
-    <?php if ((string) $b['ewx_nummer'] !== ''): ?>
-        <span class="small">Eventworx <?= View::e(trim((Eventworx::ART_NAMEN[(string) $b['ewx_art']] ?? '') . ' ' . $b['ewx_nummer'])) ?></span>
+    <?php if ((string) $b['rm_nummer'] !== ''): ?>
+        <span class="small">Rentalmanagement Projekt <?= View::e((string) $b['rm_nummer']) ?></span>
+    <?php elseif ((string) $b['ewx_nummer'] !== ''): ?>
+        <span class="small">Eventworx (früher) <?= View::e(trim((['order' => 'Auftrag', 'offer' => 'Angebot', 'deliverynote' => 'Lieferschein'][(string) $b['ewx_art']] ?? '') . ' ' . $b['ewx_nummer'])) ?></span>
     <?php endif; ?>
     <div class="spacer"></div>
     <a class="btn btn-sm btn-ghost" href="/berichte">Alle Berichte</a>
@@ -116,10 +118,6 @@ $ereignisNamen = [
                 <a class="btn" href="/berichte/<?= $id ?>/pdf" download="<?= View::e($pdfName) ?>">Herunterladen</a>
                 <button class="btn" type="button" data-teilen="/berichte/<?= $id ?>/pdf" data-name="<?= View::e($pdfName) ?>"
                         data-titel="Übergabebericht <?= View::e((string) $b['nummer']) ?>" hidden>Teilen</button>
-            <?php endif; ?>
-            <?php if ($ewxLink !== ''): ?>
-                <a class="btn btn-ghost" href="<?= View::e($ewxLink) ?>" target="_blank" rel="noopener noreferrer"
-                   title="Vorgang <?= View::e((string) $b['ewx_nummer']) ?> – dort das PDF von Hand anhängen">In Eventworx öffnen</a>
             <?php endif; ?>
         </div>
         <?php if ($pdfHash !== null): ?>

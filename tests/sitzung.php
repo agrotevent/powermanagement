@@ -16,15 +16,15 @@ declare(strict_types=1);
  * liest (InfluxDB ohne Sitzungssperre) – ihre Meldung kommt danach trotzdem
  * an, und ein Doppelklick trägt nur eine Peilung ein (Sperre des Tanks).
  *
- * Dasselbe für die Eventworx-Abfragen des Berichtsformulars (Suche auf
- * Knopfdruck oder mit Enter, Vorgang laden): Das Autosave des Berichts kommt
- * durch, während Eventworx trödelt, und der geladene Vorgang ist danach
- * trotzdem in der Sitzung vorgemerkt (Session::nachtragen()) – das nächste
- * Autosave übernimmt den Verweis. Wer sich in der Zwischenzeit abmeldet,
- * bekommt keine Kundendaten mehr. Und für die Kundenverwaltung (Eventworx
- * suchen, Vorgang verknüpfen, Dateien am Vorgang): andere Seiten kommen
- * durch, Treffer und Dateiliste sind danach gemerkt, nach dem Abmelden gibt
- * es keine Dateiliste.
+ * Dasselbe für Rentalmanagement im Berichtsformular (Suche auf Knopfdruck
+ * oder mit Enter – vorher, wenn fällig, der Abgleich der Merkliste –,
+ * Projekt laden): Das Autosave des Berichts kommt durch, während
+ * Rentalmanagement trödelt, und das geladene Projekt ist danach trotzdem in
+ * der Sitzung vorgemerkt (Session::nachtragen()) – das nächste Autosave
+ * übernimmt den Verweis. Wer sich in der Zwischenzeit abmeldet, bekommt
+ * keine Kundendaten mehr. Und für die Kundenverwaltung (Firma in
+ * Rentalmanagement suchen, mit fälligem Abgleich): andere Seiten kommen
+ * durch, die Treffer danach trotzdem, nach dem Abmelden keine.
  *
  * Und für Anfragen an andere Instanzen (bis 60 s, Plandateien bis 180 s,
  * Session::ohneSperre()): Die Seite einer Instanz und „Prüfen“ warten auf
@@ -44,7 +44,7 @@ declare(strict_types=1);
  * schicken.
  *
  * Und für alles andere, das auf etwas draußen wartet: Das Dashboard fragt
- * beim Laden die InfluxDB, Eventworx „Verbindung testen“, „Prüfen“ in den
+ * beim Laden die InfluxDB, „Prüfen“ und „Abgleichen“ von Rentalmanagement, „Prüfen“ in den
  * Einstellungen (InfluxDB, Broker), „Jetzt abfragen“ einer VRM-Datenquelle,
  * „Einheiten abrufen“ bei ComAp, Schalten eines Shelly und die MQTT-Zugänge
  * (Übertragen, Übersicht) warten auf Cloud, Broker oder Gerät, „Repository
@@ -80,10 +80,9 @@ declare(strict_types=1);
  *
  * Eigene Instanz (POWERMANAGEMENT_CONFIG, eigene SQLite-Datenbank mit dem
  * Demo-Gelände, dann ohne Demo-Modus) sowie Attrappen für InfluxDB,
- * Eventworx und eine andere Instanz (/api/v1), die jede Abfrage aufhalten.
- * Eventworx hängt über `eventworx.basis` aus der Konfiguration der Instanz
- * an der Attrappe – der einzige Weg zu einer anderen Adresse als
- * https://<mandant>.eventworx.biz. VRM und ComAp haben feste Adressen; nur
+ * Rentalmanagement (tests/hilfen/rental-attrappe.php, über http://127.0.0.1
+ * dank `rental.lokal_http` in der Konfiguration der Instanz) und eine andere
+ * Instanz (/api/v1), die jede Abfrage aufhalten. VRM und ComAp haben feste Adressen; nur
  * der Server der Instanz leitet sie über auto_prepend_file (Http::$attrappe)
  * an eine träge Attrappe um. Der Broker der Instanz nimmt Verbindungen an
  * und schweigt; ihr git ist ein Wrapper vorn im PATH, der vor jeder Anfrage
@@ -121,47 +120,26 @@ echo json_encode(["results" => [["statement_id" => 0], ["statement_id" => 1], ["
 $influxPort = freierPort();
 hintergrund(['php', '-S', '127.0.0.1:' . $influxPort, $ordner . '/influx.php'], ['PHP_CLI_SERVER_WORKERS' => '8']);
 
-// ------------------------------------------------------------ träges Eventworx
-// Antwortet wie der Mandant (`job` als Liste, `job/<id>` als Datensatz, am
-// Auftrag eine hochgeladene PDF-Datei) mit dem Auftrag aus der Demo, nur mit
-// dem richtigen Token, und schreibt jeden Pfad mit – so steht fest, dass
-// wirklich gefragt wurde.
-$ewxVerzoegerung = $ordner . '/eventworx-verzoegerung';
-file_put_contents($ewxVerzoegerung, '0');
-$ewxToken = 'pruefung-' . bin2hex(random_bytes(12));
-$ewxJob = App\Services\Eventworx::demo()[0];
-file_put_contents($ordner . '/eventworx-job.json', json_encode($ewxJob));
-file_put_contents($ordner . '/eventworx.php', '<?php
-usleep((int) ((float) @file_get_contents(' . var_export($ewxVerzoegerung, true) . ') * 1000000));
-$pfad = (string) parse_url((string) $_SERVER["REQUEST_URI"], PHP_URL_PATH);
-file_put_contents(' . var_export($ordner . '/eventworx-pfade', true) . ', $pfad . "\n", FILE_APPEND | LOCK_EX);
-header("Content-Type: application/json");
-if (($_SERVER["HTTP_S_API_TOKEN"] ?? "") !== ' . var_export($ewxToken, true) . ') {
-    http_response_code(401);
-    echo json_encode(["success" => false, "errorCode" => "ACCESS_DENIED"]);
-    return;
-}
-$job = json_decode((string) file_get_contents(' . var_export($ordner . '/eventworx-job.json', true) . '), true);
-if ($pfad === "/backend/check/ping") {
-    echo json_encode(["success" => true, "data" => "pong"]);
-} elseif ($pfad === "/backend/job") {
-    echo json_encode(["success" => true, "total" => 1, "data" => [$job]]);
-} elseif ($pfad === "/backend/job/" . $job["id"]) {
-    echo json_encode(["success" => true, "data" => $job]);
-} elseif ($pfad === "/backend/file/list") {
-    echo json_encode(["success" => true, "total" => 1, "data" => [["id" => "6650a1f2c9e77a1b000000aa", "documentName" => "Pruefprotokoll Sitzung.pdf",
-        "contentType" => "application/pdf", "path" => "/job/documents/P-1", "ownerDocumentId" => $job["id"]]]]);
-} elseif ($pfad === "/backend/file/6650a1f2c9e77a1b000000aa") {
-    header("Content-Type: application/pdf");
-    echo "%PDF-1.4\n% Sitzung\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
-} else {
-    http_response_code(404);
-    echo json_encode(["success" => false, "errorCode" => "NOT_FOUND"]);
-}
-');
-$ewxPort = freierPort();
-hintergrund(['php', '-S', '127.0.0.1:' . $ewxPort, $ordner . '/eventworx.php'], ['PHP_CLI_SERVER_WORKERS' => '8']);
-$ewxBasis = 'http://127.0.0.1:' . $ewxPort;
+// ------------------------------------------------------------ träges Rentalmanagement
+// tests/hilfen/rental-attrappe.php als eigener Server: antwortet wie die
+// offene Schnittstelle (erfundene Daten aus tests/hilfen/rental-api.php),
+// nur mit dem richtigen Schlüssel, wartet so lange, wie in rm/verzoegerung
+// steht, und schreibt jede Anfrage mit – so steht fest, dass wirklich
+// gefragt wurde.
+$rmOrdner = $ordner . '/rm';
+mkdir($rmOrdner, 0700, true);
+$rmVerzoegerung = $rmOrdner . '/verzoegerung';
+file_put_contents($rmVerzoegerung, '0');
+$rmToken = 'rm_ab12cd34_' . bin2hex(random_bytes(16));
+file_put_contents($rmOrdner . '/token', $rmToken);
+$rmPort = freierPort();
+hintergrund(['php', '-S', '127.0.0.1:' . $rmPort, $wurzel . '/tests/hilfen/rental-attrappe.php'], ['PHP_CLI_SERVER_WORKERS' => '8', 'RM_ATTRAPPE_ORDNER' => $rmOrdner]);
+$rmBasis = 'http://127.0.0.1:' . $rmPort;
+$rmPfade = static function () use ($rmOrdner): array {
+    $pfade = is_file($rmOrdner . '/pfade') ? (file($rmOrdner . '/pfade', FILE_IGNORE_NEW_LINES) ?: []) : [];
+    @unlink($rmOrdner . '/pfade');
+    return $pfade;
+};
 
 // ------------------------------------------------------------ träge Clouds
 // Victron VRM (Diagnose) und ComAp WebSupervisor (Anmeldung, Einheiten) in
@@ -258,7 +236,7 @@ if ($echtesGit !== null) {
 // ------------------------------------------------------------ eigene Instanz
 $vorlage = is_file($wurzel . '/config/config.php') ? $wurzel . '/config/config.php' : $wurzel . '/config/config.example.php';
 $port = freierPort();
-$konfig = static function (bool $demo) use ($vorlage, $ordner, $influxPort, $ewxBasis, $mqttPort, $port): string {
+$konfig = static function (bool $demo) use ($vorlage, $ordner, $influxPort, $mqttPort, $port): string {
     return '<?php
 $c = require ' . var_export($vorlage, true) . ';
 $c["app"]["demo"] = ' . var_export($demo, true) . ';
@@ -269,7 +247,7 @@ $c["database"]["driver"] = "sqlite";
 $c["database"]["path"] = ' . var_export($ordner . '/datenbank.sqlite', true) . ';
 $c["influx"]["url"] = "http://127.0.0.1:' . $influxPort . '";
 $c["influx"]["timeout"] = 8;
-$c["eventworx"]["basis"] = ' . var_export($ewxBasis, true) . ';
+$c["rental"]["lokal_http"] = true;
 $c["mqtt"]["host"] = "127.0.0.1";
 $c["mqtt"]["port"] = ' . $mqttPort . ';
 $c["mqtt"]["zugaenge_verzeichnis"] = ' . var_export($ordner . '/mqtt', true) . ';
@@ -315,7 +293,7 @@ $phpFehler = $ordner . '/php-fehler.log';
 hintergrund(['php', '-d', 'session.save_path=' . $ordner . '/sitzungen', '-d', 'log_errors=1', '-d', 'error_log=' . $phpFehler,
     '-d', 'auto_prepend_file=' . $ordner . '/cloud-umleitung.php', '-S', '127.0.0.1:' . $port, '-t', $wurzel . '/public'],
     ['POWERMANAGEMENT_CONFIG' => $ordner . '/config.php', 'PHP_CLI_SERVER_WORKERS' => '8', 'PATH' => $ordner . '/bin:' . (string) getenv('PATH')]);
-$alleDa = static fn (): bool => erreichbar('127.0.0.1', $port) && erreichbar('127.0.0.1', $influxPort) && erreichbar('127.0.0.1', $ewxPort)
+$alleDa = static fn (): bool => erreichbar('127.0.0.1', $port) && erreichbar('127.0.0.1', $influxPort) && erreichbar('127.0.0.1', $rmPort)
     && erreichbar('127.0.0.1', $cloudPort) && erreichbar('127.0.0.1', $mqttPort);
 for ($i = 0; $i < 50 && !$alleDa(); $i++) {
     usleep(100_000);
@@ -421,7 +399,7 @@ function nurSitzungDesAbmeldens(string $ordner, string $kopfAbmelden): bool
 }
 
 /**
- * Langsame Anfragen anstoßen (Live-Abfragen, Eventworx, Seiten, die auf eine
+ * Langsame Anfragen anstoßen (Live-Abfragen, Rentalmanagement, Seiten, die auf eine
  * andere Instanz warten), dann – während sie warten – eine zweite Anfrage
  * schicken. Gibt die Dauer der zweiten Anfrage und die Antworten der
  * langsamen zurück. Eine langsame Anfrage ist eine Adresse (GET) oder
@@ -580,138 +558,126 @@ pruefe(str_contains($lauf['antwort']['text'] . $seite['text'], 'gerade schon ein
 file_put_contents($verzoegerung, '0');
 gleich(holen($basis . '/profil')['status'], 200, 'nach den Live-Abfragen noch angemeldet');
 
-// ------------------------------------------------------------ Eventworx im Berichtsformular
-// Die Suche (Knopf oder Enter) und „Vorgang laden“ fragen Eventworx (bis zu
-// 12 s je Versuch, dazu Drossel und Nachlesen). Hielten sie die Sitzung,
-// stünde das Autosave des Berichts so lange an.
+// ------------------------------------------------------------ Rentalmanagement im Berichtsformular
+// Die Suche (Knopf oder Enter) gleicht, wenn fällig, erst die Merkliste ab
+// (drei Listen), „Projekt laden“ fragt Projekt und Kunde – je Anfrage bis
+// 15 s. Hielten sie die Sitzung, stünde das Autosave des Berichts so lange an.
 file_put_contents($verzoegerung, '0');
-$r = holen($basis . '/system/einstellungen/eventworx', ['_token' => $token, 'eventworx_adresse' => $ewxBasis, 'eventworx_token' => $ewxToken]);
-gleich($r['status'], 302, 'Eventworx der zweiten Instanz auf die Attrappe eingestellt');
-$einstellung = array_column($abfrage("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('eventworx.host', 'eventworx.token_host')"), 'setting_value', 'setting_key');
-gleich($einstellung, ['eventworx.host' => '127.0.0.1:' . $ewxPort, 'eventworx.token_host' => '127.0.0.1:' . $ewxPort], 'Host und Token-Host der Attrappe (eventworx.basis)');
+$r = holen($basis . '/system/einstellungen/rental', ['_token' => $token, 'rental_adresse' => $rmBasis, 'rental_schluessel' => $rmToken]);
+gleich($r['status'], 302, 'Rentalmanagement der zweiten Instanz auf die Attrappe eingestellt');
+$einstellung = array_column($abfrage("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('rental.adresse', 'rental.token_fuer')"), 'setting_value', 'setting_key');
+pruefe(($einstellung['rental.adresse'] ?? '') === $rmBasis && ($einstellung['rental.token_fuer'] ?? '') !== '', 'Adresse der Attrappe (rental.lokal_http), Schlüssel daran gebunden');
+gleich(holen($basis . '/system/einstellungen/rental/abgleichen', ['_token' => $token])['status'], 302, 'Merkliste abgeglichen');
+$rmPfade();
+/** Die Merkliste gilt als alt – die nächste Suche gleicht erst ab. */
+$merklisteAlt = static function () use ($abfrage): void {
+    $abfrage("UPDATE settings SET setting_value = ? WHERE setting_key = 'rental.abgleich_am'", [gmdate('c', time() - 3600)]);
+};
 $r = holen($basis . '/berichte/anlegen', ['_token' => $token, 'leer' => '1']);
 $berichtId = preg_match('#/berichte/(\d+)$#', $r['ziel'], $m) === 1 ? (int) $m[1] : 0;
 pruefe($r['status'] === 302 && $berichtId > 0, 'Bericht ohne Standort angelegt');
 $stand = static function () use ($abfrage, $berichtId): array {
-    $z = $abfrage('SELECT version, inhalt, ewx_id, ewx_nummer FROM berichte WHERE id = ?', [$berichtId])[0] ?? [];
-    return ['version' => (int) ($z['version'] ?? 0), 'inhalt' => (string) ($z['inhalt'] ?? '{}'), 'ewx_id' => (string) ($z['ewx_id'] ?? ''), 'ewx_nummer' => (string) ($z['ewx_nummer'] ?? '')];
+    $z = $abfrage('SELECT version, inhalt, rm_projekt_id, rm_nummer FROM berichte WHERE id = ?', [$berichtId])[0] ?? [];
+    return ['version' => (int) ($z['version'] ?? 0), 'inhalt' => (string) ($z['inhalt'] ?? '{}'), 'rm_projekt_id' => (string) ($z['rm_projekt_id'] ?? ''),
+        'rm_nummer' => (string) ($z['rm_nummer'] ?? '')];
 };
-$autosave = static function (string $ewx = '') use ($basis, $berichtId, $token, $stand): array {
+$autosave = static function (string $rm = '') use ($basis, $berichtId, $token, $stand): array {
     $s = $stand();
-    return [$basis . '/berichte/' . $berichtId . '/speichern', ['_token' => $token, 'version' => (string) $s['version'], 'inhalt' => $s['inhalt'], 'ewx' => $ewx]];
+    return [$basis . '/berichte/' . $berichtId . '/speichern', ['_token' => $token, 'version' => (string) $s['version'], 'inhalt' => $s['inhalt'], 'rm' => $rm]];
 };
 
-// Suche und Vorgang zugleich, je 3 s bei Eventworx: Hielte jede die Sitzung,
-// käme das Autosave frühestens nach gut 5 s an die Reihe.
-file_put_contents($ewxVerzoegerung, '3');
-@unlink($ordner . '/eventworx-pfade');
-$nummer = (string) $ewxJob['jobNumber'];
+// Suche (mit fälligem Abgleich: drei Anfragen) und Projekt (zwei) zugleich,
+// je 2 s bei Rentalmanagement: Hielte jede die Sitzung, käme das Autosave
+// frühestens nach gut 6 s an die Reihe.
+$merklisteAlt();
+file_put_contents($rmVerzoegerung, '2');
 [$speichernUrl, $speichernFelder] = $autosave();
 $lauf = waehrendLangsam([
-    [$basis . '/berichte/' . $berichtId . '/eventworx/suche', ['_token' => $token, 'q' => $nummer], true],
-    [$basis . '/berichte/' . $berichtId . '/eventworx/vorgang', ['_token' => $token, 'vorgang_id' => (string) $ewxJob['id']], true],
+    [$basis . '/berichte/' . $berichtId . '/rental/suche', ['_token' => $token, 'q' => 'P-1042'], true],
+    [$basis . '/berichte/' . $berichtId . '/rental/projekt', ['_token' => $token, 'projekt_id' => '412'], true],
 ], $speichernUrl, $speichernFelder, true);
 $gespeichert = json_decode($lauf['antwort']['text'], true);
-pruefe($lauf['antwort']['status'] === 200 && ($gespeichert['ok'] ?? false) === true, 'Autosave des Berichts, während Eventworx wartet (' . $lauf['antwort']['status'] . ')');
-pruefe($lauf['dauer'] < 2.0, sprintf('Autosave wartet nicht auf die Eventworx-Abfragen (%.1f s)', $lauf['dauer']));
-[$suche, $vorgang] = $lauf['langsam'];
-pruefe($suche['status'] === 200 && ($suche['json']['treffer'][0]['nummer'] ?? '') === $nummer, 'Eventworx-Suche liefert trotzdem ihre Treffer');
-pruefe($vorgang['status'] === 200 && ($vorgang['json']['verweis']['nummer'] ?? '') === $nummer && ($vorgang['json']['gruppen']['kunde'] ?? []) !== [],
-    'Eventworx-Vorgang liefert trotzdem Verweis und Gruppen');
-pruefe(!sitzungsCookie($vorgang['kopf']), 'Eventworx-Vorgang: die kurz wieder geöffnete Sitzung schickt kein zweites Sitzungscookie');
-$pfade = is_file($ordner . '/eventworx-pfade') ? (file($ordner . '/eventworx-pfade', FILE_IGNORE_NEW_LINES) ?: []) : [];
-sort($pfade);
-gleich($pfade, ['/backend/job', '/backend/job/' . $ewxJob['id']], 'beide Abfragen gingen an die Eventworx-Attrappe');
+pruefe($lauf['antwort']['status'] === 200 && ($gespeichert['ok'] ?? false) === true, 'Autosave des Berichts, während Rentalmanagement wartet (' . $lauf['antwort']['status'] . ')');
+pruefe($lauf['dauer'] < 2.0, sprintf('Autosave wartet nicht auf die Abfragen bei Rentalmanagement (%.1f s)', $lauf['dauer']));
+[$suche, $projekt] = $lauf['langsam'];
+pruefe($suche['status'] === 200 && ($suche['json']['treffer'][0]['nummer'] ?? '') === 'P-1042' && ($suche['json']['hinweis'] ?? null) === null,
+    'Suche liefert nach dem Abgleich trotzdem ihre Treffer');
+pruefe($projekt['status'] === 200 && ($projekt['json']['verweis']['nummer'] ?? '') === 'P-1042' && ($projekt['json']['gruppen']['kunde']['firma'] ?? '') !== '',
+    'Projekt liefert trotzdem Verweis und Gruppen');
+pruefe(!sitzungsCookie($projekt['kopf']), 'Projekt: die kurz wieder geöffnete Sitzung schickt kein zweites Sitzungscookie');
+$pfade = $rmPfade();
+$listen = array_values(array_filter($pfade, static fn (string $p): bool => preg_match('#^GET /api/open/v1/(firms|projects|quotes)\?.*changed_since=#', $p) === 1));
+pruefe(count($listen) === 3 && in_array('GET /api/open/v1/projects/412', $pfade, true) && in_array('GET /api/open/v1/firms/87?expand=contacts', $pfade, true),
+    'Abgleich (drei Listen seit dem letzten) und Projekt gingen an die Attrappe: ' . implode(' | ', $pfade));
 
-// Der Vorgang hat sich trotz freigegebener Sitzung vorgemerkt: Das nächste
+// Das Projekt hat sich trotz freigegebener Sitzung vorgemerkt: Das nächste
 // Autosave übernimmt den Verweis (sonst: „in dieser Sitzung nicht geladen“).
-file_put_contents($ewxVerzoegerung, '0');
-[$speichernUrl, $speichernFelder] = $autosave((string) $ewxJob['id']);
+file_put_contents($rmVerzoegerung, '0');
+[$speichernUrl, $speichernFelder] = $autosave('412');
 $r = holen($speichernUrl, $speichernFelder, true);
 $j = json_decode($r['text'], true);
-pruefe($r['status'] === 200 && ($j['ok'] ?? false) === true && ($j['hinweise'] ?? []) === [], 'Autosave mit dem geladenen Vorgang ohne Hinweis');
+pruefe($r['status'] === 200 && ($j['ok'] ?? false) === true && ($j['hinweise'] ?? []) === [], 'Autosave mit dem geladenen Projekt ohne Hinweis');
 $s = $stand();
-gleich([$s['ewx_id'], $s['ewx_nummer']], [(string) $ewxJob['id'], $nummer], 'Verweis auf den Vorgang gespeichert – vorgemerkt in der Sitzung');
+gleich([$s['rm_projekt_id'], $s['rm_nummer']], ['412', 'P-1042'], 'Verweis auf das Projekt gespeichert – vorgemerkt in der Sitzung');
 
 // Die Sitzung bleibt dabei gültig: nach allem noch angemeldet.
-gleich(holen($basis . '/profil')['status'], 200, 'nach den Live- und Eventworx-Abfragen noch angemeldet');
+gleich(holen($basis . '/profil')['status'], 200, 'nach den Live- und Rentalmanagement-Abfragen noch angemeldet');
 
-// Abgemeldet, während Eventworx wartet: Der Vorgang schreibt nicht in eine
-// beendete oder neue Sitzung und liefert keine Kundendaten mehr aus.
-file_put_contents($ewxVerzoegerung, '2');
-$lauf = waehrendLangsam([[$basis . '/berichte/' . $berichtId . '/eventworx/vorgang', ['_token' => $token, 'vorgang_id' => (string) $ewxJob['id']], true]],
+// Abgemeldet, während Rentalmanagement wartet: Das Projekt schreibt nicht in
+// eine beendete oder neue Sitzung und liefert keine Kundendaten mehr aus.
+file_put_contents($rmVerzoegerung, '1.5');
+$lauf = waehrendLangsam([[$basis . '/berichte/' . $berichtId . '/rental/projekt', ['_token' => $token, 'projekt_id' => '412'], true]],
     $basis . '/logout', ['_token' => $token]);
-gleich($lauf['antwort']['status'], 302, 'abmelden, während Eventworx wartet');
+gleich($lauf['antwort']['status'], 302, 'abmelden, während Rentalmanagement wartet');
 $nachAbmelden = $lauf['langsam'][0];
 pruefe($nachAbmelden['status'] === 401 && ($nachAbmelden['json']['anmelden'] ?? false) === true && !isset($nachAbmelden['json']['gruppen']),
-    'Vorgang nach dem Abmelden: 401 ohne Kundendaten (' . $nachAbmelden['status'] . ')');
-pruefe(!sitzungsCookie($nachAbmelden['kopf']), 'Vorgang nach dem Abmelden: kein Cookie für eine neue, leere Sitzung');
-pruefe(nurSitzungDesAbmeldens($ordner, $lauf['antwort']['kopf']), 'nach dem Abmelden nur die leere Sitzung des Abmeldens („Abgemeldet.“) – der Vorgang legt keine an');
+    'Projekt nach dem Abmelden: 401 ohne Kundendaten (' . $nachAbmelden['status'] . ')');
+pruefe(!sitzungsCookie($nachAbmelden['kopf']), 'Projekt nach dem Abmelden: kein Cookie für eine neue, leere Sitzung');
+pruefe(nurSitzungDesAbmeldens($ordner, $lauf['antwort']['kopf']), 'nach dem Abmelden nur die leere Sitzung des Abmeldens („Abgemeldet.“) – das Projekt legt keine an');
 gleich(holen($basis . '/profil')['status'], 302, 'danach abgemeldet');
 
 // Für die Anfragen an andere Instanzen wieder anmelden.
 gleich($anmelden($kennwort), 302, 'nach dem Abmelden wieder angemeldet');
 
-// ------------------------------------------------------------ Eventworx in der Kundenverwaltung
-// Suche, Verknüpfen und die Dateien am Vorgang warten auf Eventworx – aus
-// einem Formular, die Seite kommt erst danach. Hielten sie die Sitzung,
-// stünde jede andere Seite so lange an. Nach dem Warten merken sie sich
-// Treffer bzw. Dateiliste in der wieder geöffneten Sitzung: Verknüpfen und
-// Übernehmen nehmen nur, was dort steht – gehen sie, hat das Merken geklappt.
+// ------------------------------------------------------------ Rentalmanagement in der Kundenverwaltung
+// Die Firmensuche gleicht, wenn fällig, erst die Merkliste ab – aus einem
+// Formular, die Seite kommt erst danach. Hielte sie die Sitzung, stünde jede
+// andere Seite so lange an.
 preg_match('/name="_token" value="([^"]+)"/', holen($basis . '/profil')['text'], $m);
 $token = $m[1] ?? '';
 $abfrage("INSERT INTO kunden (name, kundennummer, aktiv, created_at) VALUES (?, '', 1, ?)", ['Sitzung Kunde ' . $kennung, gmdate('c')]);
 $kundeId = (int) ($abfrage('SELECT id FROM kunden WHERE name = ?', ['Sitzung Kunde ' . $kennung])[0]['id'] ?? 0);
 pruefe($kundeId > 0, 'Kunde in der zweiten Instanz angelegt');
-@unlink($ordner . '/eventworx-pfade');
-file_put_contents($ewxVerzoegerung, '3');
-$lauf = waehrendLangsam([[$basis . '/kunden/' . $kundeId . '/eventworx/suche', ['_token' => $token, 'q' => $nummer]]], $basis . '/profil');
-gleich($lauf['antwort']['status'], 200, 'Kundenverwaltung: andere Seite, während die Eventworx-Suche wartet');
-pruefe($lauf['dauer'] < 2.0, sprintf('Eventworx-Suche der Kundenverwaltung hält die Sitzung nicht (%.1f s)', $lauf['dauer']));
+$merklisteAlt();
+file_put_contents($rmVerzoegerung, '1.5');
+$lauf = waehrendLangsam([[$basis . '/kunden/' . $kundeId . '/rental/suche', ['_token' => $token, 'q' => 'KO-1004']]], $basis . '/profil');
+gleich($lauf['antwort']['status'], 200, 'Kundenverwaltung: andere Seite, während die Firmensuche abgleicht');
+pruefe($lauf['dauer'] < 2.0, sprintf('Firmensuche der Kundenverwaltung hält die Sitzung nicht (%.1f s)', $lauf['dauer']));
 $suche = $lauf['langsam'][0];
-pruefe($suche['status'] === 200 && str_contains($suche['text'], 'id="eventworx-treffer"') && str_contains($suche['text'], $nummer), 'Suche liefert trotzdem ihre Treffer');
+pruefe($suche['status'] === 200 && str_contains($suche['text'], 'id="rental-treffer"') && str_contains($suche['text'], 'Muster Events GmbH &amp; Co. KG'),
+    'Suche liefert trotzdem ihre Treffer');
 pruefe(!sitzungsCookie($suche['kopf']), 'Suche: die wieder geöffnete Sitzung schickt kein zweites Sitzungscookie');
-$lauf = waehrendLangsam([[$basis . '/kunden/' . $kundeId . '/eventworx/verknuepfen', ['_token' => $token, 'job_id' => (string) $ewxJob['id'], 'bestaetigt' => '1']]],
-    $basis . '/profil');
-pruefe($lauf['dauer'] < 2.0, sprintf('Verknüpfen hält die Sitzung nicht (%.1f s)', $lauf['dauer']));
-$vorgangId = (int) ($abfrage('SELECT id FROM kunden_vorgaenge WHERE kunde_id = ? AND ewx_id = ?', [$kundeId, (string) $ewxJob['id']])[0]['id'] ?? 0);
-pruefe($lauf['langsam'][0]['status'] === 302 && $vorgangId > 0, 'Vorgang verknüpft – die Treffer der Suche waren nach dem Warten gemerkt');
-$lauf = waehrendLangsam([[$basis . '/kunden/' . $kundeId . '/nachweise/eventworx', ['_token' => $token, 'vorgang' => (string) $vorgangId]]], $basis . '/profil');
-pruefe($lauf['dauer'] < 2.0, sprintf('Dateien am Vorgang: hält die Sitzung nicht (%.1f s)', $lauf['dauer']));
-pruefe($lauf['langsam'][0]['status'] === 200 && str_contains($lauf['langsam'][0]['text'], 'Pruefprotokoll Sitzung.pdf'), 'Dateien am Vorgang trotzdem gezeigt');
-// Formulare, die auf Eventworx warten, tragen `data-laeuft-seite`: Der
-// Browser schickt sie selbst ab (die Antwort ist eine Seite – Treffer,
-// Rückfrage, Dateiliste – oder eine Weiterleitung mit Meldung), app.js zeigt,
-// dass gewartet wird, und fängt einen zweiten Klick ab. Der liefe sonst neben
-// dem ersten (die Sitzung hält ihn nicht mehr auf), und gezeigt würde seine
-// Antwort – nach „Übernehmen“ etwa „schon übernommen“.
-$eventworxFormulare = static function (string $html): array {
-    preg_match_all('#<form\b[^>]*\baction="/kunden/\d+/(?:eventworx/(?:suche|verknuepfen)|nachweise/eventworx(?:/uebernehmen)?)"[^>]*>#', $html, $m);
-    return $m[0];
-};
-$formulare = array_merge($eventworxFormulare($suche['text']), $eventworxFormulare($lauf['langsam'][0]['text']),
-    $eventworxFormulare(holen($basis . '/kunden/' . $kundeId . '?tab=vorgaenge')['text']), $eventworxFormulare(holen($basis . '/kunden/' . $kundeId . '?tab=nachweise')['text']));
-$ziele = array_values(array_unique(array_map(static fn (string $f): string => (string) preg_replace('#^.*action="/kunden/\d+/([^"]+)".*$#s', '$1', $f), $formulare)));
-sort($ziele);
-gleich($ziele, ['eventworx/suche', 'eventworx/verknuepfen', 'nachweise/eventworx', 'nachweise/eventworx/uebernehmen'], 'Eventworx-Formulare der Kundenverwaltung gefunden');
-gleich(array_values(array_filter($formulare, static fn (string $f): bool => !str_contains($f, ' data-laeuft-seite') || !str_contains($f, ' data-laeuft="'))), [],
-    'Eventworx-Formulare der Kundenverwaltung tragen data-laeuft-seite – der Browser schickt ab, ein zweiter Klick wird abgefangen');
-file_put_contents($ewxVerzoegerung, '0');
-$r = holen($basis . '/kunden/' . $kundeId . '/nachweise/eventworx/uebernehmen', ['_token' => $token, 'vorgang' => (string) $vorgangId,
-    'datei' => ['6650a1f2c9e77a1b000000aa'], 'geprueft_am' => gmdate('Y-m-d', time() - 2 * 86400)]);
-$uebernommen = $abfrage("SELECT id FROM pruefnachweise WHERE kunde_id = ? AND quelle = 'ewx_vorgang' AND ewx_datei_id = ?", [$kundeId, '6650a1f2c9e77a1b000000aa']);
-pruefe($r['status'] === 302 && count($uebernommen) === 1, 'Datei übernommen – die Dateiliste war nach dem Warten gemerkt');
-$pfade = is_file($ordner . '/eventworx-pfade') ? (file($ordner . '/eventworx-pfade', FILE_IGNORE_NEW_LINES) ?: []) : [];
-pruefe(in_array('/backend/file/list', $pfade, true) && in_array('/backend/file/6650a1f2c9e77a1b000000aa', $pfade, true), 'Liste und Datei gingen an die Eventworx-Attrappe');
-// Abgemeldet, während die Dateien gelesen werden: keine Dateiliste, keine neue Sitzung.
-file_put_contents($ewxVerzoegerung, '2');
-$lauf = waehrendLangsam([[$basis . '/kunden/' . $kundeId . '/nachweise/eventworx', ['_token' => $token, 'vorgang' => (string) $vorgangId]]],
-    $basis . '/logout', ['_token' => $token]);
+gleich(count(array_filter($rmPfade(), static fn (string $p): bool => str_contains($p, 'changed_since='))), 3, 'die Suche hat erst abgeglichen');
+file_put_contents($rmVerzoegerung, '0');
+$r = holen($basis . '/kunden/' . $kundeId . '/rental/verknuepfen', ['_token' => $token, 'firma_id' => '87', 'bestaetigt' => '1']);
+gleich([$r['status'], $abfrage('SELECT rm_firma_id FROM kunden WHERE id = ?', [$kundeId])[0]['rm_firma_id'] ?? null], [302, '87'], 'mit der Firma verknüpft (ohne Netz)');
+// Das Formular, das auf Rentalmanagement wartet, trägt `data-laeuft-seite`:
+// Der Browser schickt es selbst ab (die Antwort ist eine Seite mit
+// Treffern), app.js zeigt, dass gewartet wird, und fängt einen zweiten Klick
+// ab. Der liefe sonst neben dem ersten (die Sitzung hält ihn nicht mehr auf).
+$abfrage('UPDATE kunden SET rm_firma_id = NULL, rm_host = ? WHERE id = ?', ['', $kundeId]);
+preg_match_all('#<form\b[^>]*\baction="/kunden/\d+/rental/suche"[^>]*>#', $suche['text'] . holen($basis . '/kunden/' . $kundeId . '?tab=stammdaten')['text'], $m);
+pruefe(count($m[0]) === 2 && array_filter($m[0], static fn (string $f): bool => !str_contains($f, ' data-laeuft-seite') || !str_contains($f, ' data-laeuft="')) === [],
+    'die Firmensuche trägt data-laeuft-seite – der Browser schickt ab, ein zweiter Klick wird abgefangen');
+// Abgemeldet, während die Suche abgleicht: keine Treffer, keine neue Sitzung.
+$merklisteAlt();
+file_put_contents($rmVerzoegerung, '1');
+$lauf = waehrendLangsam([[$basis . '/kunden/' . $kundeId . '/rental/suche', ['_token' => $token, 'q' => 'KO-1004']]], $basis . '/logout', ['_token' => $token]);
 $nachAbmelden = $lauf['langsam'][0];
-pruefe($lauf['antwort']['status'] === 302 && $nachAbmelden['status'] === 302 && !str_contains($nachAbmelden['text'], 'Pruefprotokoll Sitzung.pdf')
-    && !sitzungsCookie($nachAbmelden['kopf']), 'Dateien am Vorgang nach dem Abmelden: Weiterleitung ohne Dateiliste, kein neues Sitzungscookie');
+pruefe($lauf['antwort']['status'] === 302 && $nachAbmelden['status'] === 302 && !str_contains($nachAbmelden['text'], 'Muster Events')
+    && !sitzungsCookie($nachAbmelden['kopf']), 'Firmensuche nach dem Abmelden: Weiterleitung ohne Treffer, kein neues Sitzungscookie');
 pruefe(nurSitzungDesAbmeldens($ordner, $lauf['antwort']['kopf']), 'nach dem Abmelden nur die leere Sitzung des Abmeldens – die Kundenverwaltung legt keine an');
-file_put_contents($ewxVerzoegerung, '0');
+file_put_contents($rmVerzoegerung, '0');
 gleich($anmelden($kennwort), 302, 'wieder angemeldet');
 
 // ------------------------------------------------------------ träge andere Instanz
@@ -890,21 +856,25 @@ gleich($lauf['langsam'][0]['status'], 200, 'Dashboard nach der Antwort der Influ
 pruefe(str_contains($lauf['langsam'][0]['text'], 'name="_token"'), 'Dashboard mit CSRF-Token (Sitzung wieder offen)');
 file_put_contents($verzoegerung, '0');
 
-// ------------------------------------------------------------ Eventworx „Verbindung testen“
-// check/ping und eine Seite der Aufträge, je 2 s. Die Meldung entsteht erst
-// nach der Antwort von dort.
-file_put_contents($ewxVerzoegerung, '2');
-@unlink($ordner . '/eventworx-pfade');
-$lauf = waehrendLangsam([[$basis . '/system/einstellungen/eventworx/pruefen', ['_token' => $token]]], $basis . '/profil');
-gleich($lauf['antwort']['status'], 200, 'Eventworx: andere Seite, während „Verbindung testen“ wartet');
-pruefe($lauf['dauer'] < 1.5, sprintf('Eventworx: „Verbindung testen“ hält die Sitzung nicht (%.1f s)', $lauf['dauer']));
-gleich($lauf['langsam'][0]['status'], 302, 'Eventworx: „Verbindung testen“ leitet nach der Antwort weiter');
-pruefe(!sitzungsCookie($lauf['langsam'][0]['kopf']), 'Eventworx: „Verbindung testen“ schickt kein zweites Sitzungscookie');
-file_put_contents($ewxVerzoegerung, '0');
-$pfade = is_file($ordner . '/eventworx-pfade') ? (file($ordner . '/eventworx-pfade', FILE_IGNORE_NEW_LINES) ?: []) : [];
-sort($pfade);
-gleich($pfade, ['/backend/check/ping', '/backend/job'], 'Eventworx: „Verbindung testen“ fragte die Attrappe');
-pruefe(str_contains(holen($basis . '/system/einstellungen')['text'], 'Verbunden mit 127.0.0.1:' . $ewxPort), 'Eventworx: Meldung von „Verbindung testen“ kommt an');
+// ------------------------------------------------------------ Rentalmanagement „Prüfen“ und „Abgleichen“
+// GET me (2,5 s) bzw. drei Listen (je 1,5 s). Die Meldung entsteht erst nach der
+// Antwort von dort.
+$rmPfade();
+$gesehen = '';
+foreach (['pruefen' => [['GET /api/open/v1/me'], '2.5'], 'abgleichen' => [null, '1.5']] as $knopf => [$erwartet, $warten]) {
+    file_put_contents($rmVerzoegerung, $warten);
+    $lauf = waehrendLangsam([[$basis . '/system/einstellungen/rental/' . $knopf, ['_token' => $token]]], $basis . '/profil');
+    $gesehen .= $lauf['antwort']['text'];
+    gleich($lauf['antwort']['status'], 200, 'Rentalmanagement: andere Seite, während „' . $knopf . '“ wartet');
+    pruefe($lauf['dauer'] < 1.4, sprintf('Rentalmanagement: „%s“ hält die Sitzung nicht (%.1f s)', $knopf, $lauf['dauer']));
+    gleich($lauf['langsam'][0]['status'], 302, 'Rentalmanagement: „' . $knopf . '“ leitet nach der Antwort weiter');
+    pruefe(!sitzungsCookie($lauf['langsam'][0]['kopf']), 'Rentalmanagement: „' . $knopf . '“ schickt kein zweites Sitzungscookie');
+    $pfade = $rmPfade();
+    pruefe($erwartet !== null ? $pfade === $erwartet : count($pfade) === 3, 'Rentalmanagement: „' . $knopf . '“ fragte die Attrappe (' . implode(' | ', $pfade) . ')');
+}
+file_put_contents($rmVerzoegerung, '0');
+$text = $gesehen . holen($basis . '/system/einstellungen')['text'];
+pruefe(str_contains($text, 'Verbunden mit Rentalmanagement 0.4.143') && str_contains($text, 'Merkliste abgeglichen'), 'Rentalmanagement: die Meldungen von „Prüfen“ und „Abgleichen“ kommen an');
 
 // ------------------------------------------------------------ „Prüfen“: InfluxDB und Broker
 // Der Broker schweigt: „Prüfen“ wartet 5 s auf die Antwort zur Anmeldung.
@@ -1200,34 +1170,22 @@ if ($geprueft > 0) {
     $entsperren('Prüfen');
     pruefe(!str_contains(implode(' ', $meldungen(holen($basis . '/dashboard')['text'])), 'InfluxDB'), 'Kundenmodus: die Meldung von „Prüfen“ kommt auch nach dem Entsperren nicht');
 
-    // Ebenso die Kundenverwaltung: Eventworx-Suche, Dateien am Vorgang und
-    // Übernehmen warten ohne Sitzungssperre (Controller::ohneSitzungssperre()).
-    // Beginnt der Kundenmodus mittendrin, kommen danach weder Treffer noch
-    // Dateiliste an – die Seite führt zur Kundenseite –, und auf der
-    // Kundenseite steht keine Meldung aus der Kundenverwaltung.
-    $nachweiseVorher = count($abfrage("SELECT id FROM pruefnachweise WHERE kunde_id = ? AND quelle = 'ewx_vorgang'", [$kundeId]));
-    foreach ([
-        'die Eventworx-Suche der Kundenverwaltung wartet' => ['/kunden/' . $kundeId . '/eventworx/suche', ['q' => $nummer], $nummer, true],
-        'die Dateien am Vorgang aus Eventworx kommen'     => ['/kunden/' . $kundeId . '/nachweise/eventworx', ['vorgang' => (string) $vorgangId], 'Pruefprotokoll Sitzung.pdf', true],
-        'Übernehmen auf Eventworx wartet'                  => ['/kunden/' . $kundeId . '/nachweise/eventworx/uebernehmen', ['vorgang' => (string) $vorgangId,
-            'datei' => ['6650a1f2c9e77a1b000000aa'], 'geprueft_am' => gmdate('Y-m-d', time() - 86400)], 'Pruefprotokoll Sitzung.pdf', false],
-    ] as $wofuer => [$pfad, $felder, $inhalt, $zurKundenseite]) {
-        file_put_contents($ewxVerzoegerung, '1.5');
-        $lauf = $starten($wofuer, [[$basis . $pfad, ['_token' => $token] + $felder]]);
-        file_put_contents($ewxVerzoegerung, '0');
-        $antwort = $lauf['langsam'][0];
-        $ziel = preg_match('#^location:\s*(\S+)\s*$#mi', $antwort['kopf'], $z) === 1 ? $z[1] : '';
-        // Eine Seite (Treffer, Dateiliste) führt selbst zur Kundenseite; eine
-        // Weiterleitung mit Meldung (Übernehmen) geht wie sonst, die Meldung
-        // schreibt Flash::add() nicht mehr, und die nächste Seite ist die Kundenseite.
-        pruefe($antwort['status'] === 302 && ($zurKundenseite ? $ziel === $kunde : $ziel !== '') && !str_contains($antwort['text'], $inhalt),
-            'Kundenmodus: ' . $wofuer . ' – danach nichts aus Eventworx (' . $antwort['status'] . ' ' . $ziel . ')');
-        $seite = holen($basis . $kunde);
-        gleich([$seite['status'], $meldungen($seite['text'])], [200, []], 'Kundenmodus: keine Meldung auf der Kundenseite, nachdem ' . $wofuer);
-        $entsperren($wofuer);
-    }
-    gleich(count($abfrage("SELECT id FROM pruefnachweise WHERE kunde_id = ? AND quelle = 'ewx_vorgang'", [$kundeId])), $nachweiseVorher,
-        'Kundenmodus: die schon übernommene Datei bleibt einmal da');
+    // Ebenso die Kundenverwaltung: die Firmensuche gleicht ohne Sitzungssperre
+    // ab (Controller::ohneSitzungssperre()). Beginnt der Kundenmodus
+    // mittendrin, kommen danach keine Treffer an – die Seite führt zur
+    // Kundenseite –, und auf der Kundenseite steht keine Meldung aus der
+    // Kundenverwaltung.
+    $abfrage("UPDATE settings SET setting_value = ? WHERE setting_key = 'rental.abgleich_am'", [gmdate('c', time() - 3600)]);
+    file_put_contents($rmVerzoegerung, '1');
+    $lauf = $starten('die Firmensuche der Kundenverwaltung abgleicht', [[$basis . '/kunden/' . $kundeId . '/rental/suche', ['_token' => $token, 'q' => 'KO-1004']]]);
+    file_put_contents($rmVerzoegerung, '0');
+    $antwort = $lauf['langsam'][0];
+    $ziel = preg_match('#^location:\s*(\S+)\s*$#mi', $antwort['kopf'], $z) === 1 ? $z[1] : '';
+    pruefe($antwort['status'] === 302 && $ziel === $kunde && !str_contains($antwort['text'], 'Muster Events'),
+        'Kundenmodus: die Firmensuche – danach nichts aus Rentalmanagement (' . $antwort['status'] . ' ' . $ziel . ')');
+    $seite = holen($basis . $kunde);
+    gleich([$seite['status'], $meldungen($seite['text'])], [200, []], 'Kundenmodus: keine Meldung auf der Kundenseite nach der Firmensuche');
+    $entsperren('Firmensuche');
 
     // Eine Meldung, die beim Start noch auf ihre Seite wartete (ein Reiter hat
     // abgeschickt und noch nicht neu geladen), steht ebenso nicht dort.

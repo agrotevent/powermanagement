@@ -38,7 +38,7 @@ use App\Support\Zeit;
  *
  * Herausgegeben werden nur ausdrücklich genannte Felder – nie sites.notes,
  * floors.notes, floors.fremdbestand, kunden.notizen, mobile Anlagen,
- * Kabel, Messgeräte oder Einsätze. Eventworx wird von hier aus nie gefragt.
+ * Kabel, Messgeräte oder Einsätze. Rentalmanagement wird von hier aus nie gefragt.
  *
  * Tanks gibt es für Kunden nicht: kein Tank (auch kein fester) unter den
  * festen Anschlüssen, keine Füllstände, Kennlinien, Peilungen, Betankungen,
@@ -242,9 +242,11 @@ final class KundenSicht
                 ? ['id' => (int) $n['id'], 'nummer' => (string) $n['nummer'], 'fassung' => (int) $n['fassung']] : null;
         };
         $inhalt = BerichtSchema::vollstaendig($b['inhalt']);
+        // Die Verweise nach Rentalmanagement bzw. Eventworx (Adresse, Kennungen) zeigt die Ansicht nicht – sie gehen gar nicht erst hin.
+        unset($inhalt['kopf']['rental'], $inhalt['kopf']['eventworx']);
         $sha = BerichtService::pdfHash((int) $b['id']);
         return [
-            // Nur, was die Ansicht braucht – nie Ersteller, Bearbeiter, Verweise nach Eventworx.
+            // Nur, was die Ansicht braucht – nie Ersteller, Bearbeiter, Verweise nach Rentalmanagement oder Eventworx.
             'bericht'        => ['id' => (int) $b['id'], 'nummer' => (string) $b['nummer'], 'fassung' => (int) $b['fassung'], 'status' => (string) $b['status'],
                 'titel' => (string) $b['titel'], 'veranstaltung' => (string) $b['veranstaltung'], 'standort' => (string) $b['standort_name'],
                 'pruefdatum' => (string) $b['pruefdatum'], 'abgeschlossen_am' => $b['abgeschlossen_am'], 'korrektur_grund' => (string) $b['korrektur_grund']],
@@ -290,7 +292,7 @@ final class KundenSicht
     /**
      * Die Prüfnachweise des Kunden, neueste Prüfung zuerst – nur
      * freigegebene mit Datei, nur Listenfelder (nie Herkunft, Dateiname,
-     * Bearbeiter oder Eventworx-Kennungen), mit Gültigkeit und Quelle. Mit
+     * Bearbeiter oder Kennungen aus Eventworx), mit Gültigkeit und Quelle. Mit
      * $siteId nur die an dieser Location. Kunde beendet → [].
      *
      * @return list<array{id:int,bezeichnung:string,inventarnummer:string,seriennummer:string,norm:string,ergebnis:string,geprueft_am:?string,naechste_pruefung:?string,einsatz_von:?string,einsatz_bis:?string,hinweis:string,standort:string,site_id:?int,quelle:string,gueltigkeit:array<string,mixed>}>

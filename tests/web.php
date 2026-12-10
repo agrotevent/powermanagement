@@ -19,7 +19,7 @@ use App\Berichte\Einstellungen;
 use App\Berichte\Kundenmodus;
 use App\Services\BenutzerService;
 use App\Services\BereichService;
-use App\Services\Eventworx;
+use App\Services\Rentalmanagement;
 use App\Support\Config;
 use App\Support\Database;
 use App\Support\Settings;
@@ -131,12 +131,13 @@ $kennung = 'pm-web-' . bin2hex(random_bytes(3));
 $kennwort = 'Pruefung-' . bin2hex(random_bytes(6));
 $benutzer = [];
 $dosen = [];
-$eventworxVorher = [];
-foreach ([Eventworx::EINSTELLUNG_HOST, Eventworx::EINSTELLUNG_TOKEN_HOST, Settings::GEHEIM_EVENTWORX_TOKEN] as $s) {
-    $eventworxVorher[$s] = Settings::get($s);
+$einstellungenVorher = [];
+foreach ([Rentalmanagement::ADRESSE, Settings::GEHEIM_RENTAL_TOKEN, Settings::BINDUNG[Settings::GEHEIM_RENTAL_TOKEN], Rentalmanagement::PRUEFUNG,
+    Rentalmanagement::MERKLISTE_FUER, Rentalmanagement::ABGLEICH_AM, Rentalmanagement::ABGLEICH_SEIT, Rentalmanagement::VOLL_AM] as $s) {
+    $einstellungenVorher[$s] = Settings::get($s);
 }
 foreach (array_merge(array_keys(Einstellungen::VORGABEN), array_keys(\App\Kunden\KundenEinstellungen::VORGABEN)) as $s) {
-    $eventworxVorher[$s] = Settings::get($s);
+    $einstellungenVorher[$s] = Settings::get($s);
 }
 $bSite = 0;
 $planSite = 0;
@@ -403,29 +404,43 @@ try {
             [403, false, false], 'Kachel eines Standorts, den man nicht sieht: 403 ohne Bild; ohne Anmeldung keine Kachel');
     }
 
-    // Eventworx-Karte: Token verschlüsselt, an den Host gebunden, nie in der Seite
-    $ewxToken = 'tok-' . $kennung . '-' . bin2hex(random_bytes(6));
-    $r = aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/eventworx', ['eventworx_adresse' => $kennung, 'eventworx_token' => $ewxToken, '_token' => $admin['token']]);
+    // Rentalmanagement-Karte: Schlüssel verschlüsselt, an die Adresse gebunden, nie in der Seite – nur das Präfix
+    $rmToken = 'rm_ab12cd34_' . bin2hex(random_bytes(16));
+    $rmAdresse = 'https://rental.' . $kennung . '.example';
+    $r = aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/rental', ['rental_adresse' => $rmAdresse . '/api/open/v1', 'rental_schluessel' => $rmToken,
+        '_token' => $admin['token']]);
     Settings::vergessen();
-    pruefe($r['status'] === 302 && Settings::get(Eventworx::EINSTELLUNG_TOKEN_HOST) === $kennung . '.eventworx.biz'
-        && !str_contains((string) Settings::get(Settings::GEHEIM_EVENTWORX_TOKEN), $ewxToken), 'Eventworx: Mandant und Token (verschlüsselt) gespeichert');
+    pruefe($r['status'] === 302 && Settings::get(Rentalmanagement::ADRESSE) === $rmAdresse && (string) Settings::get('rental.token_fuer', '') !== ''
+        && !str_contains((string) Settings::get(Settings::GEHEIM_RENTAL_TOKEN), substr($rmToken, 12)), 'Rentalmanagement: Adresse und Schlüssel (verschlüsselt, gebunden) gespeichert');
     $r = aufruf($basis, $admin['dose'], 'GET', '/system/einstellungen');
-    pruefe($r['status'] === 200 && str_contains($r['text'], 'hinterlegt für ' . $kennung . '.eventworx.biz') && !str_contains($r['text'], $ewxToken)
-        && phpMeldung($r['text']) === null, 'Eventworx-Karte zeigt den Host, nie das Token');
+    pruefe($r['status'] === 200 && str_contains($r['text'], 'id="rental"') && str_contains($r['text'], 'rm_ab12cd34') && !str_contains($r['text'], substr($rmToken, 12))
+        && str_contains($r['text'], $rmAdresse) && phpMeldung($r['text']) === null, 'Karte „Rentalmanagement“ zeigt Adresse und Präfix, nie den Schlüssel');
     pruefe(!str_contains($r['text'], 'onclick=') && !str_contains($r['text'], 'javascript:'), 'Einstellungen ohne Inline-JavaScript');
-    $r = aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/eventworx/pruefen', ['_token' => $admin['token']]);
-    gleich($r['status'], 302, 'Eventworx: Verbindung prüfen (Demo: ohne Netz)');
-    $r = aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/eventworx', ['eventworx_adresse' => 'https://evil.example', 'eventworx_token' => '', '_token' => $admin['token']]);
+    // Der Knopf muss im Formular stehen: app.js sperrt bei data-laeuft nur Knöpfe darin (ein Knopf mit form= bliebe beim Doppelklick frei).
+    pruefe(preg_match('#<form[^>]*id="rental-pruefen"[^>]*data-laeuft[^>]*>(?:(?!</form>).)*<button[^>]*type="submit"[^>]*>Prüfen</button>\s*</form>#s', $r['text']) === 1
+        && preg_match('#<form[^>]*id="rental-abgleichen"[^>]*data-laeuft[^>]*>(?:(?!</form>).)*<button[^>]*type="submit"[^>]*>Abgleichen</button>\s*</form>#s', $r['text']) === 1
+        && !str_contains($r['text'], 'form="rental-pruefen"') && !str_contains($r['text'], 'form="rental-abgleichen"'),
+        '„Prüfen“ und „Abgleichen“ tragen data-laeuft, ihr Knopf steht im Formular');
+    if (Config::isDemo()) {
+        aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/rental/pruefen', ['_token' => $admin['token']]);
+        $r = aufruf($basis, $admin['dose'], 'GET', '/system/einstellungen');
+        pruefe(str_contains($r['text'], 'Demo-Modus (ohne Netz): Verbunden mit Rentalmanagement'), 'Rentalmanagement: Prüfen (Demo: ohne Netz)');
+        aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/rental/abgleichen', ['_token' => $admin['token']]);
+        $r = aufruf($basis, $admin['dose'], 'GET', '/system/einstellungen');
+        pruefe(str_contains($r['text'], 'Merkliste abgeglichen: 3 Firmen, 3 Projekte, 3 Aufträge'), 'Rentalmanagement: Abgleichen (Demo: ohne Netz)');
+    }
+    $r = aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/rental', ['rental_adresse' => 'http://evil.example', 'rental_schluessel' => '', '_token' => $admin['token']]);
     Settings::vergessen();
-    gleich(Settings::get(Eventworx::EINSTELLUNG_HOST), $kennung . '.eventworx.biz', 'Eventworx: fremde Adresse abgelehnt');
-    $r = aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/eventworx', ['eventworx_adresse' => $kennung . '-neu', 'eventworx_token' => '', '_token' => $admin['token']]);
+    gleich(Settings::get(Rentalmanagement::ADRESSE), $rmAdresse, 'Rentalmanagement: Adresse mit http abgelehnt');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/rental', ['rental_adresse' => 'https://neu.' . $kennung . '.example', 'rental_schluessel' => '',
+        '_token' => $admin['token']]);
     Settings::vergessen();
-    pruefe(!Settings::geheimnisHinterlegt(Settings::GEHEIM_EVENTWORX_TOKEN) && Settings::get(Eventworx::EINSTELLUNG_TOKEN_HOST) === null,
-        'Eventworx: neue Adresse ohne neues Token entfernt das alte');
-    $r = aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/eventworx', ['eventworx_adresse' => $kennung, 'eventworx_token' => $ewxToken]);
+    pruefe(!Settings::geheimnisHinterlegt(Settings::GEHEIM_RENTAL_TOKEN) && Settings::get('rental.token_fuer') === null,
+        'Rentalmanagement: neue Adresse ohne neuen Schlüssel entfernt den alten');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/rental', ['rental_adresse' => $rmAdresse, 'rental_schluessel' => $rmToken]);
     Settings::vergessen();
-    pruefe($r['status'] === 302 && !Settings::geheimnisHinterlegt(Settings::GEHEIM_EVENTWORX_TOKEN), 'Eventworx ohne CSRF-Token → abgelehnt');
-    gleich((int) Database::scalar('SELECT COUNT(*) FROM audit_log WHERE details LIKE ?', ['%' . $ewxToken . '%']), 0, 'Eventworx-Token nicht im Audit');
+    pruefe($r['status'] === 302 && !Settings::geheimnisHinterlegt(Settings::GEHEIM_RENTAL_TOKEN), 'Rentalmanagement ohne CSRF-Token → abgelehnt');
+    gleich((int) Database::scalar('SELECT COUNT(*) FROM audit_log WHERE details LIKE ?', ['%' . substr($rmToken, 12) . '%']), 0, 'Schlüssel nicht im Audit');
 
     // Kunden & Kundenbereich: Liste, jeder Reiter, Karte in den Einstellungen; ohne „kunden.view“ 403.
     $kundeId = (int) (\App\Kunden\KundenService::speichern(null, ['name' => $kennung . ' Kunde', 'aktiv' => 1])['id'] ?? 0);
@@ -1348,10 +1363,13 @@ try {
     // Die Repository-Adresse (und damit, wohin das Token geht) nur mit „Einstellungen ändern“
     $r = aufruf($basis, $technik['dose'], 'POST', '/system/einstellungen/location', ['repo_url' => 'https://evil.example/x.git', '_token' => $technik['token']]);
     gleich($r['status'], 403, 'Repository-Adresse nur mit „Einstellungen ändern“');
-    $r = aufruf($basis, $technik['dose'], 'POST', '/system/einstellungen/eventworx', ['eventworx_adresse' => 'firma', 'eventworx_token' => 'tok-' . $kennung, '_token' => $technik['token']]);
-    gleich($r['status'], 403, 'Eventworx-Adresse und -Token nur mit „Einstellungen ändern“');
-    gleich(aufruf($basis, $technik['dose'], 'POST', '/system/einstellungen/eventworx/pruefen', ['_token' => $technik['token']])['status'], 403,
-        'Eventworx-Verbindungstest nur mit „Einstellungen ändern“');
+    $r = aufruf($basis, $technik['dose'], 'POST', '/system/einstellungen/rental', ['rental_adresse' => 'https://rental.example.com', 'rental_schluessel' => '-',
+        '_token' => $technik['token']]);
+    gleich($r['status'], 403, 'Adresse und Schlüssel von Rentalmanagement nur mit „Einstellungen ändern“');
+    foreach (['pruefen', 'abgleichen'] as $knopf) {
+        gleich(aufruf($basis, $technik['dose'], 'POST', '/system/einstellungen/rental/' . $knopf, ['_token' => $technik['token']])['status'], 403,
+            'Rentalmanagement „' . $knopf . '“ nur mit „Einstellungen ändern“');
+    }
 
     // ---------------------------------------------------- Anmeldung und Sitzung
     // Nach der Anmeldung nur auf eigene Pfade – „/\\evil“ machen Browser zu „//evil“
@@ -1716,7 +1734,7 @@ try {
         Database::execute("DELETE FROM freigaben WHERE subject_type = 'user' AND subject_id = ?", [$benutzer['planer']]);
     }
 
-    // ---------------------------------------------------- Übergabeberichte: Seiten, Autosave, Eventworx, Rechte
+    // ---------------------------------------------------- Übergabeberichte: Seiten, Autosave, Rentalmanagement, Rechte
     $json = ['Accept: application/json'];
     $typen = [];
     foreach (\App\Services\AnlagenService::steckertypen() as $t) {
@@ -1735,7 +1753,7 @@ try {
     $bAufbau = (int) \App\Services\AufbauService::starten($bSite, $kennung . ' Sommerfest')['id'];
     $rolleId = static fn (string $name, array $rechte): int => (int) BenutzerService::rolleSpeichern(null, $kennung . ' ' . $name, '', $rechte)['id'];
     $rolleKey = static fn (int $id): string => (string) Database::scalar('SELECT role_key FROM roles WHERE id = ?', [$id]);
-    $bPlanerRolle = $rolleId('berichtplaner', ['berichte.view', 'berichte.manage', 'berichte.eventworx', 'anlagen.view']);
+    $bPlanerRolle = $rolleId('berichtplaner', ['berichte.view', 'berichte.manage', 'berichte.rental', 'anlagen.view']);
     $benutzer['bplaner'] = BenutzerService::anlegen($kennung . '-bplaner', $kennwort, $rolleKey($bPlanerRolle), false);
     $benutzer['bkunde'] = BenutzerService::anlegen($kennung . '-bkunde', $kennwort, $rolleKey($rolleId('berichtkunde', ['berichte.view', 'anlagen.view'])), false);
     BenutzerService::freigabeSpeichern(['subject_type' => 'user', 'subject_id' => $benutzer['bplaner'], 'ziel_art' => 'site', 'ziel_id' => $bSite]);
@@ -1814,26 +1832,34 @@ try {
     pruefe($r['status'] === 200 && ($j['bereit'] ?? true) === false && in_array('netz.form', array_column($j['fehler'] ?? [], 'feld'), true),
         'Prüfen: Fehler mit Feld (Netzform fehlt), nicht bereit');
 
-    // Eventworx (Demo, ohne Netz): suchen, Vorgang laden, Verweis nur aus der Sitzung
+    // Rentalmanagement (Demo, ohne Netz): suchen, Projekt laden, Verweis nur aus der Sitzung
     if (Config::isDemo()) {
-        $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/eventworx/suche', ['q' => 'AU-1042', '_token' => $admin['token']], $json);
+        $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/rental/suche', ['q' => 'P-1042', '_token' => $admin['token']], $json);
         $j = json_decode($r['text'], true) ?? [];
-        $vorgang = (string) ($j['treffer'][0]['id'] ?? '');
-        pruefe($r['status'] === 200 && ($j['treffer'][0]['nummer'] ?? '') === 'AU-1042', 'Eventworx-Suche nach der Nummer');
-        gleich(aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/eventworx/suche', ['q' => 'A', '_token' => $admin['token']], $json)['status'], 422, 'Suchtext zu kurz → 422');
-        $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/eventworx/vorgang', ['vorgang_id' => $vorgang, '_token' => $admin['token']], $json);
+        pruefe($r['status'] === 200 && ($j['treffer'][0]['nummer'] ?? '') === 'P-1042' && ($j['treffer'][0]['id'] ?? '') === '412', 'Rentalmanagement-Suche nach der Projektnummer');
+        gleich(aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/rental/suche', ['q' => 'A', '_token' => $admin['token']], $json)['status'], 422, 'Suchtext zu kurz → 422');
+        $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/rental/projekt', ['projekt_id' => '412', '_token' => $admin['token']], $json);
         $j = json_decode($r['text'], true) ?? [];
-        pruefe($r['status'] === 200 && ($j['gruppen']['kunde']['firma'] ?? '') !== '' && ($j['verweis']['nummer'] ?? '') === 'AU-1042', 'Eventworx-Vorgang mit Gruppen');
+        pruefe($r['status'] === 200 && ($j['gruppen']['kunde']['firma'] ?? '') !== '' && ($j['verweis']['nummer'] ?? '') === 'P-1042'
+            && !str_contains($r['text'], 'Geheimweg'), 'Projekt aus Rentalmanagement mit Gruppen, ohne Privatanschrift');
+        gleich(aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/rental/projekt', ['projekt_id' => 'abc', '_token' => $admin['token']], $json)['status'], 422,
+            'ungültige Projektkennung → 422');
         $b = BerichtService::find($bId);
         $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/speichern', ['version' => $b['version'], 'inhalt' => json_encode($b['inhalt']),
-            'ewx' => $vorgang, '_token' => $admin['token']], $json);
-        pruefe($r['status'] === 200 && Database::scalar('SELECT ewx_nummer FROM berichte WHERE id = ?', [$bId]) === 'AU-1042', 'Autosave übernimmt den geladenen Vorgang');
+            'rm' => '412', '_token' => $admin['token']], $json);
+        pruefe($r['status'] === 200 && Database::scalar('SELECT rm_nummer FROM berichte WHERE id = ?', [$bId]) === 'P-1042', 'Autosave übernimmt das geladene Projekt');
         $b = BerichtService::find($bId);
         $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/speichern', ['version' => $b['version'], 'inhalt' => json_encode($b['inhalt']),
-            'ewx' => 'abcdefgh12345678', '_token' => $admin['token']], $json);
+            'rm' => '420', '_token' => $admin['token']], $json);
         $j = json_decode($r['text'], true) ?? [];
         pruefe($r['status'] === 200 && str_contains(implode(' ', $j['hinweise'] ?? []), 'nicht geladen')
-            && Database::scalar('SELECT ewx_id FROM berichte WHERE id = ?', [$bId]) === $vorgang, 'nicht geladener Vorgang → Hinweis, Verweis bleibt');
+            && Database::scalar('SELECT rm_projekt_id FROM berichte WHERE id = ?', [$bId]) === '412', 'nicht geladenes Projekt → Hinweis, Verweis bleibt');
+        $b = BerichtService::find($bId);
+        $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/speichern', ['version' => $b['version'], 'inhalt' => json_encode($b['inhalt']),
+            // „-“ leerte den Verweis, würde „ewx“ noch als „rm“ gelesen – der Verweis muss bleiben.
+            'ewx' => '-', '_token' => $admin['token']], $json);
+        pruefe($r['status'] === 200 && Database::scalar('SELECT ewx_id FROM berichte WHERE id = ?', [$bId]) === ''
+            && Database::scalar('SELECT rm_projekt_id FROM berichte WHERE id = ?', [$bId]) === '412', 'das frühere Feld „ewx“ wird nicht mehr gelesen');
     }
 
     // Zweiter Bericht; der erste gilt als abgeschlossen (Unterschrift und PDF kommen später)
@@ -1934,7 +1960,7 @@ try {
     pruefe($r['status'] === 200 && str_contains($r['text'], 'href="/berichte/' . $bId . '"') && !str_contains($r['text'], 'href="/berichte/' . $b2Id . '"'),
         'Liste des Kunden: abgeschlossen ja, Entwurf nein');
     gleich(aufruf($basis, $bkunde['dose'], 'GET', '/berichte/neu')['status'], 403, 'Kunde: kein neuer Bericht');
-    foreach (['/speichern' => ['version' => 1, 'inhalt' => '{}'], '/eventworx/suche' => ['q' => 'AU-1042'], '/kreise' => ['version' => 1], '/loeschen' => []] as $weg => $felder) {
+    foreach (['/speichern' => ['version' => 1, 'inhalt' => '{}'], '/rental/suche' => ['q' => 'P-1042'], '/rental/projekt' => ['projekt_id' => '412'], '/kreise' => ['version' => 1], '/loeschen' => []] as $weg => $felder) {
         gleich(aufruf($basis, $bkunde['dose'], 'POST', '/berichte/' . $b2Id . $weg, $felder + ['_token' => $bkunde['token']], $json)['status'], 403, 'Kunde ' . $weg . ' → 403');
     }
     $r = aufruf($basis, $bkunde['dose'], 'GET', '/berichte/pruefgeraete');
@@ -2385,8 +2411,12 @@ try {
         Database::execute("DELETE FROM audit_log WHERE target_type = 'api_token' AND target_id = ?", [(string) $t['id']]);
     }
     Settings::vergessen();
-    foreach ($eventworxVorher as $s => $wert) {
+    foreach ($einstellungenVorher as $s => $wert) {
         $wert === null ? Settings::forget($s) : Settings::put($s, $wert);
+    }
+    Settings::vergessen();
+    if (Config::isDemo()) {
+        Rentalmanagement::abgleichen(true);   // die Merkliste der Demo wie vorher
     }
     Database::execute('DELETE FROM steckertypen WHERE name LIKE ?', [$kennung . '%']);
     Database::execute('DELETE FROM kunden WHERE name LIKE ?', [$kennung . '%']);

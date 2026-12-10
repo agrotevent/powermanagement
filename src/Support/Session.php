@@ -41,13 +41,14 @@ final class Session
      * Warten, ohne die Sitzung zu halten.
      *
      * PHP sperrt die Sitzungsdatei, solange sie offen ist – für die ganze
-     * Anfrage. Wartet eine Anfrage dabei (InfluxDB, Eventworx, eine andere
+     * Anfrage. Wartet eine Anfrage dabei (InfluxDB, Rentalmanagement, eine andere
      * Instanz), steht jede weitere desselben Browsers so lange an: andere
      * Reiter, Live-Abfragen, das Speichern eines Formulars. Drei Wege:
      *
      *   freigeben()   schließen; danach wird nur noch gelesen.
      *   nachtragen()  nach freigeben() kurz wieder öffnen, um etwas
-     *                 Kleines nachzutragen (der Eventworx-Vorgang), und
+     *                 Kleines nachzutragen (das geladene Projekt aus
+     *                 Rentalmanagement), und
      *                 gleich wieder schließen.
      *   ohneSperre()  nur für das Warten schließen und danach wieder öffnen:
      *                 die Anfrage schreibt danach weiter (Meldungen, Eingaben)

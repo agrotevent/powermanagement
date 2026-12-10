@@ -112,12 +112,11 @@ declare(strict_types=1);
  *                                   Exit 1 bei einem Befund
  *   bin/power geraetepruefung:pdf <nummer> <ziel.pdf> [--fassung=N]
  *                                   Das gespeicherte PDF eines Prüfberichts herausschreiben
- *   bin/power eventworx:pruefen     Verbindung zu Eventworx prüfen (nur lesend)
- *   bin/power eventworx:sonde [--stock=OID] [--job=OID] [--serie=TEXT] [--json]
- *                                   (auch eventworx:geraete-pruefen) Lese-Probe: was liefert die
- *                                   Schnittstelle zu Geräten, Prüfungen und Dateien am Vorgang? Nur GET
- *                                   auf einer festen Liste, höchstens 25 Anfragen; Ausgabe ohne Inhalte
- *                                   (nur Arten und Kennwerte). Ergebnis in docs/eventworx.md festhalten
+ *   bin/power rental:pruefen        Verbindung zu Rentalmanagement prüfen (nur lesend: Version,
+ *                                   Scopes, was fehlt). Exit 1 bei einem Fehler
+ *   bin/power rental:abgleichen [--voll]
+ *                                   Merkliste aus Rentalmanagement abgleichen (Firmen, Projekte,
+ *                                   Aufträge; sonst nur Geändertes, --voll alles neu). Exit 1 bei einem Fehler
  *   bin/power kunden:liste          Kunden des Kundenbereichs: ID, Name, aktiv, Zugänge, Locations, Nachweise
  *   bin/power kunden:zugang <kunde-id> <benutzer> [--kennwort] [--name=…] [--email=…]
  *                                   Kundenzugang ohne Oberfläche: Einrichtungslink (braucht app.url)
@@ -228,8 +227,7 @@ use App\Messung\Sammler;
 use App\Services\AnlagenService;
 use App\Services\BenutzerService;
 use App\Services\DemoSeed;
-use App\Services\Eventworx;
-use App\Services\EventworxProbe;
+use App\Services\Rentalmanagement;
 use App\Services\KatalogImport;
 use App\Services\LiveService;
 use App\Services\LocationSync;
@@ -1130,37 +1128,18 @@ switch ($befehl) {
         $aus(sprintf('%d geprüft, %d mit Befund%s.', count($liste), $mitBefund, $hinweise > 0 ? ', ' . $hinweise . ' Hinweis(e)' : ''));
         exit($mitBefund > 0 ? 1 : 0);
 
-    case 'eventworx:pruefen':
-        $erg = Eventworx::verbindungTesten();
+    case 'rental:pruefen':
+        $erg = Rentalmanagement::pruefen();
+        foreach ($erg['warnungen'] as $w) {
+            $aus('Hinweis: ' . $w);
+        }
         $erg['ok'] ? $aus($erg['message']) : $fehler($erg['message']);
         break;
 
-    case 'eventworx:sonde':
-    case 'eventworx:geraete-pruefen':
-        $wert = static fn (string $k): ?string => isset($optionen[$k]) ? (is_string($optionen[$k]) ? $optionen[$k] : '') : null;
-        $erg = EventworxProbe::lauf($wert('stock'), $wert('job'), $wert('serie'));
-        if (isset($optionen['json'])) {
-            $aus((string) json_encode($erg, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-            exit($erg['ok'] ? 0 : 1);
-        }
-        // Nur Arten, Zahlen und Kennwerte – keine Namen, Seriennummern, Dateinamen.
-        foreach ($erg['schritte'] as $s) {
-            $aus(sprintf('%-4s %-14s HTTP %3d%s%s', $s['schritt'], $s['pfad'], $s['status'], $s['code'] !== '' ? '  ' . $s['code'] : '',
-                $s['total'] !== null ? '  total ' . $s['total'] : ''));
-            foreach ($s['schluessel'] as $k => $art) {
-                $aus('       ' . (in_array($k, $s['pruef'], true) ? '* ' : '  ') . $k . ': ' . $art . (isset($s['kennwerte'][$k]) ? ' = ' . $s['kennwerte'][$k] : ''));
-            }
-            foreach ($s['kennwerte'] as $k => $v) {
-                if (!isset($s['schluessel'][$k])) {
-                    $aus('         ' . $k . ' = ' . $v);
-                }
-            }
-            foreach ($s['hinweise'] as $h) {
-                $aus('       → ' . $h);
-            }
-        }
-        $aus($erg['meldung'] . ' ' . $erg['anfragen'] . ' Anfrage(n). „*“: Schlüssel, die nach Prüfung oder Frist klingen.');
-        exit($erg['ok'] ? 0 : 1);
+    case 'rental:abgleichen':
+        $erg = Rentalmanagement::abgleichen(isset($optionen['voll']));
+        $erg['ok'] ? $aus($erg['message']) : $fehler($erg['message']);
+        break;
 
     case 'kunden:liste':
         $kunden = KundenService::alle();
@@ -1460,6 +1439,19 @@ switch ($befehl) {
         Audit::akteur('wartung');
         foreach (SsoKonten::wartung() as $meldung) {
             $aus($meldung);
+        }
+        // Rentalmanagement: die Merkliste abgleichen – nur, wenn eingerichtet, nie fatal (die Wartung geht weiter).
+        if (Rentalmanagement::eingerichtet() && !\App\Support\Config::isDemo()) {
+            try {
+                $erg = Rentalmanagement::abgleichen();
+                $aus('Rentalmanagement: ' . $erg['message']);
+            } catch (\Throwable $e) {
+                $aus('Rentalmanagement: Abgleich nicht möglich (' . get_class($e) . ').');
+            } finally {
+                // abgleichen() meldet sich beim Update an (es schreibt); die Grundrisse
+                // danach lesen die Datenbank nur – darauf soll ein Update nicht warten.
+                \App\Services\UpdateService::anfrageAbmelden();
+            }
         }
         // Grundrisse: Liegengebliebenes weg (Zwischendateien abgebrochener
         // Bauten, Pläne und Kacheln ohne Etage, abgelöste Fassungen), dann

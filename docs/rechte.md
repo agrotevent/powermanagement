@@ -18,7 +18,7 @@ und Stromplanung haben es.
 | Rolle | gedacht für | Rechte (Auszug) |
 |-------|-------------|-----------------|
 | **Administration** | Betreiber | alles (`*`), auch die Schnittstelle zu anderen Instanzen |
-| **Stromplanung** | Planer im Büro | Anlagen, Stecker, Karte, Grundrisse, Kabel, Statistik und Export, Datenquellen ansehen, Inventar pflegen, Locations holen, Übergabeberichte anlegen und ausfüllen (mit Eventworx), Kunden und ihren Kundenbereich pflegen, Prüfnachweise hinterlegen, Geräteprüfung (Prüflinge, Import, Export). Sieht alle Standorte, **schaltet nicht**, **unterschreibt nicht als Prüfer**. |
+| **Stromplanung** | Planer im Büro | Anlagen, Stecker, Karte, Grundrisse, Kabel, Statistik und Export, Datenquellen ansehen, Inventar pflegen, Locations holen, Übergabeberichte anlegen und ausfüllen (mit Rentalmanagement), Kunden und ihren Kundenbereich pflegen, Prüfnachweise hinterlegen, Geräteprüfung (Prüflinge, Import, Export). Sieht alle Standorte, **schaltet nicht**, **unterschreibt nicht als Prüfer**. |
 | **Elektrotechnik vor Ort** | Elektriker auf dem Gelände | Anlagen und Kabel dokumentieren, Statistik, Datenquellen ansehen, **schalten** und Schaltprotokoll, Übergabeberichte ausfüllen und **als Prüfer unterschreiben** – nur auf freigegebenen Standorten. Kunden ansehen und Prüfnachweise hinterlegen. Geräteprüfung mit Import und Export, Prüfberichte **als Prüfer unterschreiben**. |
 | **Kunde / Veranstalter** | Auftraggeber | Übersicht, Anlagen, Karte, Statistik und CSV-Export – nur Freigegebenes im freigegebenen Zeitraum. Keine Übergabeberichte (siehe unten). Der neuere Weg für Kunden ist der [Kundenbereich](#kunden--kundenbereich) – ohne Rolle. |
 
@@ -367,7 +367,7 @@ Freigabe sieht, ändern, wer „Anlagen ändern“ und eine Freigabe mit
 | „Übergabeberichte ansehen“ (`berichte.view`) | Liste, Bericht und PDF. Ohne „ausfüllen“ nur **abgeschlossene** Berichte, nur mit Freigabe für den Standort und nur, wenn das Prüfdatum im Datenzeitraum der Freigabe liegt. |
 | „… anlegen, ausfüllen, vom Kunden unterschreiben lassen“ (`berichte.manage`) | Entwürfe anlegen und ausfüllen und den Kundenmodus starten – nur auf Standorten mit Freigabe *bearbeiten* –, dazu die Prüfgeräte pflegen |
 | „Als Prüfer unterschreiben …“ (`berichte.pruefen`) | unterschreiben, ohne Kunde abschließen, zurückziehen, Korrektur anlegen, verwerfen – nur mit hinterlegter **Prüfer-Qualifikation** im Konto und *bearbeiten* für den Standort |
-| „Kundendaten aus Eventworx …“ (`berichte.eventworx`) | im Formular nach Aufträgen und Angeboten suchen und übernehmen. Eventworx zeigt dabei alle Vorgänge des Mandanten – deshalb nie für Kunden-Rollen. |
+| „Kundendaten aus Rentalmanagement …“ (`berichte.rental`) | im Formular nach Projekten suchen und Kundendaten übernehmen; mit „Kunden pflegen“ einen Kunden mit einer Firma in Rentalmanagement verknüpfen. Die Suche zeigt dabei alle Projekte und Firmen der Merkliste – deshalb nie für Kunden-Rollen. (Hieß früher „Kundendaten aus Eventworx …“, `berichte.eventworx`; Migration 020 hat es umbenannt.) |
 
 **Sehen ist nicht ändern** gilt auch hier: Wer einen Standort nur sieht,
 sieht dort (im Datenzeitraum) abgeschlossene Berichte, aber keine Entwürfe,
@@ -412,9 +412,9 @@ Drei Rechte für das Personal:
 
 | Recht | erlaubt | ab Werk |
 |---|---|---|
-| „Kunden mit ihren Protokollen, Prüfnachweisen und Eventworx-Vorgängen ansehen“ (`kunden.view`) | Kundenliste, Kunde mit Übersicht („Der Kunde sieht derzeit …“), Stammdaten, Vorgänge, Protokolle, Prüfnachweise; die Karte „Kundenbereich“ am Übergabebericht | Stromplanung, Elektrotechnik |
-| „Kunden und Kundenzugänge pflegen …“ (`kunden.manage`) | Kunden anlegen, ändern, beenden, löschen; Zugänge, Einrichtungslinks, vorläufige Kennwörter und Freigaben am Kunden (beides nur mit „Alle Standorte …“, siehe unten); Abrufe sehen; Übergabeberichte zuordnen; Eventworx-Vorgänge verknüpfen und lösen | Stromplanung |
-| „Prüfnachweise (DGUV V3) …“ (`kunden.nachweise`) | Prüfnachweise hochladen, aus Eventworx übernehmen, freigeben, zurückziehen, löschen | Stromplanung, Elektrotechnik |
+| „Kunden mit ihren Protokollen und Prüfnachweisen ansehen“ (`kunden.view`) | Kundenliste, Kunde mit Übersicht („Der Kunde sieht derzeit …“), Stammdaten, Vorgänge, Protokolle, Prüfnachweise; die Karte „Kundenbereich“ am Übergabebericht | Stromplanung, Elektrotechnik |
+| „Kunden und Kundenzugänge pflegen …“ (`kunden.manage`) | Kunden anlegen, ändern, beenden, löschen; Zugänge, Einrichtungslinks, vorläufige Kennwörter und Freigaben am Kunden (beides nur mit „Alle Standorte …“, siehe unten); Abrufe sehen; Übergabeberichte zuordnen; mit einer Firma in Rentalmanagement verknüpfen und lösen, frühere Eventworx-Vorgänge lösen | Stromplanung |
+| „Prüfnachweise (DGUV V3) …“ (`kunden.nachweise`) | Prüfnachweise hochladen, freigeben, zurückziehen, löschen | Stromplanung, Elektrotechnik |
 
 Dazu gilt jeweils:
 
@@ -437,8 +437,9 @@ Dazu gilt jeweils:
   Kundenzugänge **nicht** – eine Freigabe an der Rolle gälte sonst für alle
   Kunden.
 - Einen **Bericht zuordnen** darf, wer ihn selbst sieht und „Kunden pflegen“
-  hat. **Vorgänge verknüpfen** braucht zusätzlich „Kundendaten aus
-  Eventworx …“, denn die Suche zeigt alle Vorgänge des Mandanten.
+  hat. **Eine Firma in Rentalmanagement verknüpfen** braucht zusätzlich
+  „Kundendaten aus Rentalmanagement …“, denn die Suche zeigt alle Firmen
+  der Merkliste.
 - Ein **Inventarstück** am Prüfnachweis wählt nur, wer „Datenquellen
   ansehen“ hat.
 - Rechte vergibt auch hier nur, wer sie selbst hat.

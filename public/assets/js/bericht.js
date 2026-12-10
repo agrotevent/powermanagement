@@ -46,6 +46,8 @@
     var VERZOEGERUNG = 1500;
     var ZEIT_SPEICHERN = 15000;
     var ZEIT_ANFRAGE = 30000;
+    /** Suche und Laden aus Rentalmanagement: vor der Suche gleicht der Server womöglich erst die Merkliste ab (bis 45 s). */
+    var ZEIT_RENTAL = 75000;
     var TAKT = 20000;
     var LOKAL_TAKT = 500;
     var KEEPALIVE_HOECHSTENS = 60000;
@@ -56,30 +58,32 @@
     /** Was „Zeile kopieren“ mitnimmt – nur Beschreibendes, nie Messwerte. */
     var KOPIEREN = ['art', 'ort', 'kabel', 'leitung.art', 'leitung.leiter', 'leitung.querschnitt', 'ueb.art', 'ueb.char', 'ueb.in',
         'ueb.grenze_hand', 'rcd.bez', 'rcd.in', 'rcd.typ', 'rcd.idn', 'rcd.s', 'w.riso_u'];
-    /** Eventworx-Gruppen → Felder im Bericht. */
-    var EWX_GRUPPEN = [
+    /**
+     * Gruppen aus Rentalmanagement → Felder im Bericht. Ansprechpartner wählt
+     * man im Dialog aus denen der Firma; Ort und Anlagenverantwortlichen
+     * liefert Rentalmanagement nicht.
+     */
+    var RM_GRUPPEN = [
         ['veranstaltung', 'Veranstaltung', { veranstaltung: 'kopf.veranstaltung', auftrag_nr: 'kopf.auftrag_nr', projekt_nr: 'kopf.projekt_nr' }],
         ['kunde', 'Kunde', { firma: 'kopf.kunde.firma', anschrift: 'kopf.kunde.anschrift', kundennummer: 'kopf.kunde.kundennummer' }],
-        ['ansprechpartner', 'Ansprechpartner', { ansprechpartner: 'kopf.kunde.ansprechpartner', telefon: 'kopf.kunde.telefon',
-            email: 'kopf.kunde.email', projektleiter_kunde: 'kopf.projektleiter_kunde' }],
-        ['ort', 'Veranstaltungsort', { aufstellort: 'kopf.anlage.aufstellort', anlagenverantwortlicher: 'kopf.anlagenverantwortlicher' }],
+        ['ansprechpartner', 'Ansprechpartner', { ansprechpartner: 'kopf.kunde.ansprechpartner', telefon: 'kopf.kunde.telefon', email: 'kopf.kunde.email' }],
         ['zeitraum', 'Zeitraum', { zeitraum: 'kopf.zeitraum' }]
     ];
 
     var bestaetigt = '';      // zuletzt vom Server bestätigter Stand (JSON)
-    var ewx = '';             // Eventworx-Vorgang fürs nächste Autosave („-“ entfernt den Verweis)
+    var rm = '';              // Projekt aus Rentalmanagement fürs nächste Autosave („-“ entfernt den Verweis)
     var gestoppt = false;     // nach 401/409/419/423: nicht weiter senden
     var abgelehnt = null;     // Stand, den der Server abgelehnt hat (422 …) – nicht noch einmal
     var uebernahme = false;   // ein lokaler Entwurf wird gerade übernommen
     var lokalGesperrt = false;  // ein älterer lokaler Entwurf wartet auf Übernehmen/Verwerfen
-    var unsicher = null;      // { json, ewx }: gesendet, aber ohne Antwort – geht beim nächsten Mal zuerst
+    var unsicher = null;      // { json, rm }: gesendet, aber ohne Antwort – geht beim nächsten Mal zuerst
     var wartungBis = 0;       // bis dahin läuft ein Update (503) – Speichern wartet so lange
     var zuletztWartung = false;   // die letzte Antwort war 503 wegen eines Updates
     var uebernahmeWartet = false; // ein lokaler Entwurf wird nach dem Update übernommen
     var kette = Promise.resolve();
     var speicherZeit = null;
     var lokalZeit = null;
-    var ewxDaten = null;
+    var rmDaten = null;
 
     // ======================================================== Zustand aus dem DOM
 
@@ -219,7 +223,7 @@
     function lokalSchreiben(json) {
         if (uebernahme) { return false; }
         try {
-            window.localStorage.setItem(lokalGesperrt ? AKTUELL : LOKAL, JSON.stringify({ basis_version: version, zeit: Date.now(), inhalt: json, ewx: ewx,
+            window.localStorage.setItem(lokalGesperrt ? AKTUELL : LOKAL, JSON.stringify({ basis_version: version, zeit: Date.now(), inhalt: json, rm: rm,
                 unsicher: unsicher ? unsicher.json : null }));
             return true;
         } catch (e) { return false; /* voll oder privat – dann nur der Server */ }
@@ -241,7 +245,7 @@
 
     function lokalSofort() {
         var json = zustand();
-        if (json !== bestaetigt || ewx !== '') { lokalSchreiben(json); }
+        if (json !== bestaetigt || rm !== '') { lokalSchreiben(json); }
     }
 
     // ======================================================== Speichern
@@ -265,7 +269,7 @@
     function senden(o) {
         if (unsicher && !o.uebernahme && !o.nachtrag) {
             var u = unsicher;
-            return einmal({ inhalt: u.json, ewx: u.ewx, nachtrag: true, keepalive: o.keepalive }).then(function (ok) {
+            return einmal({ inhalt: u.json, rm: u.rm, nachtrag: true, keepalive: o.keepalive }).then(function (ok) {
                 return ok ? einmal(o) : false;
             });
         }
@@ -279,31 +283,31 @@
         zuletztWartung = false;
         if (gestoppt || (uebernahme && !o.uebernahme)) { return Promise.resolve(false); }
         var json = o.inhalt || zustand();
-        var mitEwx = o.ewx !== undefined ? o.ewx : ewx;
-        if (json === bestaetigt && mitEwx === '') {
+        var mitRm = o.rm !== undefined ? o.rm : rm;
+        if (json === bestaetigt && mitRm === '') {
             if (o.nachtrag) { unsicher = null; }
             if (anzeige.classList.contains('warn') && meldung.hidden) { stand('ok', 'gespeichert', uhrzeit(null)); }
             return Promise.resolve(true);
         }
-        if (json === abgelehnt && mitEwx === '') { return Promise.resolve(false); }
+        if (json === abgelehnt && mitRm === '') { return Promise.resolve(false); }
         stand('laeuft', 'speichert …');
         var daten = new FormData();
         daten.append('_token', window.PM_TOKEN || '');
         daten.append('version', String(version));
         daten.append('inhalt', json);
-        if (mitEwx !== '') { daten.append('ewx', mitEwx); }
+        if (mitRm !== '') { daten.append('rm', mitRm); }
         return window.PMNetz.post(ADRESSE + '/speichern', daten, ZEIT_SPEICHERN, { keepalive: !!o.keepalive && json.length < KEEPALIVE_HOECHSTENS })
             .then(function (r) {
-                return verarbeiten(r, json, mitEwx, o.uebernahme || false);
+                return verarbeiten(r, json, mitRm, o.uebernahme || false);
             }, function () {
                 // Keine Antwort (Netz weg oder Zeitgrenze): vielleicht ist es doch angekommen.
-                if (!unsicher && !o.uebernahme) { unsicher = { json: json, ewx: mitEwx }; }
+                if (!unsicher && !o.uebernahme) { unsicher = { json: json, rm: mitRm }; }
                 ohneVerbindung();
                 return false;
             });
     }
 
-    function verarbeiten(r, json, mitEwx, ausLokal) {
+    function verarbeiten(r, json, mitRm, ausLokal) {
         var erg = r.erg;
         if (r.status !== 0) { unsicher = null; }
         if (r.status === 200 && erg.ok) {
@@ -318,9 +322,9 @@
                 window.location.reload();
                 return true;
             }
-            if (mitEwx === ewx) { ewx = ''; }
+            if (mitRm === rm) { rm = ''; }
             var jetzt = zustand();
-            if (jetzt === json && ewx === '') { lokalBestaetigt(); } else { lokalSchreiben(jetzt); }
+            if (jetzt === json && rm === '') { lokalBestaetigt(); } else { lokalSchreiben(jetzt); }
             bewertungZeigen(erg.bewertung);
             abschnitteZeigen(erg.abschnitte);
             hinweiseZeigen(erg.hinweise);
@@ -734,16 +738,16 @@
         setTimeout(function () { rahmen.classList.remove('feld-markiert'); }, 2500);
     }
 
-    // ======================================================== Abfragen (Eventworx, Prüfen, Zeilen)
+    // ======================================================== Abfragen (Rentalmanagement, Prüfen, Zeilen)
 
-    function anfrage(pfad, felder) {
+    function anfrage(pfad, felder, zeit) {
         var daten = new FormData();
         daten.append('_token', window.PM_TOKEN || '');
         Object.keys(felder || {}).forEach(function (k) {
             var v = felder[k];
             if (Array.isArray(v)) { v.forEach(function (x) { daten.append(k + '[]', x); }); } else { daten.append(k, v); }
         });
-        var netz = window.PMNetz.post(ADRESSE + pfad, daten, ZEIT_ANFRAGE);
+        var netz = window.PMNetz.post(ADRESSE + pfad, daten, zeit || ZEIT_ANFRAGE);
         var p = netz.then(function (r) {
             if (r.status === 401) {
                 gestoppt = true;
@@ -756,16 +760,16 @@
         return p;
     }
 
-    // ---------------------------------------------------- Eventworx
+    // ---------------------------------------------------- Rentalmanagement
 
-    function ewxMeldung(text) {
-        var el = wurzel.querySelector('[data-ewx-meldung]');
+    function rmMeldung(text) {
+        var el = wurzel.querySelector('[data-rm-meldung]');
         if (el) { el.textContent = text; }
     }
 
-    /** Eventworx geht nicht: Meldung, und weiter mit Freitext. */
-    function ewxFehler(text) {
-        ewxMeldung(text);
+    /** Rentalmanagement geht nicht: Meldung, und weiter mit Freitext. */
+    function rmFehler(text) {
+        rmMeldung(text);
         var hinweis = wurzel.querySelector('[data-quelle-text]');
         if (hinweis) { hinweis.textContent = text + ' Die Kundendaten bitte hier als Freitext eintragen.'; }
         reiterZeigen('freitext');
@@ -773,55 +777,58 @@
         if (firma) { firma.focus(); }
     }
 
-    function datum(iso) {
-        var d = iso ? new Date(iso) : null;
-        return d && !isNaN(d.getTime()) ? d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+    /** JJJJ-MM-TT (Tag eines Projekts) → TT.MM.JJJJ. */
+    function tag(d) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || '');
+        return m ? m[3] + '.' + m[2] + '.' + m[1] : '';
     }
 
-    // Eine Eventworx-Abfrage zur Zeit: eine neue (Doppelklick, zweimal Enter, ein
-    // Treffer während der Suche) bricht die vorige ab, und deren Antwort zählt nicht
+    // Eine Abfrage an Rentalmanagement zur Zeit: eine neue (Doppelklick, zweimal Enter,
+    // ein Treffer während der Suche) bricht die vorige ab, und deren Antwort zählt nicht
     // mehr – sonst stünden Treffer doppelt oder veraltet in der Liste.
-    var ewxLauf = { nr: 0, anfrage: null };
+    var rmLauf = { nr: 0, anfrage: null };
 
-    function ewxStarten(pfad, felder, weiter) {
-        if (ewxLauf.anfrage && ewxLauf.anfrage.abbrechen) { ewxLauf.anfrage.abbrechen(); }
-        var nr = ++ewxLauf.nr;
-        var p = anfrage(pfad, felder);
-        ewxLauf.anfrage = p;
+    function rmStarten(pfad, felder, weiter) {
+        if (rmLauf.anfrage && rmLauf.anfrage.abbrechen) { rmLauf.anfrage.abbrechen(); }
+        var nr = ++rmLauf.nr;
+        var p = anfrage(pfad, felder, ZEIT_RENTAL);
+        rmLauf.anfrage = p;
         p.then(function (r) {
-            if (nr !== ewxLauf.nr) { return; }
-            ewxLauf.anfrage = null;
+            if (nr !== rmLauf.nr) { return; }
+            rmLauf.anfrage = null;
             weiter(r);
         });
     }
 
-    function ewxSuchen() {
-        var feld = wurzel.querySelector('[data-ewx-q]');
-        var liste = wurzel.querySelector('[data-ewx-treffer]');
+    function rmSuchen() {
+        var feld = wurzel.querySelector('[data-rm-q]');
+        var liste = wurzel.querySelector('[data-rm-treffer]');
         if (!feld || !liste) { return; }
         var q = feld.value.trim();
-        if (q.length < 2) { ewxMeldung('Bitte mindestens zwei Zeichen – am sichersten die Auftrags- oder Angebotsnummer.'); return; }
-        ewxMeldung('sucht in Eventworx …');
+        if (q.length < 2) { rmMeldung('Bitte mindestens zwei Zeichen – am sichersten die Projekt- oder Auftragsnummer.'); return; }
+        var archiv = wurzel.querySelector('[data-rm-archiv]');
+        rmMeldung('sucht in Rentalmanagement …');
         leeren(liste);
-        ewxStarten('/eventworx/suche', { q: q }, function (r) {
-            if (!r.erg.ok) { ewxFehler(r.erg.message || 'Eventworx antwortet nicht.'); return; }
+        rmStarten('/rental/suche', { q: q, archiv: archiv && archiv.checked ? '1' : '' }, function (r) {
+            if (!r.erg.ok) { rmFehler(r.erg.message || 'Rentalmanagement antwortet nicht.'); return; }
             var treffer = r.erg.treffer || [];
-            ewxMeldung(treffer.length === 0 ? 'Kein Auftrag oder Angebot gefunden – am sichersten mit der Nummer suchen.'
-                : treffer.length + (treffer.length === 1 ? ' Treffer' : ' Treffer') + ' – antippen zum Übernehmen.');
+            rmMeldung((r.erg.hinweis ? r.erg.hinweis + ' ' : '') + (treffer.length === 0 ? 'Kein Projekt gefunden – am sichersten mit der Projekt- oder Auftragsnummer suchen.'
+                : treffer.length + ' Treffer – antippen zum Übernehmen.'));
             treffer.forEach(function (t) {
                 var li = document.createElement('li');
                 var knopf = document.createElement('button');
                 knopf.type = 'button';
-                knopf.dataset.ewxVorgang = t.id;
+                knopf.dataset.rmProjekt = t.id;
                 var kopf = document.createElement('strong');
-                kopf.textContent = (t.art_name || '') + ' ' + (t.nummer || '');
-                var titel = document.createElement('span');
-                titel.textContent = t.titel || '';
+                kopf.textContent = (t.nummer || '') + ' ' + (t.titel || '');
+                var kunde = document.createElement('span');
+                kunde.textContent = t.kunde || '';
                 var mehr = document.createElement('span');
                 mehr.className = 'small muted';
-                mehr.textContent = [t.projekt ? 'Projekt ' + t.projekt : '', [datum(t.von), datum(t.bis)].filter(Boolean).join(' – ')].filter(Boolean).join(' · ');
+                mehr.textContent = [(t.auftraege || []).join(', '), [tag(t.von), tag(t.bis)].filter(Boolean).join(' – '), t.stand || '',
+                    t.archiviert ? 'archiviert' : ''].filter(Boolean).join(' · ');
                 knopf.appendChild(kopf);
-                knopf.appendChild(titel);
+                knopf.appendChild(kunde);
                 knopf.appendChild(mehr);
                 li.appendChild(knopf);
                 liste.appendChild(li);
@@ -829,11 +836,11 @@
         });
     }
 
-    function ewxVorgang(id) {
-        ewxMeldung('lädt den Vorgang …');
-        ewxStarten('/eventworx/vorgang', { vorgang_id: id }, function (r) {
-            if (!r.erg.ok) { ewxFehler(r.erg.message || 'Eventworx antwortet nicht.'); return; }
-            ewxMeldung('');
+    function rmProjekt(id) {
+        rmMeldung('lädt das Projekt …');
+        rmStarten('/rental/projekt', { projekt_id: id }, function (r) {
+            if (!r.erg.ok) { rmFehler(r.erg.message || 'Rentalmanagement antwortet nicht.'); return; }
+            rmMeldung('');
             dialogOeffnen(r.erg);
         });
     }
@@ -846,25 +853,64 @@
         return kopie.textContent.trim();
     }
 
+    /** Die Werte einer Gruppe – beim Ansprechpartner der gewählte. */
+    function gruppenWerte(erg, name) {
+        if (name !== 'ansprechpartner') { return (erg.gruppen || {})[name] || {}; }
+        var liste = erg.ansprechpartner || [];
+        var wahl = wurzel.querySelector('[data-rm-ansprechpartner]');
+        return liste[wahl ? (parseInt(wahl.value, 10) || 0) : 0] || {};
+    }
+
+    /** Vergleich alt → neu einer Gruppe (alt durchgestrichen, wenn anders). */
+    function vergleichFuellen(dl, g, werte) {
+        leeren(dl);
+        Object.keys(g[2]).forEach(function (k) {
+            if (typeof werte[k] !== 'string' || werte[k].trim() === '') { return; }
+            var ziel = feldIn(wurzel, g[2][k]);
+            var dt = document.createElement('dt');
+            dt.textContent = ziel ? beschriftung(ziel) : k;
+            var dd = document.createElement('dd');
+            var alt = ziel ? ziel.value.trim() : '';
+            if (alt !== '' && alt !== werte[k].trim()) {
+                var a = document.createElement('span');
+                a.className = 'quelle-alt';
+                a.textContent = alt;
+                dd.appendChild(a);
+            }
+            dd.appendChild(document.createTextNode(werte[k]));
+            dl.appendChild(dt);
+            dl.appendChild(dd);
+        });
+    }
+
     function dialogOeffnen(erg) {
-        var dialog = wurzel.querySelector('[data-ewx-dialog]');
-        var box = dialog.querySelector('[data-ewx-gruppen]');
+        var dialog = wurzel.querySelector('[data-rm-dialog]');
+        var box = dialog.querySelector('[data-rm-gruppen]');
+        var hinweise = dialog.querySelector('[data-rm-hinweise]');
         leeren(box);
-        ewxDaten = erg;
+        leeren(hinweise);
+        rmDaten = erg;
         var v = erg.verweis || {};
-        dialog.querySelector('[data-ewx-dialog-vorgang]').textContent = ((v.art_name || '') + ' ' + (v.nummer || '')).trim();
-        EWX_GRUPPEN.forEach(function (g) {
-            var werte = (erg.gruppen || {})[g[0]] || {};
+        dialog.querySelector('[data-rm-dialog-projekt]').textContent = 'Projekt ' + (v.nummer || '');
+        (erg.hinweise || []).forEach(function (h) {
+            var li = document.createElement('li');
+            li.textContent = h;
+            hinweise.appendChild(li);
+        });
+        RM_GRUPPEN.forEach(function (g) {
+            var liste = g[0] === 'ansprechpartner' ? (erg.ansprechpartner || []) : null;
+            if (liste !== null && liste.length === 0) { return; }
+            var werte = liste !== null ? liste[0] : gruppenWerte(erg, g[0]);
             var felder = Object.keys(g[2]).filter(function (k) { return typeof werte[k] === 'string' && werte[k].trim() !== ''; });
-            if (felder.length === 0) { return; }
-            var leer = felder.every(function (k) { var el = feldIn(wurzel, g[2][k]); return !el || el.value.trim() === ''; });
+            if (liste === null && felder.length === 0) { return; }
+            var leer = Object.keys(g[2]).every(function (k) { var el = feldIn(wurzel, g[2][k]); return !el || el.value.trim() === ''; });
             var rahmen = document.createElement('div');
-            rahmen.className = 'ewx-gruppe';
+            rahmen.className = 'quelle-gruppe';
             var check = document.createElement('label');
             check.className = 'check';
             var haken = document.createElement('input');
             haken.type = 'checkbox';
-            haken.dataset.ewxGruppe = g[0];
+            haken.dataset.rmGruppe = g[0];
             haken.checked = leer;
             var titel = document.createElement('span');
             titel.textContent = g[1] + (leer ? '' : ' – ersetzt vorhandene Angaben');
@@ -872,61 +918,61 @@
             check.appendChild(titel);
             rahmen.appendChild(check);
             var dl = document.createElement('dl');
-            dl.className = 'ewx-vergleich';
-            felder.forEach(function (k) {
-                var ziel = feldIn(wurzel, g[2][k]);
-                var dt = document.createElement('dt');
-                dt.textContent = ziel ? beschriftung(ziel) : k;
-                var dd = document.createElement('dd');
-                var alt = ziel ? ziel.value.trim() : '';
-                if (alt !== '' && alt !== werte[k].trim()) {
-                    var a = document.createElement('span');
-                    a.className = 'ewx-alt';
-                    a.textContent = alt;
-                    dd.appendChild(a);
-                }
-                dd.appendChild(document.createTextNode(werte[k]));
-                dl.appendChild(dt);
-                dl.appendChild(dd);
-            });
+            dl.className = 'quelle-vergleich';
+            if (liste !== null) {
+                var wahl = document.createElement('select');
+                wahl.dataset.rmAnsprechpartner = '';
+                wahl.setAttribute('aria-label', 'Ansprechpartner der Firma');
+                liste.forEach(function (a, i) {
+                    var o = document.createElement('option');
+                    o.value = String(i);
+                    o.textContent = a.text || a.ansprechpartner || ('Ansprechpartner ' + (i + 1));
+                    wahl.appendChild(o);
+                });
+                wahl.addEventListener('change', function () { vergleichFuellen(dl, g, gruppenWerte(rmDaten || {}, 'ansprechpartner')); });
+                rahmen.appendChild(wahl);
+            }
+            vergleichFuellen(dl, g, werte);
             rahmen.appendChild(dl);
             box.appendChild(rahmen);
         });
         if (!box.firstChild) {
             var p = document.createElement('p');
             p.className = 'muted';
-            p.textContent = 'Der Vorgang enthält keine Kundendaten, die sich übernehmen ließen – verknüpft wird er trotzdem.';
+            p.textContent = 'Das Projekt enthält keine Kundendaten, die sich übernehmen ließen – verknüpft wird es trotzdem.';
             box.appendChild(p);
         }
         if (typeof dialog.showModal === 'function') { dialog.showModal(); } else { dialog.setAttribute('open', ''); }
     }
 
     function verweisZeigen(v, am) {
-        var box = wurzel.querySelector('[data-ewx-verweis]');
+        var box = wurzel.querySelector('[data-rm-verweis]');
         if (!box) { return; }
-        box.dataset.ewxId = v.id || '';
-        box.querySelector('[data-ewx-nummer]').textContent = ((v.art_name || '') + ' ' + (v.nummer || '')).trim();
-        box.querySelector('[data-ewx-am]').textContent = am ? 'geladen ' + uhrzeit(am) : '';
-        var link = box.querySelector('[data-ewx-link]');
-        if (link) { link.hidden = !v.link; if (v.link) { link.href = v.link; } }
+        box.dataset.rmId = v.projekt_id || '';
+        box.querySelector('[data-rm-quelle]').textContent = 'Verknüpft mit Rentalmanagement:';
+        box.querySelector('[data-rm-nummer]').textContent = 'Projekt ' + (v.nummer || '');
+        box.querySelector('[data-rm-am]').textContent = am ? 'geladen ' + uhrzeit(am) : '';
+        var neu = box.querySelector('[data-rm-neu-laden]');
+        if (neu) { neu.hidden = !v.projekt_id; }
         box.hidden = false;
     }
 
-    function ewxUebernehmen() {
-        var dialog = wurzel.querySelector('[data-ewx-dialog]');
-        var erg = ewxDaten;
+    function rmUebernehmen() {
+        var dialog = wurzel.querySelector('[data-rm-dialog]');
+        var erg = rmDaten;
         if (!erg) { return; }
-        dialog.querySelectorAll('[data-ewx-gruppe]').forEach(function (haken) {
+        dialog.querySelectorAll('[data-rm-gruppe]').forEach(function (haken) {
             if (!haken.checked) { return; }
-            var g = EWX_GRUPPEN.filter(function (x) { return x[0] === haken.dataset.ewxGruppe; })[0];
-            var werte = (erg.gruppen || {})[g[0]] || {};
+            var g = RM_GRUPPEN.filter(function (x) { return x[0] === haken.dataset.rmGruppe; })[0];
+            var werte = gruppenWerte(erg, g[0]);
             Object.keys(g[2]).forEach(function (k) {
                 var ziel = feldIn(wurzel, g[2][k]);
-                if (ziel && typeof werte[k] === 'string' && werte[k].trim() !== '') { ziel.value = werte[k]; }
+                // Beim Ansprechpartner zählt die ganze Wahl: was er nicht hat, wird leer.
+                if (ziel && typeof werte[k] === 'string' && (werte[k].trim() !== '' || g[0] === 'ansprechpartner')) { ziel.value = werte[k]; }
             });
-            if (g[0] === 'kunde') { quelleSetzen('eventworx', 'Übernommen aus Eventworx – änderbar.'); }
+            if (g[0] === 'kunde') { quelleSetzen('rental', 'Übernommen aus Rentalmanagement – änderbar.'); }
         });
-        ewx = (erg.verweis && erg.verweis.id) || '';
+        rm = (erg.verweis && erg.verweis.projekt_id) || '';
         verweisZeigen(erg.verweis || {}, erg.verweis ? erg.verweis.am : '');
         if (typeof dialog.close === 'function') { dialog.close(); } else { dialog.removeAttribute('open'); }
         reiterZeigen('freitext');
@@ -959,9 +1005,9 @@
             });
             var pl = feldIn(wurzel, 'kopf.projektleiter_kunde');
             if (pl && r.erg.projektleiter_kunde) { pl.value = r.erg.projektleiter_kunde; }
-            if (r.erg.eventworx && r.erg.eventworx.id) {
-                ewx = r.erg.eventworx.id;
-                verweisZeigen({ id: r.erg.eventworx.id, nummer: r.erg.eventworx.nummer, art_name: '' }, '');
+            if (r.erg.rental && r.erg.rental.projekt_id) {
+                rm = r.erg.rental.projekt_id;
+                verweisZeigen({ projekt_id: r.erg.rental.projekt_id, nummer: r.erg.rental.nummer }, '');
             }
             meldungText.textContent = '';
             quelleSetzen('bericht', r.erg.message || 'Übernommen aus einem früheren Bericht – änderbar.');
@@ -1193,8 +1239,8 @@
     function reiterZeigen(name) {
         wurzel.querySelectorAll('[data-reiter]').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.reiter === name ? 'true' : 'false'); });
         wurzel.querySelectorAll('[data-reiter-feld]').forEach(function (p) { p.hidden = p.dataset.reiterFeld !== name; });
-        if (name === 'eventworx') {
-            var q = wurzel.querySelector('[data-ewx-q]');
+        if (name === 'rental') {
+            var q = wurzel.querySelector('[data-rm-q]');
             if (q) { q.focus(); }
         }
     }
@@ -1227,7 +1273,7 @@
 
     function eingabe(e) {
         var el = e.target.closest ? e.target.closest('[data-feld]') : null;
-        if (!el || el.closest('[data-ewx-dialog]')) { return; }
+        if (!el || el.closest('[data-rm-dialog]')) { return; }
         var zeile = el.closest('[data-zeile]');
         if (zeile && /^(leitung|ueb|rcd)\./.test(el.dataset.feld)) {
             zeile.querySelector('[data-schutz-text]').textContent = schutzText(zeile);
@@ -1348,24 +1394,24 @@
         }
         if (knopf.hasAttribute('data-pruefen')) { pruefen(knopf); return; }
         if (knopf.hasAttribute('data-unterschrift-auf')) { unterschriftAuf(knopf); return; }
-        if (knopf.hasAttribute('data-ewx-suchen')) { ewxSuchen(); return; }
-        if (d.ewxVorgang) { ewxVorgang(d.ewxVorgang); return; }
-        if (knopf.hasAttribute('data-ewx-neu-laden')) {
-            var id = wurzel.querySelector('[data-ewx-verweis]').dataset.ewxId;
-            if (id) { reiterZeigen('eventworx'); ewxVorgang(id); }
+        if (knopf.hasAttribute('data-rm-suchen')) { rmSuchen(); return; }
+        if (d.rmProjekt) { rmProjekt(d.rmProjekt); return; }
+        if (knopf.hasAttribute('data-rm-neu-laden')) {
+            var id = wurzel.querySelector('[data-rm-verweis]').dataset.rmId;
+            if (id) { reiterZeigen('rental'); rmProjekt(id); }
             return;
         }
-        if (knopf.hasAttribute('data-ewx-entfernen')) {
-            if (!window.confirm('Verweis auf den Eventworx-Vorgang entfernen? Die Kundendaten bleiben stehen.')) { return; }
-            ewx = '-';
-            var box = wurzel.querySelector('[data-ewx-verweis]');
+        if (knopf.hasAttribute('data-rm-entfernen')) {
+            if (!window.confirm('Verweis entfernen? Die Kundendaten bleiben stehen.')) { return; }
+            rm = '-';
+            var box = wurzel.querySelector('[data-rm-verweis]');
             box.hidden = true;
-            box.dataset.ewxId = '';
+            box.dataset.rmId = '';
             geaendert(null);
             planen(0);
             return;
         }
-        if (knopf.hasAttribute('data-ewx-uebernehmen')) { ewxUebernehmen(); return; }
+        if (knopf.hasAttribute('data-rm-uebernehmen')) { rmUebernehmen(); return; }
         if (knopf.hasAttribute('data-dialog-zu') && !knopf.closest('[data-unterschrift-dialog]')) {
             var dlg = knopf.closest('dialog');
             if (typeof dlg.close === 'function') { dlg.close(); } else { dlg.removeAttribute('open'); }
@@ -1401,7 +1447,7 @@
     wurzel.addEventListener('keydown', function (e) {
         if (e.key !== 'Enter' || e.isComposing) { return; }
         var el = e.target;
-        if (el.matches('[data-ewx-q]')) { e.preventDefault(); ewxSuchen(); return; }
+        if (el.matches('[data-rm-q]')) { e.preventDefault(); rmSuchen(); return; }
         if (!el.matches('input[data-feld]') || el.type === 'checkbox' || el.type === 'radio') { return; }
         e.preventDefault();
         var alle = Array.prototype.filter.call(wurzel.querySelectorAll('input[data-feld]:not([type=hidden]):not([type=checkbox]):not([type=radio]), select[data-feld], textarea[data-feld]'),
@@ -1419,7 +1465,7 @@
     document.addEventListener('submit', function (e) {
         var f = e.target;
         if (!f || typeof f.matches !== 'function' || !f.matches('form[action="/logout"]')) { return; }
-        if (!gestoppt && !uebernahme && (zustand() !== bestaetigt || ewx !== '')) { einmal({ keepalive: true }); }
+        if (!gestoppt && !uebernahme && (zustand() !== bestaetigt || rm !== '')) { einmal({ keepalive: true }); }
         gestoppt = true;
         uebernahme = true;
         lokalGesperrt = true;
@@ -1430,14 +1476,14 @@
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState !== 'hidden' || uebernahme) { return; }
         lokalSofort();
-        if (!gestoppt && (zustand() !== bestaetigt || ewx !== '')) { speichern({ keepalive: true }); }
+        if (!gestoppt && (zustand() !== bestaetigt || rm !== '')) { speichern({ keepalive: true }); }
     });
     window.addEventListener('pagehide', function () { if (!uebernahme) { lokalSofort(); } });
     window.addEventListener('online', function () {
-        if (!gestoppt && (zustand() !== bestaetigt || ewx !== '')) { speichern(); }
+        if (!gestoppt && (zustand() !== bestaetigt || rm !== '')) { speichern(); }
     });
     setInterval(function () {
-        if (!gestoppt && !uebernahme && !wartet() && (zustand() !== bestaetigt || ewx !== '')) { speichern(); }
+        if (!gestoppt && !uebernahme && !wartet() && (zustand() !== bestaetigt || rm !== '')) { speichern(); }
     }, TAKT);
     window.addEventListener('resize', kopfHoehe);
 
@@ -1450,7 +1496,8 @@
         uebernahme = true;
         wurzel.querySelector('[data-lokal-leiste]').hidden = true;
         stand('laeuft', 'übernimmt Eingaben vom Gerät …');
-        speichern({ inhalt: lokal.inhalt, ewx: typeof lokal.ewx === 'string' ? lokal.ewx : '', uebernahme: schluessel }).then(function (ok) {
+        // Ein älterer Entwurf trägt womöglich noch „ewx“ (Eventworx) – das zählt nicht mehr.
+        speichern({ inhalt: lokal.inhalt, rm: typeof lokal.rm === 'string' ? lokal.rm : '', uebernahme: schluessel }).then(function (ok) {
             // Während eines Updates bleibt die Übernahme offen (sie kommt gleich noch einmal).
             if (!ok && !uebernahmeWartet) {
                 uebernahme = false;
@@ -1470,7 +1517,7 @@
         // Gesichert, während ein älterer Entwurf auf die Entscheidung wartete.
         var aktuell = lokalLesen(AKTUELL);
         if (aktuell && typeof aktuell.inhalt === 'string') {
-            if (aktuell.inhalt === bestaetigt && !aktuell.ewx) {
+            if (aktuell.inhalt === bestaetigt && !aktuell.rm) {
                 lokalLoeschen(AKTUELL);
             } else if (aufDiesemStand(aktuell)) {
                 lokalUebernehmen(AKTUELL);
@@ -1486,7 +1533,7 @@
         }
         var lokal = lokalLesen();
         if (!lokal || typeof lokal.inhalt !== 'string') { return; }
-        if (lokal.inhalt === bestaetigt && !lokal.ewx) { lokalLoeschen(); return; }
+        if (lokal.inhalt === bestaetigt && !lokal.rm) { lokalLoeschen(); return; }
         if (aufDiesemStand(lokal)) {
             // Auf genau diesem Stand weitergearbeitet, nur nicht angekommen: senden.
             lokalUebernehmen();

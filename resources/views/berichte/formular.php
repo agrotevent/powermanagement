@@ -22,7 +22,7 @@ $stand = static function (array $a): array {
 };
 $teil = [
     'bericht' => $b, 'inhalt' => $inhalt, 'bewertung' => $bewertung, 'hinweise' => $hinweise, 'netzVorschlag' => $netzVorschlag,
-    'geraete' => $geraete, 'anlagen' => $anlagen, 'quellen' => $quellen, 'eventworx' => $eventworx, 'pruefer' => $pruefer,
+    'geraete' => $geraete, 'anlagen' => $anlagen, 'quellen' => $quellen, 'rental' => $rental, 'pruefer' => $pruefer,
     'texte' => $texte, 'firmaFehlt' => $firmaFehlt, 'darfVerwerfen' => $darfVerwerfen, 'darfUnterschreiben' => $darfUnterschreiben,
 ];
 ?>
@@ -71,16 +71,19 @@ $teil = [
     <?= View::partial('berichte/_ergebnis', $teil) ?>
     <?= View::partial('berichte/_abschluss', $teil) ?>
 
-    <dialog class="bericht-dialog" data-ewx-dialog aria-labelledby="ewx-dialog-titel">
-        <div class="bericht-dialog-kopf"><h2 id="ewx-dialog-titel">Aus Eventworx übernehmen</h2>
-            <span class="small muted" data-ewx-dialog-vorgang></span></div>
+    <dialog class="bericht-dialog" data-rm-dialog aria-labelledby="rm-dialog-titel">
+        <div class="bericht-dialog-kopf"><h2 id="rm-dialog-titel">Aus Rentalmanagement übernehmen</h2>
+            <span class="small muted" data-rm-dialog-projekt></span></div>
         <div class="bericht-dialog-inhalt">
             <p class="small muted">Angehakte Gruppen werden in den Bericht geschrieben; leere Felder sind vorausgewählt. Danach bleibt alles als Text änderbar –
-                Eventworx wird nicht verändert.</p>
-            <div data-ewx-gruppen></div>
+                Rentalmanagement wird nicht verändert.</p>
+            <ul class="small" data-rm-hinweise></ul>
+            <div data-rm-gruppen></div>
+            <p class="small muted">Als Kundennummer kommt die Kontaktnummer aus Rentalmanagement (KO-…) – die gedruckte Kundennummer gibt die Schnittstelle
+                nicht heraus. Ort bzw. Location und Anlagenverantwortlichen ebenso wenig: die bitte von Hand eintragen.</p>
         </div>
         <div class="bericht-dialog-fuss btn-row">
-            <button class="btn btn-primary" type="button" data-ewx-uebernehmen>Übernehmen</button>
+            <button class="btn btn-primary" type="button" data-rm-uebernehmen>Übernehmen</button>
             <button class="btn" type="button" data-dialog-zu>Abbrechen</button>
         </div>
     </dialog>

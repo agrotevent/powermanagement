@@ -760,12 +760,16 @@ final class BerichtPdf
                 $y += 3.3;
             }
         }
+        // Leere Felder ergänzt der Verweis aus dem eingefrorenen Inhalt: die Auftragsnummer eines älteren
+        // Eventworx-Verweises, die Projektnummer aus Rentalmanagement (kopf.rental – nur Projekte, nie
+        // Aufträge). Nur angehängt: Berichte ohne kopf.rental behalten ihre Bytes (ERZEUGER bleibt).
         $auftrag = (string) $this->i['kopf']['auftrag_nr'] !== '' ? (string) $this->i['kopf']['auftrag_nr'] : (string) ($this->i['kopf']['eventworx']['nummer'] ?? '');
+        $projekt = (string) $this->i['kopf']['projekt_nr'] !== '' ? (string) $this->i['kopf']['projekt_nr'] : (string) ($this->i['kopf']['rental']['nummer'] ?? '');
         $nr = self::verbinden([
             'Prüfprotokoll Nr. ' . $this->nummer(),
             'Fassung ' . (int) ($this->bericht['fassung'] ?? 1),
             $auftrag !== '' ? 'Auftrag ' . $auftrag : '',
-            (string) $this->i['kopf']['projekt_nr'] !== '' ? 'Projekt ' . $this->i['kopf']['projekt_nr'] : '',
+            $projekt !== '' ? 'Projekt ' . $projekt : '',
         ]);
         $this->pdf->textRechts(self::RECHTS, 34.0, $this->pdf->umbruch($nr, 120.0, 8.0)[0], 8.0);
         $this->pdf->linie(self::LINKS, 36.5, self::RECHTS, 36.5, 0.4);

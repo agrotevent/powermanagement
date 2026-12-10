@@ -15,8 +15,9 @@ namespace App\Support;
  *
  * **Ein Geheimnis gilt für sein Ziel.** InfluxDB-Token und -Kennwort, das
  * Kennwort am MQTT-Broker und das Token des Repositories werden beim Setzen
- * an das dann wirksame Ziel gebunden (BINDUNG, ziel()) – wie
- * `eventworx.token_host` und `sso.secret_fuer`. Zeigt die Adresse danach
+ * an das dann wirksame Ziel gebunden (BINDUNG, ziel()) – ebenso der
+ * Schlüssel für Rentalmanagement und das API-Token für Authentik, wie
+ * `sso.secret_fuer`. Zeigt die Adresse danach
  * woandershin, gibt geheimnis() es nicht heraus; der Wert aus config.php
  * gilt nur, solange die Einstellungen das Ziel nicht von dem aus config.php
  * wegbewegt haben (zielWieInDatei()).
@@ -57,8 +58,8 @@ final class Settings
     public const GEHEIM_INFLUX_KENNWORT = 'influx.password_enc';
     public const GEHEIM_MQTT_KENNWORT  = 'mqtt.password_enc';
     public const GEHEIM_REPO_TOKEN     = 'inventory.token_enc';
-    /** API-Token für Eventworx – gilt nur für `eventworx.token_host` (App\Services\Eventworx). */
-    public const GEHEIM_EVENTWORX_TOKEN = 'eventworx.token_enc';
+    /** Schlüssel der offenen Schnittstelle von Rentalmanagement (App\Services\Rentalmanagement, nur lesend) – gilt nur für `rental.adresse`. */
+    public const GEHEIM_RENTAL_TOKEN = 'rental.token_enc';
     /** Client-Secret der Anmeldung über SSO – gilt nur für `sso.secret_fuer` (App\Auth\Sso\Einstellungen). */
     public const GEHEIM_SSO_SECRET = 'sso.client_secret_enc';
     /** API-Token für Authentik (App\Auth\Sso\Authentik: Einrichten, Prüfen, Trennen) – gilt nur für `sso.authentik_adresse`. */
@@ -76,6 +77,7 @@ final class Settings
         self::GEHEIM_MQTT_KENNWORT   => 'mqtt.password_fuer',
         self::GEHEIM_REPO_TOKEN      => 'inventory.token_fuer',
         self::GEHEIM_AUTHENTIK_TOKEN => 'sso.authentik_token_fuer',
+        self::GEHEIM_RENTAL_TOKEN    => 'rental.token_fuer',
     ];
 
     /**
@@ -93,6 +95,7 @@ final class Settings
         self::GEHEIM_MQTT_KENNWORT   => ['mqtt.host', 'mqtt.port', 'mqtt.username'],
         self::GEHEIM_REPO_TOKEN      => ['inventory.repo_url'],
         self::GEHEIM_AUTHENTIK_TOKEN => ['sso.authentik_adresse'],
+        self::GEHEIM_RENTAL_TOKEN    => ['rental.adresse'],
     ];
 
     /** Dieselben Vorgaben wie in Influx::url() und Mqtt::ausKonfiguration(). */
@@ -104,6 +107,7 @@ final class Settings
         'mqtt.username'      => '',
         'inventory.repo_url' => '',
         'sso.authentik_adresse' => '',
+        'rental.adresse'     => '',
     ];
 
     private static ?array $cache = null;
@@ -344,6 +348,7 @@ final class Settings
             self::GEHEIM_MQTT_KENNWORT   => 'mqtt://' . strtolower($w['mqtt.host']) . ':' . (int) $w['mqtt.port'] . ' ' . $w['mqtt.username'],
             self::GEHEIM_REPO_TOKEN      => \App\Services\LocationSync::server($w['inventory.repo_url']),
             self::GEHEIM_AUTHENTIK_TOKEN => $w['sso.authentik_adresse'] === '' ? '' : self::adresse($w['sso.authentik_adresse']),
+            self::GEHEIM_RENTAL_TOKEN    => $w['rental.adresse'] === '' ? '' : self::adresse($w['rental.adresse']),
             default                      => '',
         };
     }

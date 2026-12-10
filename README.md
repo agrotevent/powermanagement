@@ -87,12 +87,12 @@ Mehr Bilder in der [Bedienungsanleitung](docs/bedienung.md).
   Schutzorganen, Kabeln und Inventar (Messwerte nie), Grenzwerte auf dem
   Server, Unterschrift von Prüfer und Kunde am Gerät (nur als Linienzug),
   eingefroren mit Prüfsumme und Siegel, PDF aus eigenem Schreiber.
-  Kundendaten als Freitext oder **nur lesend aus Eventworx**.
+  Kundendaten als Freitext oder **nur lesend aus Rentalmanagement**.
 - **Kundenbereich**: Kunden melden sich selbst an und sehen nur ihre
   Locations im Zeitraum ihrer Veranstaltung (Pläne, feste Stromanschlüsse),
   ihre Protokolle (zugeordnete Übergabeberichte als PDF) und ihre
-  **Prüfnachweise nach DGUV V3** – von Hand hinterlegt oder aus einem
-  Eventworx-Auftrag übernommen, immer durch eine Person freigegeben. Mehrere
+  **Prüfnachweise nach DGUV V3** – von Hand hinterlegt oder aus der
+  Geräteprüfung, immer durch eine Person freigegeben. Mehrere
   Veranstalter auf einem Gelände sehen nie etwas voneinander; jeder
   Download wird festgehalten.
 - **Geräteprüfung (DGUV V3)** mit dem Gerätetester **BENNING ST 755+**:
@@ -168,7 +168,7 @@ Update: **[docs/installation-debian-lxc.md](docs/installation-debian-lxc.md)**.
 | [docs/anmeldung-sso.md](docs/anmeldung-sso.md) | Anmeldung über SSO (OpenID Connect, Authentik): Einrichtung mit einem Klick (API-Token) oder von Hand dort und hier, Konten verbinden, Gruppen → Rollen und Kunden, nur SSO und Notzugang, Abmelden, Bestätigen, Fehlersuche, Datenschutz |
 | [docs/schnittstelle.md](docs/schnittstelle.md) | Schnittstelle zu anderen Instanzen (PowerManagement, MasterAdmin): Zugänge, Übernehmen, Vorschläge, direktes Schreiben, Endpunkte |
 | [docs/datenquellen.md](docs/datenquellen.md) | MQTT-Format, InfluxDB-Schema, Shelly, Victron, ComAp, WireGuard, Sammler, Node-RED |
-| [docs/eventworx.md](docs/eventworx.md) | Eventworx (nur lesend): Kundendaten für Berichte, Vorgänge und Prüfprotokolle für den Kundenbereich, Token, Fehlermeldungen, Datenschutz, Lese-Probe |
+| [docs/rentalmanagement.md](docs/rentalmanagement.md) | Rentalmanagement (nur lesend): Kundendaten für Berichte, Merkliste, Kunden mit Firmen verknüpfen, Schlüssel, Fehlermeldungen, Datenschutz, frühere Eventworx-Daten |
 
 ## Kommandozeile
 
@@ -186,9 +186,8 @@ bin/power verteiler:liste   ·   bin/power verteiler:uebernehmen|verteiler:hochl
 bin/power katalog:import <datei> [--ueberschreiben] [--pruefen]
 bin/power tank:liste --als=<benutzer> [--standort=<id>] [--warnungen]   ·   bin/power tank:rechnen <messpunkt-id> <rohwert>
 bin/power berichte:pruefen [<nummer> [--fassung=N]] [--pdf]   ·   bin/power berichte:pdf <nummer> <ziel.pdf> [--fassung=N]
-bin/power berichte:aufbewahrung [--ausfuehren]   ·   bin/power eventworx:pruefen
+bin/power berichte:aufbewahrung [--ausfuehren]   ·   bin/power rental:pruefen   ·   bin/power rental:abgleichen [--voll]
 bin/power geraetepruefung:pruefen [<nummer> [--fassung=N]] [--pdf]   ·   bin/power geraetepruefung:pdf <nummer> <ziel.pdf> [--fassung=N]
-bin/power eventworx:sonde [--job=OID] [--stock=OID] [--serie=…] [--json]
 bin/power kunden:liste   ·   bin/power kunden:zugang <kunde-id> <benutzer> [--kennwort] [--name=…] [--email=…]
 bin/power kunden:aufbewahrung [--ausfuehren]   ·   bin/power kunden:nachweise-pruefen
 bin/power sso:zustand   ·   bin/power sso:pruefen   ·   bin/power sso:an   ·   bin/power sso:aus [--nur-sso]
@@ -238,7 +237,7 @@ src/Geraetepruefung/      Geräteprüfung: Datenbank des Prüfgeräts lesen (Ben
 src/Kunden/               Kundenbereich: Kunden, Zugänge, Einrichtungslink, was Kunden sehen (KundenSicht), Prüfnachweise, Abrufe
 src/Messung/              InfluxDB, MQTT, Modbus TCP, ComAp, VRM, Sammler, Steuerung, Demo
 src/Pdf/                  eigener PDF-Schreiber (Schrift als Teilmenge, Tabellen)
-src/Services/             Anlagen, Schutzorgane, Leitungen, Messpunkte, Inventar, Aufbau, Live, Bereiche, Material, Standorte, Location- und Verteiler-Abgleich, Schnittstelle, Eventworx
+src/Services/             Anlagen, Schutzorgane, Leitungen, Messpunkte, Inventar, Aufbau, Live, Bereiche, Material, Standorte, Location- und Verteiler-Abgleich, Schnittstelle, Rentalmanagement
 src/Support/              Router, Datenbank, Sitzung, CSRF, Verschlüsselung …
 src/Tanks/                Tanks: Rechnung Rohwert → Füllhöhe → Liter (TankRechnung), Fassungen, Live, Peilung, Betankung (TankService)
 storage/                  Datenbank, Grundrisse, Kacheln, Zwischenspeicher, Protokolle, eingegangene Vorschläge

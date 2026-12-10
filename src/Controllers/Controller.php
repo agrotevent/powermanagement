@@ -57,7 +57,7 @@ abstract class Controller
     }
 
     /**
-     * Auf etwas warten (Eventworx, eine andere Instanz), ohne die Sitzung zu
+     * Auf etwas warten (Rentalmanagement, eine andere Instanz), ohne die Sitzung zu
      * halten (Session::ohneSperre()): Andere Anfragen desselben Browsers
      * kommen währenddessen durch. Danach ist die Sitzung wieder offen – die
      * Anfrage kann Meldungen und Merklisten schreiben. Zurück kommt das

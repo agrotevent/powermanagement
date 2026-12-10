@@ -18,8 +18,8 @@ use App\Berichte\Vorbelegung;
 use App\Kunden\KundenService;
 use App\Services\AnlagenService;
 use App\Services\AufbauService;
-use App\Services\Eventworx;
-use App\Services\EventworxFehler;
+use App\Services\Rentalmanagement;
+use App\Services\RentalmanagementFehler;
 use App\Services\SiteService;
 use App\Support\Csrf;
 use App\Support\Database;
@@ -29,8 +29,8 @@ use App\Support\Response;
 use App\Support\Session;
 
 /**
- * Übergabeberichte: Liste, Anlegen, Formular mit Autosave, Eventworx,
- * Unterschriften, Kundenmodus, Korrektur.
+ * Übergabeberichte: Liste, Anlegen, Formular mit Autosave, Kundendaten aus
+ * Rentalmanagement, Unterschriften, Kundenmodus, Korrektur.
  *
  * Das Recht prüft die Route; woran jemand arbeiten darf, BerichtService
  * (sichtbar, darfBearbeiten …). Ein unsichtbarer Bericht ist für den
@@ -39,7 +39,7 @@ use App\Support\Session;
  *
  * Die Schreibwege des Formulars antworten immer JSON mit dem HTTP-Status,
  * den der Service nennt (409 Konflikt, 422 unlesbar, 423 unterschrieben);
- * Eventworx-Fehler kommen als 502 mit der deutschen Meldung.
+ * Fehler von Rentalmanagement kommen als 502 mit dem eigenen deutschen Satz.
  */
 final class BerichtController extends Controller
 {
@@ -226,7 +226,6 @@ final class BerichtController extends Controller
                 'offeneKorrektur' => in_array($b['status'], ['abgeschlossen', 'ersetzt'], true) ? BerichtService::offeneKorrektur($b) : null,
                 'vorgaenger'    => $b['vorgaenger_id'] !== null ? BerichtService::find((int) $b['vorgaenger_id']) : null,
                 'pdfHash'       => in_array($b['status'], ['abgeschlossen', 'ersetzt'], true) ? BerichtService::pdfHash((int) $b['id']) : null,
-                'ewxLink'       => (string) $b['ewx_id'] !== '' && Auth::can('berichte.eventworx') ? Eventworx::link((string) $b['ewx_art'], (string) $b['ewx_id']) : '',
                 // Karte „Kundenbereich“: nur mit „kunden.view“ (sonst null).
                 'kundenbereich' => KundenService::berichtKarte($b),
                 'scripts'       => ['/assets/js/bericht-pdf.js'],
@@ -262,10 +261,9 @@ final class BerichtController extends Controller
             'geraete'       => $geraete,
             'anlagen'       => $anlagen,
             'quellen'       => BerichtService::kundenQuellen($b),
-            'eventworx'     => [
-                'recht'        => Auth::can('berichte.eventworx'),
-                'eingerichtet' => Eventworx::eingerichtet(),
-                'link'         => (string) $b['ewx_id'] !== '' ? Eventworx::link((string) $b['ewx_art'], (string) $b['ewx_id']) : '',
+            'rental'        => [
+                'recht'        => Auth::can('berichte.rental'),
+                'eingerichtet' => Rentalmanagement::eingerichtet(),
             ],
             'pruefer'       => [
                 'name'          => trim((string) (($user['full_name'] ?? '') !== '' ? $user['full_name'] : ($user['username'] ?? ''))),
@@ -303,13 +301,17 @@ final class BerichtController extends Controller
         Response::pdf($pdf['name'], $pdf['bytes']);
     }
 
-    /** Autosave: `version`, `inhalt` (JSON), optional `ewx` – Antwort mit Bewertung. */
+    /**
+     * Autosave: `version`, `inhalt` (JSON), optional `rm` (Projekt aus
+     * Rentalmanagement, „-“ entfernt den Verweis) – Antwort mit Bewertung. Ein
+     * älterer Entwurf auf dem Gerät schickt womöglich noch `ewx`: das zählt nicht.
+     */
     public function speichern(Request $request, array $params): void
     {
         $id = ctype_digit((string) ($params['id'] ?? '')) ? (int) $params['id'] : 0;
         $json = is_string($_POST['inhalt'] ?? null) ? $_POST['inhalt'] : '';
-        $ewx = is_string($_POST['ewx'] ?? null) ? $_POST['ewx'] : '';
-        $this->ergebnis(BerichtService::speichern($id, $request->int('version', -1), $json, $ewx));
+        $rm = is_string($_POST['rm'] ?? null) ? $_POST['rm'] : '';
+        $this->ergebnis(BerichtService::speichern($id, $request->int('version', -1), $json, $rm));
     }
 
     /** „Zeilen ergänzen“ für neue Abgänge der gewählten Anlagen. */
@@ -339,31 +341,42 @@ final class BerichtController extends Controller
             'bereit' => $e['fehler'] === [] && $offen === []]);
     }
 
-    // ------------------------------------------------------------ Eventworx (nur lesen)
+    // ------------------------------------------------------------ Rentalmanagement (nur lesen)
     //
-    // Beide Wege warten auf Eventworx (bis zu 12 s je Versuch, dazu Drossel
-    // und Nachlesen). Sie starten nur auf Knopfdruck, die Suche auch mit
-    // Enter – eine Live-Suche beim Tippen gibt es nicht. Nach der Prüfung des
-    // Berichts geben sie die Sitzung frei – sonst stünden das Autosave und
+    // Beide Wege warten womöglich auf Rentalmanagement: die Suche, wenn die
+    // Merkliste älter als zehn Minuten ist (dann erst abgleichen, höchstens
+    // Rentalmanagement::ABGLEICH_IN_SUCHE Sekunden), das Laden immer (Projekt
+    // und Kunde, je bis 15 s). Sie starten nur auf Knopfdruck, die Suche auch
+    // mit Enter – eine Live-Suche beim Tippen gibt es nicht. Nach der Prüfung
+    // des Berichts geben sie die Sitzung frei – sonst stünden das Autosave und
     // jede andere Anfrage dieses Browsers so lange an. Danach wird nur noch
     // gelesen; den Verweis trägt Session::nachtragen() ein.
 
-    public function eventworxSuche(Request $request, array $params): void
+    public function rentalSuche(Request $request, array $params): void
     {
         $b = $this->bericht($request, $params, 'bearbeiten');
         if ($b === null) {
             return;
         }
         Session::freigeben();
-        try {
-            $this->json(['ok' => true, 'treffer' => Eventworx::suchen($request->str('q'))]);
-        } catch (EventworxFehler $e) {
-            $this->json(['ok' => false, 'message' => $e->getMessage()], $e->fehlercode === 'SUCHTEXT' ? 422 : 502);
+        if (!Rentalmanagement::eingerichtet()) {
+            $this->json(['ok' => false, 'message' => 'Rentalmanagement ist nicht eingerichtet (Systemeinstellungen).'], 502);
+            return;
         }
+        $text = $request->str('q');
+        $archiv = $request->bool('archiv');
+        try {
+            $hinweis = Rentalmanagement::abgleichenWennFaellig();
+            $treffer = Rentalmanagement::projekteSuchen($text, $archiv);
+        } catch (RentalmanagementFehler $e) {
+            $this->json(['ok' => false, 'message' => $e->getMessage()], $e->fehlercode === 'suchtext' ? 422 : 502);
+            return;
+        }
+        $this->json(['ok' => true, 'treffer' => $treffer, 'hinweis' => $hinweis]);
     }
 
-    /** Einen Vorgang lesen; der Verweis (ohne Kundendaten) wird für das nächste Autosave vorgemerkt. */
-    public function eventworxVorgang(Request $request, array $params): void
+    /** Ein Projekt laden; der Verweis (ohne Kundendaten) wird für das nächste Autosave vorgemerkt. */
+    public function rentalProjekt(Request $request, array $params): void
     {
         $b = $this->bericht($request, $params, 'bearbeiten');
         if ($b === null) {
@@ -371,19 +384,20 @@ final class BerichtController extends Controller
         }
         Session::freigeben();
         try {
-            $v = Eventworx::vorgang($request->str('vorgang_id'));
-        } catch (EventworxFehler $e) {
-            $this->json(['ok' => false, 'message' => $e->getMessage()], $e->fehlercode === 'ID' ? 422 : 502);
+            $p = Rentalmanagement::projekt($request->str('projekt_id'));
+        } catch (RentalmanagementFehler $e) {
+            $this->json(['ok' => false, 'message' => $e->getMessage()], $e->fehlercode === 'id' ? 422 : 502);
             return;
         }
         $am = gmdate('c');
         // Die Vormerkung steht in der Sitzung: dafür kurz wieder öffnen. Ist
         // sie inzwischen beendet (abgemeldet), gehen auch keine Kundendaten hinaus.
-        if (!Session::nachtragen(static fn () => BerichtService::eventworxMerken((int) $b['id'], $v['verweis'], $am))) {
+        if (!Session::nachtragen(static fn () => BerichtService::rentalMerken((int) $b['id'], $p['verweis'], $am))) {
             $this->json(['ok' => false, 'anmelden' => true, 'message' => 'Sitzung abgelaufen – bitte neu anmelden.'], 401);
             return;
         }
-        $this->json(['ok' => true, 'verweis' => $v['verweis'] + ['am' => $am], 'gruppen' => $v['gruppen']]);
+        $verweis = ['projekt_id' => $p['verweis']['projekt_id'], 'nummer' => $p['verweis']['nummer'], 'am' => $am];
+        $this->json(['ok' => true, 'verweis' => $verweis, 'gruppen' => $p['gruppen'], 'ansprechpartner' => $p['ansprechpartner'], 'hinweise' => $p['hinweise']]);
     }
 
     // ------------------------------------------------------------ Unterschreiben
