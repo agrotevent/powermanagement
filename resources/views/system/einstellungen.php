@@ -128,10 +128,11 @@ $bwahl = static function (string $schluessel, string $label, array $optionen, st
     return $html . '</select>' . ($hilfe !== '' ? '<div class="help">' . View::e($hilfe) . '</div>' : '') . '</div>';
 };
 $gewaehlteNormen = array_filter(array_map('trim', explode(',', (string) ($bw['berichte.normen'] ?? ''))));
+$gewaehlteIbNormen = array_filter(array_map('trim', explode(',', (string) ($bw['inbetriebnahme.normen'] ?? ''))));
 ?>
 <form method="post" action="/system/einstellungen/firma" class="card mt" id="firma">
     <?= Csrf::field() ?>
-    <div class="card-head"><h2>Firma &amp; Übergabeberichte</h2><span class="hint">Kopf und Fuß der Berichte, Nummern, Vorgaben, Texte</span></div>
+    <div class="card-head"><h2>Firma &amp; Übergabeberichte</h2><span class="hint">Kopf und Fuß der Berichte und Inbetriebnahmeprotokolle, Nummern, Vorgaben, Texte</span></div>
     <div class="card-body grid grid-2">
         <div>
             <h3>Firmendaten</h3>
@@ -176,6 +177,27 @@ $gewaehlteNormen = array_filter(array_map('trim', explode(',', (string) ($bw['be
         <?= $btext('berichte.text_einweisung', 'Text zur Einweisung', '{telefon} wird durch die Bereitschaft ersetzt.', 4, 2000) ?>
         <?= $btext('berichte.text_errichter', 'Text der Errichterbestätigung', 'DGUV Vorschrift 3 § 5 Abs. 4 – nur bei „entspricht: Ja“.', 4, 2000) ?>
         <?= $btext('berichte.datenschutz', 'Datenschutzhinweis (Art. 13 DSGVO)', 'Steht über der Unterschrift des Kunden.', 4, 3000) ?>
+    </div>
+    <div class="card-body grid grid-2" id="inbetriebnahme">
+        <div>
+            <h3>Inbetriebnahmeprotokolle</h3>
+            <p class="help">Stromerzeuger vor der Inbetriebnahme: Firmendaten, Ort, Bereitschaft, Grenzwerte (U_L, Erdung, R_PE, Messspannung) und
+                Aufbewahrung gelten wie bei den Übergabeberichten. Die Nummern zählen gemeinsam mit ihnen – das Kürzel zeigt die Art.</p>
+            <div class="field-row">
+                <?= $bfeld('inbetriebnahme.praefix', 'Kürzel der Nummer', '1–6 Großbuchstaben, anders als bei den Übergabeberichten: IB-2026-0043.', 'IB', 6) ?>
+            </div>
+            <fieldset><legend>Prüfung nach (Vorgabe)</legend>
+                <input type="hidden" name="inbetriebnahme__normen[]" value="">
+                <?php foreach (\App\Berichte\InbetriebnahmeKatalog::normen() as $k => $t): ?>
+                    <label class="check"><input type="checkbox" name="inbetriebnahme__normen[]" value="<?= View::e($k) ?>"<?= in_array($k, $gewaehlteIbNormen, true) ? ' checked' : '' ?>> <span><?= View::e($t) ?></span></label>
+                <?php endforeach; ?>
+            </fieldset>
+        </div>
+        <div>
+            <?= $btext('inbetriebnahme.text_kunde', 'Text zur Kundenbestätigung', 'Übergabe-/Dokumentbestätigung – nicht der prüftechnische Inhalt.', 4, 2000) ?>
+            <?= $btext('inbetriebnahme.text_einweisung', 'Text zur Einweisung', '{telefon} wird durch die Bereitschaft ersetzt.', 4, 2000) ?>
+            <?= $btext('inbetriebnahme.datenschutz', 'Datenschutzhinweis (Art. 13 DSGVO)', 'Steht über der Unterschrift des Kunden.', 4, 3000) ?>
+        </div>
     </div>
     <div class="card-footer"><button class="btn btn-primary" type="submit">Speichern</button></div>
 </form>

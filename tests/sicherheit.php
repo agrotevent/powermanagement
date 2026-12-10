@@ -212,6 +212,30 @@ try {
     gleich(KundenEinstellungen::einrichtungStunden(), 72, 'Unsinn in der Datenbank: Vorgabe 72 Stunden');
     Settings::forget('kundenbereich.einrichtung_stunden');
     $datenschutzVorher === null ? Settings::forget('kundenbereich.datenschutz') : Settings::put('kundenbereich.datenschutz', $datenschutzVorher);
+    // Kürzel der Nummern: Übergabe- und Inbetriebnahmeprotokolle zählen gemeinsam – am Kürzel erkennt man die Art, also nie dasselbe.
+    $kuerzelVorher = ['berichte.praefix' => Settings::get('berichte.praefix'), 'inbetriebnahme.praefix' => Settings::get('inbetriebnahme.praefix')];
+    $ubKuerzel = \App\Berichte\Einstellungen::wert('berichte.praefix');
+    $ibKuerzel = \App\Berichte\Einstellungen::wert('inbetriebnahme.praefix');
+    $kuerzelFaelle = [
+        'IB wie das gespeicherte UB (klein geschrieben)' => ['inbetriebnahme.praefix' => strtolower($ubKuerzel)],
+        'UB wie das gespeicherte IB'                     => ['berichte.praefix' => $ibKuerzel],
+        'beide neu und gleich'                           => ['berichte.praefix' => 'XY', 'inbetriebnahme.praefix' => 'XY', 'firma.zusatz' => 'nie gespeichert'],
+    ];
+    foreach ($kuerzelFaelle as $fall => $daten) {
+        Settings::vergessen();
+        $e = \App\Berichte\Einstellungen::speichern($daten);
+        Settings::vergessen();
+        pruefe(!$e['ok'] && $e['message'] === 'Die Kürzel für Übergabe- und Inbetriebnahmeprotokolle müssen sich unterscheiden.'
+            && \App\Berichte\Einstellungen::wert('berichte.praefix') === $ubKuerzel && \App\Berichte\Einstellungen::wert('inbetriebnahme.praefix') === $ibKuerzel
+            && \App\Berichte\Einstellungen::wert('firma.zusatz') !== 'nie gespeichert', 'Kürzel IB ≠ UB: ' . $fall . ' abgelehnt, nichts gespeichert');
+    }
+    Settings::vergessen();
+    pruefe(\App\Berichte\Einstellungen::speichern(['inbetriebnahme.praefix' => 'ibx'])['ok'] && \App\Berichte\Einstellungen::wert('inbetriebnahme.praefix') === 'IBX',
+        'Kürzel IB ≠ UB: ein anderes Kürzel wird gespeichert (groß)');
+    foreach ($kuerzelVorher as $s => $w) {
+        $w === null ? Settings::forget($s) : Settings::put($s, $w);
+    }
+    Settings::vergessen();
     alsBenutzer($benutzer['verwalter']);
     // Texte aus Antworten (Rentalmanagement, Bewertung, Prüfen) nur per textContent – nie als HTML.
     $js = dirname(__DIR__) . '/public/assets/js/';

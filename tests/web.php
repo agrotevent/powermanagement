@@ -1915,6 +1915,17 @@ try {
     gleich(Settings::get('firma.name'), $kennung . ' Strom GmbH', 'ungültiges Kürzel → nichts gespeichert');
     $r = aufruf($basis, $admin['dose'], 'GET', '/system/einstellungen');
     pruefe(str_contains($r['text'], 'id="firma"') && str_contains($r['text'], $kennung . ' Strom GmbH') && phpMeldung($r['text']) === null, 'Einstellungen: Karte Firma & Übergabeberichte');
+    pruefe(str_contains($r['text'], 'id="inbetriebnahme"') && str_contains($r['text'], 'name="inbetriebnahme__praefix"') && str_contains($r['text'], 'name="inbetriebnahme__normen[]"')
+        && str_contains($r['text'], 'name="inbetriebnahme__text_einweisung"'), 'Einstellungen: Block „Inbetriebnahmeprotokolle“ auf der Karte');
+    aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/firma', ['inbetriebnahme__praefix' => 'tb', 'firma__zusatz' => 'nie', '_token' => $admin['token']]);
+    Settings::vergessen();
+    pruefe(Settings::get('inbetriebnahme.praefix') === null && Settings::get('firma.zusatz') !== 'nie'
+        && str_contains(aufruf($basis, $admin['dose'], 'GET', '/system/einstellungen')['text'], 'müssen sich unterscheiden'), 'IB-Kürzel wie das der Übergabeberichte (TB) → nichts gespeichert, Meldung');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/firma', ['inbetriebnahme__praefix' => 'ib',
+        'inbetriebnahme__normen' => ['', '0100-551', 'unbekannt', 'dguv-v3'], '_token' => $admin['token']]);
+    Settings::vergessen();
+    pruefe($r['status'] === 302 && Einstellungen::wert('inbetriebnahme.praefix') === 'IB' && Settings::get('inbetriebnahme.normen') === '0100-551,dguv-v3',
+        'Inbetriebnahmeprotokolle: Kürzel (groß) und Normen gespeichert, unbekannte Norm übergangen');
 
     // Prüfer-Qualifikation pflegt die Benutzerverwaltung; im Profil nur lesbar
     $quali = 'Elektrofachkraft ' . $kennung;

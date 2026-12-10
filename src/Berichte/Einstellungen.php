@@ -131,6 +131,14 @@ final class Einstellungen
             }
             $neu[$schluessel] = $geprueft;
         }
+        // Beide Arten zählen gemeinsam (bericht_nummern) – eindeutig blieben die Nummern auch mit gleichem
+        // Kürzel, aber am Kürzel erkennt man die Art. Verglichen wird das neue mit dem neuen bzw. gespeicherten.
+        $kuerzel = static fn (string $s): string => $neu[$s] ?? (string) Settings::get($s, self::VORGABEN[$s]);
+        if (isset($neu['berichte.praefix']) || isset($neu['inbetriebnahme.praefix'])) {
+            if ($kuerzel('berichte.praefix') === $kuerzel('inbetriebnahme.praefix')) {
+                return ['ok' => false, 'message' => 'Die Kürzel für Übergabe- und Inbetriebnahmeprotokolle müssen sich unterscheiden.'];
+            }
+        }
         $geaendert = [];
         foreach ($neu as $schluessel => $wert) {
             if ((string) Settings::get($schluessel, self::VORGABEN[$schluessel]) !== $wert) {
@@ -142,7 +150,7 @@ final class Einstellungen
             // Nur welche Felder, nicht die Werte: Bank und Register gehören nicht ins Audit.
             Audit::log('einstellungen.berichte', 'settings', 'berichte', ['felder' => $geaendert]);
         }
-        return ['ok' => true, 'message' => $geaendert === [] ? 'Nichts geändert.' : 'Einstellungen der Übergabeberichte gespeichert.'];
+        return ['ok' => true, 'message' => $geaendert === [] ? 'Nichts geändert.' : 'Einstellungen der Protokolle gespeichert.'];
     }
 
     private static function saeubern(string $schluessel, string $wert): string
