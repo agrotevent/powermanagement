@@ -395,6 +395,17 @@ Alles Weitere – Felder, Grenzwerte, Kundenmodus, Korrektur, Integrität,
 Datenschutz, Aufbewahrung – steht in [berichte.md](berichte.md);
 Kundendaten aus Rentalmanagement in [rentalmanagement.md](rentalmanagement.md).
 
+Vor dem Betrieb eines Stromerzeugers gibt es das **Inbetriebnahmeprotokoll
+„Stromerzeuger“** (*Übergabeberichte → + Inbetriebnahme*, an einer
+Generator-Anlage oder einem Generator im Inventar *Inbetriebnahme*): erst
+der Standort (oder ohne Standort), dann die Generatoren als Kacheln – am
+Standort, aus dem Inventar oder von Hand –, dann je Aggregat Stammdaten,
+Netzform, Prüfpunkte, Messwerte und Probelauf. Unterschrift, Kundenmodus und
+PDF wie beim Übergabebericht; die Nummern zählen gemeinsam (`UB-…`,
+`IB-…`). Mehr in [inbetriebnahme.md](inbetriebnahme.md).
+
+![Inbetriebnahme: Generatoren wählen am Telefon](bilder/inbetriebnahme-auswahl.png)
+
 ## Kunden und Kundenbereich
 
 Kunden bekommen einen eigenen Zugang zum **Kundenbereich**: ihre Locations
@@ -461,10 +472,16 @@ siehe [Tanks](#tanksensor)):
 - **Zwischenstecker** (ZS-63-02): ein Messadapter bis 125 A mit einem
   Shelly im **Durchgang**. Er misst, wo er gesteckt wird – an einem Abgang
   oder an der Einspeisung einer Anlage.
+- **Generatoren** (G-60-03): ein Generator-Typ aus dem Katalog, dazu
+  Seriennummer und Shellys am **Ausgang (Erzeugung)** oder an Abgängen des
+  Typs. Eingesetzt wird er nur in eine Generator-Anlage (Kennung,
+  Seriennummer und Typ gehen dann an die Anlage); seine Seite bietet
+  *Inbetriebnahme* und nennt die letzte. Über den Verteiler-Abgleich geht er
+  (noch) nicht.
 
 ![Inventar: Verteiler und Zwischenstecker mit Zustand und Einsatzort](bilder/inventar.png)
 
-Angelegt wird im Vorfeld: *+ Verteiler* bzw. *+ Zwischenstecker*,
+Angelegt wird im Vorfeld: *+ Verteiler*, *+ Generator* bzw. *+ Zwischenstecker*,
 Inventarnummer, Typ bzw. Steckverbinder, dann je Shelly Gerät, Kanal und wo
 er sitzt. Gerät und Kanal schlägt das Formular aus den Geräten vor, die schon
 gesendet haben.

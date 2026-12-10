@@ -183,8 +183,8 @@ zeichnen darf.
 
 ## Inventar
 
-Das Inventar (Verteiler, Zwischenstecker und Tanksensoren mit Shellys)
-gehört keinem Standort. Ansehen darf es, wer „Datenquellen ansehen“ hat (Planung,
+Das Inventar (Verteiler, Generatoren, Zwischenstecker und Tanksensoren mit
+Shellys) gehört keinem Standort. Ansehen darf es, wer „Datenquellen ansehen“ hat (Planung,
 Technik), pflegen, wer „Inventar pflegen“ hat. Ein Stück **einsetzen** oder
 **abbauen** ist eine Änderung an der Anlage: dafür braucht es „Anlagen
 ändern“ und eine Freigabe mit „bearbeiten“ für diese Anlage. Messgeräte aus
@@ -362,11 +362,18 @@ Freigabe sieht, ändern, wer „Anlagen ändern“ und eine Freigabe mit
 
 ## Übergabeberichte
 
+Dieselben Rechte gelten für die **Inbetriebnahmeprotokolle „Stromerzeuger“**
+([inbetriebnahme.md](inbetriebnahme.md)) – die Beschriftungen heißen
+deshalb „Übergabeberichte und Inbetriebnahmeprotokolle …“, die Schlüssel
+bleiben. Generatoren aus dem Inventar wählt nur, wer zusätzlich
+„Datenquellen ansehen“ hat; Generatoren hinzufügen und entfernen gehört zu
+„ausfüllen“ (mit *bearbeiten* am Standort).
+
 | Recht | erlaubt |
 |-------|---------|
-| „Übergabeberichte ansehen“ (`berichte.view`) | Liste, Bericht und PDF. Ohne „ausfüllen“ nur **abgeschlossene** Berichte, nur mit Freigabe für den Standort und nur, wenn das Prüfdatum im Datenzeitraum der Freigabe liegt. |
-| „… anlegen, ausfüllen, vom Kunden unterschreiben lassen“ (`berichte.manage`) | Entwürfe anlegen und ausfüllen und den Kundenmodus starten – nur auf Standorten mit Freigabe *bearbeiten* –, dazu die Prüfgeräte pflegen |
-| „Als Prüfer unterschreiben …“ (`berichte.pruefen`) | unterschreiben, ohne Kunde abschließen, zurückziehen, Korrektur anlegen, verwerfen – nur mit hinterlegter **Prüfer-Qualifikation** im Konto und *bearbeiten* für den Standort |
+| „Übergabeberichte und Inbetriebnahmeprotokolle ansehen“ (`berichte.view`) | Liste, Bericht und PDF. Ohne „ausfüllen“ nur **abgeschlossene** Berichte, nur mit Freigabe für den Standort und nur, wenn das Prüfdatum im Datenzeitraum der Freigabe liegt. |
+| „… anlegen, ausfüllen, vom Kunden unterschreiben lassen“ (`berichte.manage`) | Entwürfe anlegen und ausfüllen (bei Inbetriebnahmen auch Generatoren hinzufügen und entfernen) und den Kundenmodus starten – nur auf Standorten mit Freigabe *bearbeiten* –, dazu die Prüfgeräte pflegen |
+| „… als Prüfer unterschreiben …“ (`berichte.pruefen`) | unterschreiben, ohne Kunde abschließen, zurückziehen, Korrektur anlegen, verwerfen – nur mit hinterlegter **Prüfer-Qualifikation** im Konto und *bearbeiten* für den Standort |
 | „Kundendaten aus Rentalmanagement …“ (`berichte.rental`) | im Formular nach Projekten suchen und Kundendaten übernehmen; mit „Kunden pflegen“ einen Kunden mit einer Firma in Rentalmanagement verknüpfen. Die Suche zeigt dabei alle Projekte und Firmen der Merkliste – deshalb nie für Kunden-Rollen. (Hieß früher „Kundendaten aus Eventworx …“, `berichte.eventworx`; Migration 020 hat es umbenannt.) |
 
 **Sehen ist nicht ändern** gilt auch hier: Wer einen Standort nur sieht,

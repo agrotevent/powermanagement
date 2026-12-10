@@ -9,6 +9,7 @@ use App\Auth\Sso\Konten as SsoKonten;
 use App\Auth\Sso\Kundenbereich as SsoKunden;
 use App\Berichte\BerichtService;
 use App\Berichte\Einstellungen;
+use App\Berichte\InbetriebnahmeKatalog;
 use App\Berichte\Pruefgeraete;
 use App\Geraetepruefung\BenningMuster;
 use App\Geraetepruefung\BenningVorlage;
@@ -29,7 +30,8 @@ use App\Tanks\TankService;
  * Kraftstoffschlauch, Speicher, Verteilungen mit Sicherungen und RCDs, Kabel,
  * Kabelbrücken, Messgeräte, Benutzer mit zeitlich begrenzten Freigaben,
  * Prüfgeräte, drei Übergabeberichte (abgeschlossen, vom Prüfer unterschrieben,
- * Entwurf), zwei Kunden mit eigenem Kundenbereich (Locations, Protokolle,
+ * Entwurf), zwei Inbetriebnahmeprotokolle „Stromerzeuger“ (abgeschlossen,
+ * Entwurf mit einem Generator aus dem Inventar), zwei Kunden mit eigenem Kundenbereich (Locations, Protokolle,
  * Prüfnachweise – nichts von den Tanks), die Geräteprüfung (DGUV V3: eine
  * importierte, erfundene Datenbank des BENNING ST 755+, Vorlage, Prüflinge,
  * unterschriebene Prüfberichte samt Korrektur) und eine eingetragene, aber
@@ -129,6 +131,14 @@ final class DemoSeed
         $pd63 = $vorlage('PD 63 – Bühnenverteiler', 'PD 63/32/16', ['cee63' => 1], ['cee32' => 3, 'cee16' => 3, 'schuko' => 6], 63);
         $pd32 = $vorlage('PD 32 – Unterverteiler', 'PD 32/16', ['cee32' => 1], ['cee16' => 4, 'schuko' => 6], 32);
         $sv16 = $vorlage('SV 16 – Schukoverteiler', 'SV 16', ['cee16' => 1], ['schuko' => 6], 16);
+        // Ein Generator-Typ: daraus das Inventarstück G-60-03 (im Lager), das eine Inbetriebnahme „aus dem Inventar“ zeigt.
+        $sg60 = (int) AnlagenService::speichern(null, [
+            'art' => 'generator', 'name' => 'SG 60 – Stromerzeuger 60 kVA', 'modell' => 'SG 60', 'hersteller' => 'Musteraggregate',
+            'nennleistung_kva' => 60, 'ist_vorlage' => 1, 'ohne_anschluesse' => true,
+            'eigenschaften' => ['steuerung' => 'ComAp InteliLite 4', 'kraftstoff' => 'HVO', 'tank_l' => 250, 'verbrauch_l_h' => 14],
+        ])['id'];
+        AnlagenService::anzahlSetzen($sg60, ['abgang' => [$typ['cee63'] => 1, $typ['cee32'] => 2, $typ['cee16'] => 2]]);
+        SchutzService::vorschlagen($sg60);
 
         // Ein Feststromanschluss-Typ: die Energiesäulen, die fest auf dem
         // Gelände stehen. Aus diesem Katalog-Eintrag entstehen fest
@@ -311,6 +321,8 @@ final class DemoSeed
                 'bereich_von' => 0, 'bereich_bis' => 2, 'bereich_einheit' => 'mWS', 'schritt_roh' => 0.05],
             'messgeraete' => [['geraet' => 'shellyplusuni-tank2', 'kanal' => 'voltmeter:100', 'stelle' => 'fuellstand']],
             'notizen' => 'Wandler auf 0–20 mA → 0–10 V gestellt (4 mA = 2,00 V). Kabel 5 m, belüftet.']);
+        $g6003 = $inventar(['art' => 'generator', 'kennung' => 'G-60-03', 'name' => 'SG 60 schallgedämmt', 'vorlage_id' => $sg60, 'seriennummer' => 'MA-2022-0603',
+            'notizen' => 'Im Lager – vor dem nächsten Einsatz in Betrieb nehmen.']);
         InventarService::einsetzen($pd6307, $truckV);
         InventarService::einsetzen($zs6302, $gen, $anschluss($gen, 'abgang', 'cee63', 1));
         InventarService::einsetzen($ts01, $tankAgg, null, true, ['offset_mm' => 20]);
@@ -426,8 +438,11 @@ final class DemoSeed
         // ---- Übergabeberichte
         $berichte = self::berichte($siteId, $aufbau, $technik, ['aggregat' => $gen, 'licht' => $licht, 'foodtruck' => $truckV, 'catering' => $catering, 'kasse' => $kasse]);
 
+        // ---- Inbetriebnahmeprotokolle „Stromerzeuger“ (nach den Übergabeberichten – die Nummern zählen gemeinsam)
+        $inbetriebnahmen = self::inbetriebnahmen($siteId, $aufbau, $technik, $gen, $g6003);
+
         // ---- Kundenbereich: zwei Veranstalter auf demselben Gelände
-        self::kundenbereich($siteId, $technik, $pd6307, $berichte);
+        self::kundenbereich($siteId, $technik, $pd6307, $berichte + ['inbetriebnahme' => $inbetriebnahmen['abgeschlossen']]);
 
         // ---- Geräteprüfung (DGUV V3): Datenbank des Prüfgeräts importiert, Prüfberichte unterschrieben
         self::geraetepruefung($technik, $zs6302);
@@ -443,14 +458,15 @@ final class DemoSeed
             . (int) Database::scalar('SELECT COUNT(*) FROM inventar') . ' Inventarstücke, '
             . (int) Database::scalar('SELECT COUNT(*) FROM aufbauten') . ' Aufbau, '
             . (int) Database::scalar('SELECT COUNT(*) FROM objekte WHERE ist_vorlage = 1') . ' Katalog-Einträge, '
-            . (int) Database::scalar('SELECT COUNT(*) FROM berichte') . ' Übergabeberichte, '
+            . (int) Database::scalar("SELECT COUNT(*) FROM berichte WHERE art = 'uebergabe'") . ' Übergabeberichte, '
+            . (int) Database::scalar("SELECT COUNT(*) FROM berichte WHERE art = 'inbetriebnahme'") . ' Inbetriebnahmeprotokolle, '
             . (int) Database::scalar('SELECT COUNT(*) FROM kunden') . ' Kunden mit '
             . (int) Database::scalar('SELECT COUNT(*) FROM pruefnachweise') . ' Prüfnachweisen, Geräteprüfung mit '
             . (int) Database::scalar('SELECT COUNT(*) FROM gp_prueflinge') . ' Prüflingen, '
             . (int) Database::scalar('SELECT COUNT(*) FROM gp_pruefungen') . ' Prüfungen und '
             . (int) Database::scalar('SELECT COUNT(*) FROM gp_berichte') . ' Prüfberichten. '
             . 'Zugänge: veranstalter / Veranstalter2026! (nur Festivalwoche), technik / Technik2026!! (schaltet nur das Licht, unterschreibt Übergabe- und Prüfberichte als Prüfer); '
-            . 'Kundenbereich: muster-events / Kundenbereich2026! (Sommerfestival: Location, Protokoll, Prüfnachweise), '
+            . 'Kundenbereich: muster-events / Kundenbereich2026! (Sommerfestival: Location, Protokolle, Prüfnachweise), '
             . 'stadtmarketing / Stadtmarketing2026! (dasselbe Gelände erst in einem Monat).'
             . ($sso ? ' SSO: Authentik eingetragen, aber aus (kein Secret) – mit Gruppen, einer Verknüpfung (technik) und einer Anmeldeanfrage.' : '')
             . (Config::isDemo() ? '' : ' Hinweis: app.demo ist aus – ohne InfluxDB bleiben die Messwerte leer.');
@@ -735,6 +751,118 @@ final class DemoSeed
     }
 
     /**
+     * Zwei Inbetriebnahmeprotokolle „Stromerzeuger“ als Prüfer „technik“,
+     * angelegt, ausgefüllt und unterschrieben über BerichtService wie am
+     * Tablet – nach den Übergabeberichten, die Nummer zählt mit ihnen
+     * (IB-…-0003):
+     *
+     *  1. abgeschlossen: Aggregat 1 (G-100-07) zum Aufbau „Sommerfestival
+     *     2026“, TN-S, Erder 12,4 Ω, alle Pflichtwerte und ein Probelauf,
+     *     Unterschriften von Prüfer und Kunde, gespeichertes PDF – Muster
+     *     Events zugeordnet (kundenbereich());
+     *  2. Entwurf: SG 60 aus dem Inventar (G-60-03, im Lager) auf der
+     *     Nordwiese, ohne Aufbau – Stammdaten vorbelegt, erst wenige Punkte.
+     *
+     * Keines wartet auf den Kunden – den Kundenmodus zum Ausprobieren hat der
+     * Übergabebericht. Eigene Striche (Versatz), sonst griffe der Kopierschutz.
+     *
+     * @return array{abgeschlossen:int, entwurf:int}
+     */
+    private static function inbetriebnahmen(int $siteId, int $aufbauId, int $technik, int $gen, int $g6003): array
+    {
+        $fluke = (int) Database::scalar("SELECT id FROM pruefgeraete WHERE seriennummer = 'DEMO-0001' ORDER BY id LIMIT 1");
+        $anfrage = static fn (): string => bin2hex(random_bytes(16));
+        $wert = static fn (string $w, string $op = ''): array => ['op' => $op, 'w' => $w];
+        $ok = static function (array $r): array {
+            if (!$r['ok']) {
+                throw new \RuntimeException('Demo-Inbetriebnahme: ' . $r['message']);
+            }
+            return $r;
+        };
+        $speichern = static function (int $id, array $inhalt) use ($ok): void {
+            $ok(BerichtService::speichern($id, (int) BerichtService::find($id)['version'], (string) json_encode($inhalt, JSON_UNESCAPED_UNICODE)));
+        };
+        $kurzliste = [];
+        foreach (['besichtigung' => InbetriebnahmeKatalog::besichtigung(), 'erprobung' => InbetriebnahmeKatalog::erprobung()] as $teil => $katalog) {
+            foreach ($katalog as $schluessel => $punkt) {
+                if ($punkt['kurz']) {
+                    $kurzliste[$teil][$schluessel] = 'io';
+                }
+            }
+        }
+        $kurzliste['erprobung']['imd'] = 'entf';   // TN-S: keine Isolationsüberwachung
+
+        $ids = [];
+        Auth::alsBenutzer($technik);
+        try {
+            // ---- 1: abgeschlossen
+            $id = $ids['abgeschlossen'] = (int) $ok(BerichtService::inbetriebnahmeAnlegen($siteId, $aufbauId, [$gen], [], 0))['id'];
+            $i = BerichtService::find($id)['inhalt'];
+            $i['kopf']['kunde'] = ['firma' => 'Muster Events GmbH & Co. KG', 'anschrift' => "Musterstraße 1\n12345 Musterstadt", 'kundennummer' => 'K-10023',
+                'ansprechpartner' => 'Erika Musterfrau', 'telefon' => '+49 30 1234567', 'email' => 'erika.musterfrau@example.org', 'quelle' => 'freitext'];
+            $i['kopf']['projektleiter_kunde'] = 'Erika Musterfrau';
+            $i['kopf']['anlagenverantwortlicher'] = 'Max Mustermann';
+            $i['kopf']['ort'] = 'Musterstadt';
+            $i['grundlage']['grund'] = 'erstinbetriebnahme';
+            $i['messung']['geraete'] = [(string) $fluke];
+            $a = $i['aggregate'][0];
+            $a['daten']['seriennummer'] = 'MA-2020-1007';
+            $a['daten']['baujahr'] = '2020';
+            $a['daten']['leistung_kw'] = '80';
+            $a['daten']['aufstellort'] = 'Festivalgelände Nordwiese, Technikfläche – Abgas nach Osten, weg vom Publikum';
+            $a['netz']['form'] = 'TN-S';
+            $a['netz']['erder'] = 'Staberder am Aggregat';
+            if ((string) $a['netz']['rcd']['idn'] === '') {
+                $a['netz']['rcd'] = ['bez' => 'F1', 'in' => '125', 'typ' => 'A', 'idn' => '300', 's' => '0'];
+            }
+            $idn = (int) $a['netz']['rcd']['idn'];
+            $a['w'] = array_replace($a['w'], [
+                'u12' => $wert('401'), 'u23' => $wert('399'), 'u31' => $wert('402'), 'u1n' => $wert('231'), 'u2n' => $wert('230'), 'u3n' => $wert('232'),
+                'f' => $wert('50.1'), 'drehfeld' => 'rechts', 'riso' => $wert('550', '>'), 'riso_u' => '500', 'rpe' => $wert('0.18'),
+                'erdung' => $wert('12.4'), 'erdung_methode' => 'Erdungsmessung 3-Leiter', 'erdung_basis' => 'generator',
+                'idelta' => $wert((string) intdiv($idn * 70, 100)), 'ta' => $wert('28'), 'ub' => $wert('1.4'),
+                'last_kw' => '62', 'probelauf_min' => '30', 'u_last' => $wert('396'), 'f_last' => $wert('49.9'), 'bh' => '1834.5', 'kraftstoff_stand' => 'voll (400 l)',
+            ]);
+            $a['punkte'] = $kurzliste;
+            $a['punkte']['besichtigung']['typenschild'] = 'io';
+            $a['punkte']['besichtigung']['betriebsstoffe'] = 'io';
+            $a['bem'] = 'Probelauf mit Lastbank, 62 kW über 30 Minuten, ohne Störmeldung.';
+            $i['aggregate'][0] = $a;
+            $i['ergebnis']['betriebsbereit'] = 'ja';
+            $i['ergebnis']['maengelfrei'] = 'ja';
+            $i['ergebnis']['einweisung_an'] = 'Max Mustermann';
+            $i['bemerkungen'] = 'Inbetriebnahme nach dem Aufstellen auf der Technikfläche, im Beisein des Anlagenverantwortlichen.';
+            $speichern($id, $i);
+            $b = BerichtService::find($id);
+            $p = BerichtService::abschlussPruefen($b);
+            if ($p['fehler'] !== []) {
+                throw new \RuntimeException('Demo-Inbetriebnahme: ' . implode(' ', array_column($p['fehler'], 'text')));
+            }
+            $ok(BerichtService::prueferUnterschreiben($id, (int) $b['version'], ['striche' => self::striche('pruefer', 61), 'name' => 'Tom Technik',
+                'ort' => 'Musterstadt', 'anfrage' => $anfrage(), 'warnungen' => array_column($p['warnungen'], 'code')]));
+            $ok(BerichtService::kundeUnterschreiben($id, ['striche' => self::striche('kunde', 53), 'name' => 'Max Mustermann', 'funktion' => 'Produktionsleitung',
+                'ort' => 'Musterstadt', 'bestaetigungen' => ['erhalten', 'eingewiesen', 'uebernommen'], 'vorbehalte' => '', 'anfrage' => $anfrage(),
+                'inhalt_hash' => (string) BerichtService::find($id)['inhalt_hash']]));
+
+            // ---- 2: Entwurf mit dem Generator aus dem Lager
+            $id = $ids['entwurf'] = (int) $ok(BerichtService::inbetriebnahmeAnlegen($siteId, null, [], [$g6003], 0))['id'];
+            $i = BerichtService::find($id)['inhalt'];
+            $i['kopf']['veranstaltung'] = 'Sommerfestival 2026 – Reserveaggregat';
+            $i['kopf']['ort'] = 'Musterstadt';
+            $i['grundlage']['grund'] = 'umsetzen';
+            $i['messung']['geraete'] = [(string) $fluke];
+            $i['aggregate'][0]['daten']['aufstellort'] = 'Nordwiese, neben dem Catering';
+            $i['aggregate'][0]['punkte']['besichtigung'] = ['zustand' => 'io', 'aufstellung' => 'io', 'abgas' => 'io', 'kraftstoff_dicht' => 'io'];
+            $i['aggregate'][0]['w']['u12'] = $wert('400');
+            $i['aggregate'][0]['w']['f'] = $wert('50.2');
+            $speichern($id, $i);
+        } finally {
+            Auth::alsBenutzer(null);
+        }
+        return $ids;
+    }
+
+    /**
      * Der Kundenbereich: zwei Veranstalter auf demselben Gelände.
      *
      *  - Muster Events GmbH & Co. KG (K-10023, Zugang „muster-events“) sieht
@@ -755,7 +883,7 @@ final class DemoSeed
      * Die Prüfnachweise hinterlegt „technik“ über Pruefnachweise, wie in der
      * Oberfläche. Alle Namen und Werte sind erfunden.
      *
-     * @param array{abgeschlossen:int, geprueft:int, entwurf:int} $berichte
+     * @param array{abgeschlossen:int, geprueft:int, entwurf:int, inbetriebnahme:int} $berichte
      */
     private static function kundenbereich(int $siteId, int $technik, int $pd6307, array $berichte): void
     {
@@ -808,7 +936,7 @@ final class DemoSeed
         // Fassung mit Ereignis. Den vom Prüfer unterschriebenen sieht der Kunde
         // erst nach seiner Unterschrift (Kundenmodus: „steht ab sofort in Ihrem
         // Kundenbereich bereit“).
-        foreach ([$berichte['abgeschlossen'], $berichte['geprueft']] as $berichtId) {
+        foreach ([$berichte['abgeschlossen'], $berichte['geprueft'], $berichte['inbetriebnahme']] as $berichtId) {
             Database::execute('UPDATE berichte SET kunde_id = ? WHERE id = ?', [$muster, $berichtId]);
             BerichtService::ereignis($berichtId, 'kunde_zugeordnet', ['kunde_id' => (string) $muster]);
         }

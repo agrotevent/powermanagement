@@ -19,6 +19,13 @@
  * geöffnet und mit dem Kennwort wieder entsperrt (im Lebenslauf steht dann
  * „an den Kunden übergeben“).
  *
+ * Die Inbetriebnahmeprotokolle nimmt es als Prüfer `technik` auf: die
+ * Auswahl der Generatoren am Telefon (nur angezeigt, nichts angelegt), das
+ * Formular des Entwurfs mit dem Generator aus dem Inventar am Tablet und
+ * Blatt 1 des abgeschlossenen IB-…-0003 über `bin/power berichte:pdf` und
+ * `pdftoppm`. Übergabeberichte und Protokolle im Kundenbereich wählt es über
+ * ihre Art (`tr[data-art]`, `li[data-art]`).
+ *
  * Den Kundenbereich nimmt das Skript als Demo-Kunde `muster-events` auf (am
  * Telefon und am Rechner), die Kundenverwaltung als Administrator – mit der
  * Karte „Rentalmanagement“ des Demo-Kunden (verknüpfte Firma, Demo ohne
@@ -80,7 +87,7 @@ const wurzel = resolve(ziel, '../..');
 
 // Nur einzelne Teile aufnehmen, etwa nach einer Änderung an einer Seite:
 // PM_TEILE=geraetepruefung,kundenbereich (Vorgabe: alle). Teile: desktop, handy,
-// schnittstelle, berichte, kundenbereich, geraetepruefung, sso, verteiler, update.
+// schnittstelle, berichte, inbetriebnahme, kundenbereich, geraetepruefung, sso, verteiler, update.
 const teile = (process.env.PM_TEILE || '').split(',').map((t) => t.trim()).filter(Boolean);
 const teil = (name) => teile.length === 0 || teile.includes(name);
 
@@ -543,7 +550,8 @@ if (teil('berichte')) {
     const { ctx, page } = await sitzung(DESKTOP, {}, PRUEFER);
     await oeffnen(page, '/berichte');
     await foto(page, 'berichte-liste');
-    const zeile = (status) => page.locator('tr').filter({ has: page.locator('.badge', { hasText: status }) }).locator('a[href^="/berichte/"]').first();
+    // Nur Übergabeberichte – die Inbetriebnahmeprotokolle stehen in derselben Liste (eigener Teil unten).
+    const zeile = (status) => page.locator('tr[data-art="uebergabe"]').filter({ has: page.locator('.badge', { hasText: status }) }).locator('a[href^="/berichte/"]').first();
     const entwurf = await zeile('Entwurf').getAttribute('href');
     const geprueft = await zeile('vom Prüfer unterschrieben').getAttribute('href');
     const nummer = (await zeile(/^abgeschlossen$/).textContent()).trim();
@@ -594,6 +602,51 @@ if (teil('berichte')) {
     }
 }
 
+// ------------------------------------------------------------ Inbetriebnahmeprotokolle
+if (teil('inbetriebnahme')) {
+    const PRUEFER = { name: 'technik', wort: 'Technik2026!!' };
+    const { ctx, page } = await sitzung(DESKTOP, {}, PRUEFER);
+    await oeffnen(page, '/berichte?art=inbetriebnahme');
+    const zeile = (status) => page.locator('tr[data-art="inbetriebnahme"]').filter({ has: page.locator('.badge', { hasText: status }) })
+        .locator('a[href^="/berichte/"]').first();
+    const entwurf = await zeile('Entwurf').getAttribute('href');
+    const nummer = (await zeile(/^abgeschlossen$/).textContent()).trim();
+    await oeffnen(page, '/berichte/inbetriebnahme/neu');
+    const standort = await page.locator('#ib-site option').first().getAttribute('value');
+    await ctx.close();
+
+    // Telefon: Generatoren wählen (aus dem Aufbau vorausgewählt) – nur angezeigt, nichts angelegt
+    const handy = await sitzung(HANDY, { hasTouch: true, isMobile: true }, PRUEFER);
+    await oeffnen(handy.page, '/berichte/inbetriebnahme/neu?site=' + standort, 600);
+    await handy.page.locator('[data-ib-auswahl] h2').first().scrollIntoViewIfNeeded();
+    await handy.page.evaluate(() => window.scrollBy(0, -80));
+    await handy.page.waitForTimeout(300);
+    await foto(handy.page, 'inbetriebnahme-auswahl');
+    await handy.ctx.close();
+
+    // Tablet quer: das Formular des Entwurfs, am Aggregat
+    const tab = await sitzung(TABLET_QUER, { hasTouch: true }, PRUEFER);
+    await oeffnen(tab.page, entwurf, 800);
+    await tab.page.locator('[data-aggregat]').first().scrollIntoViewIfNeeded();
+    await tab.page.evaluate(() => {
+        const a = document.querySelector('[data-aggregat]');
+        window.scrollTo(0, a.getBoundingClientRect().top + window.scrollY - 130);
+    });
+    await tab.page.waitForTimeout(400);
+    await foto(tab.page, 'inbetriebnahme-formular');
+    await tab.ctx.close();
+
+    // Blatt 1 des gespeicherten PDF
+    const tmp = mkdtempSync(join(tmpdir(), 'pm-bilder-'));
+    try {
+        execFileSync('php', ['bin/power', 'berichte:pdf', nummer, join(tmp, 'inbetriebnahme.pdf')], { cwd: wurzel });
+        execFileSync('pdftoppm', ['-png', '-r', '90', '-f', '1', '-l', '1', '-singlefile', join(tmp, 'inbetriebnahme.pdf'), join(ziel, 'inbetriebnahme-pdf-1')]);
+        console.log('  inbetriebnahme-pdf-1.png');
+    } finally {
+        rmSync(tmp, { recursive: true, force: true });
+    }
+}
+
 // ------------------------------------------------------------ Kundenbereich
 if (teil('kundenbereich')) {
     // Der Kunde: Übersicht und ein Protokoll am Telefon, Prüfnachweise am Rechner – nur ansehen, nichts laden.
@@ -602,7 +655,8 @@ if (teil('kundenbereich')) {
     await oeffnen(handy.page, '/kundenbereich', 600);
     await foto(handy.page, 'kundenbereich-uebersicht-handy');
     await oeffnen(handy.page, '/kundenbereich/protokolle');
-    await oeffnen(handy.page, await handy.page.locator('a[href^="/kundenbereich/protokolle/"]').first().getAttribute('href'), 600);
+    // Der Übergabebericht (in der Liste steht auch die Inbetriebnahme IB-…-0003).
+    await oeffnen(handy.page, await handy.page.locator('li[data-art="uebergabe"] a[href^="/kundenbereich/protokolle/"]').first().getAttribute('href'), 600);
     await foto(handy.page, 'kundenbereich-protokolle');
     await handy.ctx.close();
     const kunde = await sitzung(DESKTOP, {}, KUNDE);

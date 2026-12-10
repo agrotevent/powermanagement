@@ -32,7 +32,7 @@ Drei Dinge heißen ähnlich und sind verschieden:
 | **Kunde** | Firma oder Verein, für den gearbeitet wird: Name, Kundennummer, aktiv, „Zugänge enden am“, Notizen (nur für das Personal). Anschrift und Kontakt (Straße, PLZ, Ort, Telefon, Fax, E-Mail, Ansprechpartner mit Abteilung, Telefon und E-Mail) sind **freiwillig** und nur für die Geräteprüfung da: Sie stehen im Prüfbericht als Auftraggeber und in der Datei für das Prüfgerät – nie im Kundenbereich, nie im Audit. |
 | **Kundenzugang** | ein Konto mit Benutzername und Kennwort, das zu genau einem Kunden gehört. Ein Kunde kann mehrere haben (Produktionsleitung, Technik). Kundenzugänge haben **keine Rolle und keine Rechte** und stehen nicht in der Benutzerverwaltung. |
 | **Freigabe am Kunden** | „dieser Kunde sieht diesen Standort von … bis …, mit Messdaten von … bis …“. Gilt für alle Zugänge des Kunden; ein Widerruf genügt. Nur Standorte, nie „bearbeiten“ oder „schalten“. |
-| **Protokoll** | ein Übergabebericht, den das Personal dem Kunden ausdrücklich **zugeordnet** hat. |
+| **Protokoll** | ein Übergabebericht oder ein [Inbetriebnahmeprotokoll „Stromerzeuger“](inbetriebnahme.md), den bzw. das das Personal dem Kunden ausdrücklich **zugeordnet** hat. |
 | **Prüfnachweis** | das Prüfprotokoll eines Geräts nach DGUV V3 / DIN EN 50699, als PDF mit Angaben (geprüft am, nächste Prüfung, Ergebnis). Ein Übergabebericht prüft die **Anlage vor Ort**, ein Prüfnachweis das **einzelne Gerät** – das eine ersetzt das andere nicht. |
 
 ## Was Kunden sehen – und was nie
@@ -229,7 +229,7 @@ Auf einer Festwiese folgt ein Veranstalter dem nächsten. Deshalb:
 
 ## Protokolle zuordnen
 
-Am Übergabebericht (*Übergabeberichte → Bericht*) steht für Personen mit
+Am Übergabebericht oder Inbetriebnahmeprotokoll (*Übergabeberichte → Bericht*) steht für Personen mit
 „Kunden ansehen“ die Karte **Kundenbereich**: wem er zugeordnet ist, ob der
 Kunde ihn sieht und wann er ihn zuletzt geladen hat. Mit „Kunden pflegen“:
 
@@ -251,7 +251,9 @@ Kunde ihn sieht und wann er ihn zuletzt geladen hat. Mit „Kunden pflegen“:
 - **Herausnehmen** wirkt sofort.
 
 Im Kundenbereich gibt es die Leseansicht des Berichts (ohne Verlauf, ohne
-interne Links) und das gespeicherte PDF mit seiner Prüfsumme (SHA-256) –
+interne Links; bei einer Inbetriebnahme mit den Aggregaten statt der
+Stromkreise, nur Generatordaten, kein Tank) und das gespeicherte PDF mit
+seiner Prüfsumme (SHA-256) –
 so kann der Kunde prüfen, dass sein Exemplar das bei der Übergabe
 gespeicherte ist. Eine PDF-Vorschau eines unfertigen Berichts bekommt er
 nie.
@@ -575,7 +577,7 @@ bin/power wartung                            macht abgelaufene Einrichtungslinks
 
 | Zugang | Kennwort | zeigt |
 |---|---|---|
-| `muster-events` | `Kundenbereich2026!` | **Muster Events GmbH & Co. KG**: das Festivalgelände während des Sommerfestivals (Messdaten nur der Festivalwoche), das abgeschlossene Protokoll UB-…-0001, drei freigegebene Prüfnachweise (einer läuft in 20 Tagen ab, einer ist ein Sammelnachweis für drei Geräte); verknüpft mit der Firma `KO-1004` in Rentalmanagement (Demo). Ebenfalls beim Kunden, aber für ihn noch unsichtbar: UB-…-0002 (wartet auf die Unterschrift des Kunden), ein Nachweis im Entwurf und einer aus der Geräteprüfung (Entwurf); dazu vier Prüflinge der Geräteprüfung und eine Anschrift für den Prüfbericht. |
+| `muster-events` | `Kundenbereich2026!` | **Muster Events GmbH & Co. KG**: das Festivalgelände während des Sommerfestivals (Messdaten nur der Festivalwoche), die abgeschlossenen Protokolle UB-…-0001 und IB-…-0003 (Inbetriebnahme von Aggregat 1), drei freigegebene Prüfnachweise (einer läuft in 20 Tagen ab, einer ist ein Sammelnachweis für drei Geräte); verknüpft mit der Firma `KO-1004` in Rentalmanagement (Demo). Ebenfalls beim Kunden, aber für ihn noch unsichtbar: UB-…-0002 (wartet auf die Unterschrift des Kunden), ein Nachweis im Entwurf und einer aus der Geräteprüfung (Entwurf); dazu vier Prüflinge der Geräteprüfung und eine Anschrift für den Prüfbericht. |
 | `stadtmarketing` | `Stadtmarketing2026!` | **Stadtmarketing Musterstadt e. V.**: dasselbe Gelände erst für den Herbstmarkt in einem Monat – bis dahin nur unter „Demnächst“, und nichts von Muster Events. |
 
 Rentalmanagement wird im Demo-Modus nie gefragt; Projekte und Firmen
@@ -585,7 +587,7 @@ kommen aus Beispieldaten ([rentalmanagement.md](rentalmanagement.md#demo-modus))
 
 | Skript | prüft |
 |---|---|
-| `tests/kundenbereich.php` | Kundenzugänge ohne Rechte, Tor über alle Routen (auch die Tank-Routen, dazu mit echten Tank-IDs), keine Tanks (nicht unter den festen Anschlüssen, nicht über `Zugriff`, nicht auf den Seiten, `tank:liste` abgelehnt), Freigaben nur am Kunden, mehrere Veranstalter je Gelände, Locations und Pläne, Protokolle nur über die Zuordnung, gleiche 404 für Fremdes, PDF-Kopfzeilen und Abrufe (auch der Leseansicht), Einrichtungslink, Zugänge nur von dem, der alles sieht, Kundenmodus neben dem Kundenbereich (Kundenzugänge nie im Kundenmodus), Kontowechsel im selben Browser, Kunde beendet, Benutzer- und Kundenverwaltung |
+| `tests/kundenbereich.php` | Kundenzugänge ohne Rechte, Tor über alle Routen (auch die Tank-Routen, dazu mit echten Tank-IDs), keine Tanks (nicht unter den festen Anschlüssen, nicht über `Zugriff`, nicht auf den Seiten, `tank:liste` abgelehnt), Freigaben nur am Kunden, mehrere Veranstalter je Gelände, Locations und Pläne, Protokolle (auch Inbetriebnahmen) nur über die Zuordnung, gleiche 404 für Fremdes, PDF-Kopfzeilen und Abrufe (auch der Leseansicht), Einrichtungslink, Zugänge nur von dem, der alles sieht, Kundenmodus neben dem Kundenbereich (Kundenzugänge nie im Kundenmodus), Kontowechsel im selben Browser, Kunde beendet, Benutzer- und Kundenverwaltung |
 | `tests/pruefnachweise.php` | Upload nur PDF, Dubletten, Angaben (kein Tanksensor), Sichtbarkeit, Gültigkeit in der Mietzeit, Aufbewahrung, Integrität (auch Heilen und Datensätze ohne Kunden), frühere Nachweise und Vorgänge aus Eventworx (sichtbar, lösbar, nichts Neues) |
 | `tests/update.php` | Kundenbereich während eines Updates: lesen und laden geht, Abrufe auch im Protokoll des Servers, Kennwort und Einrichtungslink abgewiesen (Meldung im Kundenbereich, zurück zum Konto bzw. Link, 503 für JSON), Tor vor der Sperre, nie Abzeichen oder Seiten des Updates; Kundenverwaltung zurück auf die nächste Seite; Abgleich der Merkliste mit dem echten `wartung_an` |
 | `tests/rentalmanagement.php` | Firma verknüpfen (Rückfrage, je nur einmal, Recht), Vorschläge, Lösen, Kundenkarte über HTTP |

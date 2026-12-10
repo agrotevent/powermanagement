@@ -18,7 +18,7 @@ $name = static fn (array $p): string => (string) $p['nummer'] . ((int) $p['fassu
 ?>
 <ul class="kb-protokolle">
     <?php foreach ($berichte as $p): ?>
-        <li>
+        <li data-art="<?= View::e((string) ($p['art'] ?? 'uebergabe')) ?>">
             <a class="kb-ort" href="<?= View::e($basis . (int) $p['id']) ?>">
                 <span class="kb-ort-text">
                     <span class="kb-ort-name"><?= View::e($p['titel'] !== '' ? (string) $p['titel'] : (($p['art'] ?? '') === 'inbetriebnahme' ? 'Inbetriebnahmeprotokoll' : 'Übergabebericht')) ?></span>
