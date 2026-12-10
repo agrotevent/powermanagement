@@ -293,6 +293,64 @@ try {
         $meldung = phpMeldung($r['text']);
         pruefe($meldung === null, 'Admin ' . $pfad . ' ohne PHP-Meldung ' . (string) $meldung);
     }
+
+    // Setnetz-CI wie Rentalmanagement: Schriften, Logos, Favicon und App-Symbole aus eigenen
+    // Dateien (CSP 'self'), mit dem richtigen Typ; das Logo in Seitenleiste und Kopfleiste,
+    // ein Symbol an jedem Eintrag der Navigation statt der Buchstaben, nichts von außen.
+    $ciDateien = ['/assets/img/setnetz-logo.svg' => 'image/svg+xml', '/assets/img/setnetz-logo-inverse.svg' => 'image/svg+xml',
+        '/assets/img/favicon.svg' => 'image/svg+xml'];
+    foreach (['inter-latin-400', 'inter-latin-500', 'inter-latin-600', 'inter-latin-700', 'ibm-plex-mono-latin-400', 'ibm-plex-mono-latin-500'] as $schnitt) {
+        $ciDateien['/assets/fonts/' . $schnitt . '-normal.woff2'] = 'font/woff2';
+    }
+    foreach ($ciDateien as $datei => $typ) {
+        $r = aufruf($basis, $leer, 'GET', $datei);
+        pruefe($r['status'] === 200 && preg_match('#^Content-Type:\s*' . preg_quote($typ, '#') . '#mi', $r['kopf']) === 1 && $r['text'] !== '',
+            'CI: ' . $datei . ' als ' . $typ);
+    }
+    foreach (['icon-180' => 180, 'icon-192' => 192, 'icon-512' => 512] as $symbol => $kante) {
+        $r = aufruf($basis, $leer, 'GET', '/assets/img/' . $symbol . '.png');
+        $mass = $r['status'] === 200 ? getimagesizefromstring($r['text']) : false;
+        pruefe($mass !== false && $mass[0] === $kante && $mass[1] === $kante && $mass['mime'] === 'image/png', 'CI: App-Symbol ' . $symbol . ' (' . $kante . ' px)');
+    }
+    $manifest = json_decode(aufruf($basis, $leer, 'GET', '/manifest')['text'], true);
+    pruefe(($manifest['theme_color'] ?? '') === '#0E3A52' && ($manifest['background_color'] ?? '') === '#F5F6F8'
+        && in_array('/assets/img/favicon.svg', array_column($manifest['icons'] ?? [], 'src'), true)
+        && in_array('maskable', array_column($manifest['icons'] ?? [], 'purpose'), true), 'CI: Manifest navy, heller Grund, Symbole mit SVG und maskable');
+    $ciSeite = aufruf($basis, $admin['dose'], 'GET', '/dashboard');
+    $ciText = $ciSeite['text'];
+    pruefe(str_contains($ciText, '<link rel="icon" href="/assets/img/favicon.svg?v=') && str_contains($ciText, '<meta name="theme-color" content="#F5F6F8">')
+        && str_contains($ciText, '<link rel="preload" href="/assets/fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>'),
+        'CI: Favicon als SVG-Datei, theme-color, Inter vorgeladen (ohne ?v=, wie in app.css)');
+    pruefe(preg_match('#<a class="brand-logo" href="[^"]+">\s*<img class="logo-hell" src="/assets/img/setnetz-logo\.svg\?v=[^"]+" alt="Setnetz"#', $ciText) === 1
+        && str_contains($ciText, '<span class="brand-name">'), 'CI: Seitenleiste mit Setnetz-Logo, darunter der Name der Oberfläche');
+    pruefe(preg_match('#<a class="topbar-logo" href="[^"]+">\s*<img class="logo-hell" src="/assets/img/setnetz-logo\.svg#', $ciText) === 1,
+        'CI: Kopfleiste mit dem Logo (für das Telefon, unter 1000 px)');
+    $eintraege = substr_count($ciText, 'class="nav-item');
+    pruefe($eintraege > 30 && substr_count($ciText, '<svg class="nav-symbol"') === $eintraege && !str_contains($ciText, '<circle cx="12" cy="12" r="2"/>')
+        && !str_contains($ciText, 'nav-kuerzel') && !str_contains($ciText, 'class="num"'),
+        'CI: jeder Eintrag der Navigation mit eigenem Symbol (' . $eintraege . '), keine Buchstaben-Kürzel, kein Ersatzpunkt');
+    pruefe(preg_match('#<a class="nav-item active" href="/dashboard" title="[^"]+" aria-current="page">#', $ciText) === 1
+        && substr_count($ciText, 'aria-current="page"') === 1, 'CI: aktiver Eintrag mit aria-current, nur einer');
+    pruefe(str_contains($ciText, 'aria-label="Abmelden"><svg class="symbol"') && str_contains($ciText, '<span class="abmelden-wort">Abmelden</span>'),
+        'CI: Abmelden mit Symbol, das Wort für Vorleseprogramme auch ohne Text');
+    foreach (['/dashboard' => $ciText, '/login' => aufruf($basis, $leer, 'GET', '/login')['text'],
+        '/anlagen/' . $anlage . '/druck' => aufruf($basis, $admin['dose'], 'GET', '/anlagen/' . $anlage . '/druck')['text'],
+        '/gibt-es-nicht' => aufruf($basis, $leer, 'GET', '/gibt-es-nicht')['text']] as $pfad => $text) {
+        pruefe(preg_match('#<(?:link|script|img)\b[^>]*\b(?:href|src)="(?:https?:)?//#i', $text) !== 1 && !str_contains($text, 'fonts.googleapis'),
+            'CI ' . $pfad . ': Schriften, Stile, Bilder und Skripte nur von hier');
+        pruefe(str_contains($text, 'rel="icon" href="/assets/img/favicon.svg?v='), 'CI ' . $pfad . ': Favicon als SVG-Datei');
+    }
+    $druck = aufruf($basis, $admin['dose'], 'GET', '/anlagen/' . $anlage . '/druck');
+    pruefe(preg_match('#<header class="druck-kopf">\s*<img class="druck-logo" src="/assets/img/setnetz-logo\.svg\?v=#', $druck['text']) === 1,
+        'CI: Druckkopf mit dem Setnetz-Logo');
+    // Anmeldung und Fehlerseite im Stil der Anmeldung von Rentalmanagement.
+    $ciLogin = aufruf($basis, $leer, 'GET', '/login')['text'];
+    pruefe(str_contains($ciLogin, '<img class="login-logo" src="/assets/img/setnetz-logo.svg?v=') && str_contains($ciLogin, '<h1>Anmelden</h1>')
+        && str_contains($ciLogin, '<footer class="login-fuss">Setnetz GmbH · Network &amp; Power</footer>'), 'CI: Anmeldung mit Logo, „Anmelden“ und Fuß');
+    $ci404 = aufruf($basis, $leer, 'GET', '/gibt-es-nicht')['text'];
+    pruefe(str_contains($ci404, '<meta name="viewport"') && str_contains($ci404, '<img class="login-logo"') && str_contains($ci404, '<h1>Fehler 404</h1>')
+        && str_contains($ci404, 'class="login-fuss"'), 'CI: Fehlerseite im Stil der Anmeldung, mit viewport fürs Telefon');
+
     // Übersicht der Geräteprüfung mit mehr offenen Prüfungen, als sie zeigt: der Link führt auf die Liste
     // nur der offenen (status=offen) – eigener Prüfling mit 16 Prüfungen, danach weg.
     $gpLink = \App\Geraetepruefung\Prueflinge::anlegen(['kennung' => $kennung . '-offen', 'bezeichnung' => 'Prüfling für den Link']);
@@ -416,8 +474,11 @@ try {
     pruefe($r['status'] === 200 && str_contains($r['text'], 'id="rental"') && str_contains($r['text'], 'rm_ab12cd34') && !str_contains($r['text'], substr($rmToken, 12))
         && str_contains($r['text'], $rmAdresse) && phpMeldung($r['text']) === null, 'Karte „Rentalmanagement“ zeigt Adresse und Präfix, nie den Schlüssel');
     pruefe(!str_contains($r['text'], 'onclick=') && !str_contains($r['text'], 'javascript:'), 'Einstellungen ohne Inline-JavaScript');
-    pruefe(preg_match('#<form[^>]*id="rental-pruefen"[^>]*data-laeuft#', $r['text']) === 1 && preg_match('#<form[^>]*id="rental-abgleichen"[^>]*data-laeuft#', $r['text']) === 1,
-        '„Prüfen“ und „Abgleichen“ tragen data-laeuft');
+    // Der Knopf muss im Formular stehen: app.js sperrt bei data-laeuft nur Knöpfe darin (ein Knopf mit form= bliebe beim Doppelklick frei).
+    pruefe(preg_match('#<form[^>]*id="rental-pruefen"[^>]*data-laeuft[^>]*>(?:(?!</form>).)*<button[^>]*type="submit"[^>]*>Prüfen</button>\s*</form>#s', $r['text']) === 1
+        && preg_match('#<form[^>]*id="rental-abgleichen"[^>]*data-laeuft[^>]*>(?:(?!</form>).)*<button[^>]*type="submit"[^>]*>Abgleichen</button>\s*</form>#s', $r['text']) === 1
+        && !str_contains($r['text'], 'form="rental-pruefen"') && !str_contains($r['text'], 'form="rental-abgleichen"'),
+        '„Prüfen“ und „Abgleichen“ tragen data-laeuft, ihr Knopf steht im Formular');
     if (Config::isDemo()) {
         aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/rental/pruefen', ['_token' => $admin['token']]);
         $r = aufruf($basis, $admin['dose'], 'GET', '/system/einstellungen');
@@ -1853,7 +1914,8 @@ try {
             && Database::scalar('SELECT rm_projekt_id FROM berichte WHERE id = ?', [$bId]) === '412', 'nicht geladenes Projekt → Hinweis, Verweis bleibt');
         $b = BerichtService::find($bId);
         $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/speichern', ['version' => $b['version'], 'inhalt' => json_encode($b['inhalt']),
-            'ewx' => 'abcdefgh12345678', '_token' => $admin['token']], $json);
+            // „-“ leerte den Verweis, würde „ewx“ noch als „rm“ gelesen – der Verweis muss bleiben.
+            'ewx' => '-', '_token' => $admin['token']], $json);
         pruefe($r['status'] === 200 && Database::scalar('SELECT ewx_id FROM berichte WHERE id = ?', [$bId]) === ''
             && Database::scalar('SELECT rm_projekt_id FROM berichte WHERE id = ?', [$bId]) === '412', 'das frühere Feld „ewx“ wird nicht mehr gelesen');
     }
@@ -2084,6 +2146,8 @@ try {
         && !str_contains($kundeSeite['text'], 'class="sidebar') && str_contains($kundeSeite['text'], '/assets/js/bericht-kunde.js')
         && str_contains($kundeSeite['text'], 'es wird nicht der prüftechnische Inhalt bestätigt'), 'Kundenseite ohne Navigation, mit Bestätigung und Unterschrift');
     $ohneSkript('/berichte/' . $b3 . '/kunde', $kundeSeite['text']);
+    pruefe(preg_match('#<header class="kunden-kopf">\s*<strong>[^<]+</strong>#', $kundeSeite['text']) === 1 && !str_contains($kundeSeite['text'], 'setnetz-logo')
+        && str_contains($kundeSeite['text'], 'rel="icon" href="/assets/img/favicon.svg'), 'Kundenseite: im Kopf der Firmenname als Text, kein Setnetz-Logo (Favicon der CI)');
     pruefe(str_contains($kundeSeite['text'], 'href="/berichte/' . $b3 . '/pdf"'), 'Kundenseite: „Als PDF ansehen“');
     $r = aufruf($basis, $admin['dose'], 'GET', '/berichte/' . $b3 . '/pdf');
     pruefe($r['status'] === 200 && str_starts_with($r['text'], '%PDF-'), 'Kundenmodus: PDF dieses Berichts offen');

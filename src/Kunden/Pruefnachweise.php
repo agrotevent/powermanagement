@@ -67,7 +67,8 @@ final class Pruefnachweise
     /**
      * Bei einem Nachweis aus der Geräteprüfung stehen diese Angaben im
      * unterschriebenen Prüfbericht – sie bleiben, wie sie übernommen wurden.
-     * Ändern lassen sich nur Location, Vorgang, Mietzeit und Hinweis.
+     * Ändern lassen sich nur Location, Mietzeit und Hinweis (einen Vorgang
+     * nimmt das Formular nicht mehr entgegen).
      */
     public const EINGEFROREN_AUS_BERICHT = ['bezeichnung', 'inventarnummer', 'seriennummer', 'norm', 'ergebnis', 'geprueft_am', 'naechste_pruefung'];
 

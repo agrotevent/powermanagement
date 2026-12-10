@@ -6,6 +6,9 @@
  * unter dem Kopf. Ziele mindestens 48 px hoch, keine Bedienung nur über
  * Hover, Zustände nie nur über Farbe. Kopf, Reiter und Inhalt stehen auf
  * derselben Breite (62rem wie .kunden-inhalt).
+ *
+ * Farben und Schriften (Inter) kommen aus app.css (Setnetz-CI wie
+ * Rentalmanagement); im Kopf steht der Firmenname als Text, kein Logo.
  */
 body.kundenbereich { background: var(--bg); font-size: 15px; --kb-rand: max(1rem, calc((100% - 62rem) / 2 + 1rem)); }
 
@@ -20,7 +23,7 @@ body.kundenbereich { background: var(--bg); font-size: 15px; --kb-rand: max(1rem
     background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .kb-absender { flex: 1; min-width: 0; }
-.kb-absender strong { display: block; font-size: 1rem; overflow-wrap: anywhere; }
+.kb-absender strong { display: block; font-size: 16px; font-weight: 600; color: var(--heading); overflow-wrap: anywhere; }
 .kb-unterzeile { display: block; color: var(--text-muted); font-size: .85rem; overflow-wrap: anywhere; }
 .kb-abmelden { margin: 0; flex: 0 0 auto; }
 .kb-abmelden .btn { min-height: 44px; }
@@ -29,17 +32,20 @@ body.kundenbereich { background: var(--bg); font-size: 15px; --kb-rand: max(1rem
 .kb-nav {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: flex;
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -2px 10px rgba(15, 23, 42, .06);
+    background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -2px 8px rgba(14, 58, 82, .05);
 }
 .kb-nav a {
+    position: relative;
     flex: 1 1 0; min-width: 0; min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    /* Die Schrift wächst mit der Breite: bei 320 px passt auch „Nachweise“ in DejaVu Sans (breiter als Arial). */
+    /* Die Schrift wächst mit der Breite: bei 320 px passt auch „Nachweise“ (Inter, sonst DejaVu Sans – breiter als Arial). */
     gap: .15rem; padding: .3rem .1rem; color: var(--text-muted); font-size: clamp(.62rem, 3.1vw, .72rem); font-weight: 600; text-decoration: none;
 }
 .kb-nav a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Am Telefon das kurze Wort (fünf Ziele nebeneinander), ab 720 px das ganze. */
 .kb-nav .kb-nav-lang { display: none; }
 .kb-nav a[aria-current="page"] { color: var(--primary); }
+/* Wie die Leiste unten in Rentalmanagement: ein Balken oben am aktiven Ziel. */
+.kb-nav a[aria-current="page"]::before { content: ""; position: absolute; top: 0; left: 22%; right: 22%; height: 3px; border-radius: 0 0 3px 3px; background: var(--primary); }
 .kb-nav a[aria-current="page"] .kb-symbol { stroke-width: 2.2; }
 .kb-nav a:focus-visible { outline: 2px solid var(--primary); outline-offset: -4px; border-radius: 8px; }
 .kb-symbol { width: 24px; height: 24px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -63,6 +69,7 @@ body.kundenbereich { background: var(--bg); font-size: 15px; --kb-rand: max(1rem
     }
     .kb-nav a { flex: 0 0 auto; flex-direction: row; gap: .45rem; min-height: 48px; padding: 0 .9rem; font-size: .9rem; border-bottom: 3px solid transparent; }
     .kb-nav a[aria-current="page"] { border-bottom-color: var(--primary); }
+    .kb-nav a[aria-current="page"]::before { display: none; }
     .kb-symbol { width: 20px; height: 20px; }
     .kb-nav .kb-nav-lang { display: inline; }
     .kb-nav .kb-nav-kurz { display: none; }
@@ -93,7 +100,7 @@ body.kundenbereich { background: var(--bg); font-size: 15px; --kb-rand: max(1rem
 a.kb-ort:hover { text-decoration: none; }
 a.kb-ort:hover .kb-ort-name, a.kb-ort:focus-visible .kb-ort-name { text-decoration: underline; }
 .kb-ort-text { flex: 1; min-width: 0; }
-.kb-ort-name { display: block; font-weight: 650; color: var(--primary); overflow-wrap: anywhere; }
+.kb-ort-name { display: block; font-weight: 600; color: var(--primary); overflow-wrap: anywhere; }
 .kb-ort .kb-pfeil { flex: 0 0 auto; color: var(--text-muted); font-size: 1.3rem; }
 .kb-meta { display: block; color: var(--text-muted); font-size: .85rem; overflow-wrap: anywhere; }
 .kb-veranstaltung { display: block; overflow-wrap: anywhere; }
@@ -130,8 +137,8 @@ a.kb-ort:hover .kb-ort-name, a.kb-ort:focus-visible .kb-ort-name { text-decorati
 .kundenbereich .bericht-ansicht .kv dd { overflow-wrap: anywhere; }
 
 /* Prüfnachweise: Frist immer mit Symbol und Wort, Hinweise zur Mietzeit darunter. */
-.kb-geraet { display: block; font-weight: 650; overflow-wrap: anywhere; }
-.kb-frist { display: inline-flex; align-items: center; gap: .3rem; padding: .05rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 650;
+.kb-geraet { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.kb-frist { display: inline-flex; align-items: center; gap: .3rem; padding: .05rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 600;
     border: 1px solid var(--border); color: var(--text-muted); white-space: nowrap; }
 .kb-frist-gueltig { color: var(--success); }
 .kb-frist.kb-frist-gueltig { background: var(--success-light); border-color: transparent; }

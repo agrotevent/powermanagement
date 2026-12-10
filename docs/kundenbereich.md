@@ -349,7 +349,10 @@ sudo -u www-data php /opt/powermanagement/bin/power kunden:nachweise-pruefen    
 
 ## Der Kundenbereich aus Sicht des Kunden
 
-Am Telefon liegt die Navigation als Leiste unten, am Rechner als Reiter oben:
+Am Telefon liegt die Navigation als Leiste unten, am Rechner als Reiter oben.
+Schriften und Farben sind die der Setnetz-CI wie in der Oberfläche des
+Personals; im Kopf steht der Firmenname (`firma.name`) als Text, kein
+Setnetz-Logo:
 
 | Seite | Inhalt |
 |---|---|

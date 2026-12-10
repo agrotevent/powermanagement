@@ -518,8 +518,8 @@ tragen das Einfrieren, die Prüfsumme, das Siegel und das gespeicherte PDF
   Kundengerät, wenn sein Nachweis beim Unterschreiben nicht angelegt werden
   konnte – dann nur für seinen Kunden.
 - Die Angaben aus dem Bericht lassen sich am Nachweis **nicht ändern**, nur
-  Location, Vorgang, Mietzeit und Hinweis. Ein Bericht wird höchstens
-  einmal Nachweis.
+  Location, Mietzeit und Hinweis. Ein Bericht wird höchstens einmal
+  Nachweis.
 - **Korrektur:** Ein noch nicht freigegebener Nachweis der alten Fassung
   wird zurückgezogen; ein freigegebener bleibt (Hinweis beim Unterschreiben
   – bitte zurückziehen, sobald der neue freigegeben ist). Der Nachweis eines

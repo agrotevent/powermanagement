@@ -488,6 +488,20 @@ try {
     pruefe(Rentalmanagement::einstellungenSpeichern($adresse, 'rm_ff00ff00_' . str_repeat('y', 32))['ok'] && Rentalmanagement::merkliste()['projekte'] === 0
         && Settings::get(Rentalmanagement::PRUEFUNG) === null, 'neuer Schlüssel: Merkliste und Prüfung geleert');
     pruefe(Rentalmanagement::einstellungenSpeichern($adresse, $token)['ok'] && Rentalmanagement::abgleichen()['ok'], 'alter Schlüssel, neu abgeglichen');
+    // Neuer Schlüssel mitten im Abgleich (zweiter Reiter): nichts mehr übernommen – nie Einträge zweier Zugänge nebeneinander
+    $beiAnfrage = static function (string $url) use ($adresse, &$beiAnfrage): void {
+        if (str_contains($url, '/projects?')) {
+            $beiAnfrage = null;
+            Rentalmanagement::einstellungenSpeichern($adresse, 'rm_ff00ff00_' . str_repeat('y', 32));
+        }
+    };
+    $n = count($anfragen);
+    $r = Rentalmanagement::abgleichen(true);
+    pruefe(!$r['ok'] && $r['code'] === 'zugang' && Rentalmanagement::merkliste() === ['firmen' => 0, 'projekte' => 0, 'auftraege' => 0]
+        && count($anfragen) === $n + 2 && Settings::get(Rentalmanagement::ABGLEICH_AM) === null && Settings::get(Rentalmanagement::MERKLISTE_FUER) === null,
+        'Schlüssel während des Abgleichs geändert: die Seite danach nicht geschrieben, keine weitere Anfrage, kein Stand');
+    pruefe(Rentalmanagement::einstellungenSpeichern($adresse, $token)['ok'] && Rentalmanagement::abgleichen()['ok']
+        && Rentalmanagement::merkliste() === ['firmen' => 4, 'projekte' => 4, 'auftraege' => 3], 'danach mit dem Zugang von vorn');
     Settings::put(Rentalmanagement::ADRESSE, 'https://fremd.' . $kennung . '.example');
     pruefe(Rentalmanagement::firma('87') === null, 'Merkliste für einen anderen Zugang: keine Firma');
     Settings::put(Rentalmanagement::ADRESSE, $adresse);
@@ -749,6 +763,20 @@ try {
     $anfrage($dose, 'POST', '/system/einstellungen/rental/pruefen', ['_token' => $tok]);
     $s = $anfrage($dose, 'GET', '/system/einstellungen');
     pruefe(str_contains($meldung($s['text']), 'Verbunden mit Rentalmanagement 0.4.143'), 'Prüfen über die Oberfläche: ' . $meldung($s['text']));
+    Settings::vergessen();
+    pruefe((json_decode((string) Settings::get(Rentalmanagement::PRUEFUNG), true)['je_tag_rest'] ?? null) === 9876, 'Kontingent aus der Kopfzeile der Antwort (über den PHP-Server)');
+    // Kopfzeilen der Antwort in Http selbst – mit curl und über Streams; nur die verlangten, Name ohne Groß/Klein
+    $attrappeVorher = Http::$attrappe;
+    Http::$attrappe = null;
+    foreach ([false, true] as $ohne) {
+        Http::$ohneCurl = $ohne;
+        $a = Http::anfrage('GET', $rmAdresse . '/api/open/v1/me', ['kopf' => ['Authorization' => 'Bearer ' . $tokenHttp],
+            'antwortkopf' => ['X-RateLimit-Remaining', 'retry-after'], 'zeit' => 5]);
+        pruefe(($a['status'] ?? 0) === 200 && ($a['kopfzeilen']['x-ratelimit-remaining'] ?? null) === '9876' && !isset($a['kopfzeilen']['retry-after'])
+            && !isset($a['kopfzeilen']['content-type']), 'Http liest nur die verlangten Kopfzeilen der Antwort (' . ($ohne ? 'ohne curl' : 'curl') . ')');
+    }
+    Http::$ohneCurl = false;
+    Http::$attrappe = $attrappeVorher;
     $anfrage($dose, 'POST', '/system/einstellungen/rental/abgleichen', ['_token' => $tok]);
     $s = $anfrage($dose, 'GET', '/system/einstellungen');
     pruefe(str_contains($meldung($s['text']), 'Merkliste abgeglichen: 4 Firmen, 4 Projekte, 3 Aufträge'), 'Abgleichen über die Oberfläche: ' . $meldung($s['text']));

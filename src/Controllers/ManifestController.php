@@ -34,7 +34,7 @@ final class ManifestController extends Controller
 
         $manifest = [
             'name'             => $name,
-            // Unter dem Symbol steht der Kurzname, nicht das Logo-Kürzel.
+            // Unter dem Symbol steht der Kurzname, nicht die Marke der Seitenleiste.
             'short_name'       => Settings::homeName(),
             'description'      => (string) Config::get('app.subtitle', 'Stromverteilung & Energiedaten'),
             'lang'             => 'de',
@@ -46,9 +46,11 @@ final class ManifestController extends Controller
             // Ohne scope landet ein Verweis nach außen im Fenster der
             // Web-App und lässt sich dort nicht mehr verlassen.
             'scope'            => '/',
-            // Der Streifen hinter der Statusleiste – hell wie die Kopfzeile.
-            'theme_color'      => '#ffffff',
-            'background_color' => '#f1f5f9',
+            // Setnetz-CI wie Rentalmanagement: navy wie das Symbol, beim
+            // Start der helle Grund der Seite (die Seite selbst setzt ihre
+            // theme-color hell, partials/webapp-kopf).
+            'theme_color'      => '#0E3A52',
+            'background_color' => '#F5F6F8',
             'icons'            => [
                 [
                     'src'     => '/assets/img/icon-192.png',
@@ -64,11 +66,19 @@ final class ManifestController extends Controller
                 ],
                 [
                     // „maskable" erlaubt Android, das Symbol in seine eigene
-                    // Form zu schneiden, ohne dass das M angeschnitten wird.
+                    // Form zu schneiden: die navy Fläche reicht bis an den
+                    // Rand, das „S“ steht in der sicheren Mitte.
                     'src'     => '/assets/img/icon-512.png',
                     'sizes'   => '512x512',
                     'type'    => 'image/png',
                     'purpose' => 'maskable',
+                ],
+                [
+                    // Dasselbe „S“ als Vektor (das Favicon) – wie Rentalmanagement.
+                    'src'     => '/assets/img/favicon.svg',
+                    'sizes'   => 'any',
+                    'type'    => 'image/svg+xml',
+                    'purpose' => 'any',
                 ],
             ],
         ];
