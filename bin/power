@@ -1447,6 +1447,10 @@ switch ($befehl) {
                 $aus('Rentalmanagement: ' . $erg['message']);
             } catch (\Throwable $e) {
                 $aus('Rentalmanagement: Abgleich nicht möglich (' . get_class($e) . ').');
+            } finally {
+                // abgleichen() meldet sich beim Update an (es schreibt); die Grundrisse
+                // danach lesen die Datenbank nur – darauf soll ein Update nicht warten.
+                \App\Services\UpdateService::anfrageAbmelden();
             }
         }
         // Grundrisse: Liegengebliebenes weg (Zwischendateien abgebrochener

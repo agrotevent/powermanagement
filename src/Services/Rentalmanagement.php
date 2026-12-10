@@ -447,8 +447,12 @@ final class Rentalmanagement
      * Nur einer zur Zeit (Sperre ohne Warten). Vor jedem Schreiben die
      * Schreibsperre eines Updates: ist sie gesetzt, hört er auf („wartung“) –
      * was bis dahin stand, ist vollständig, der Stand der Liste bleibt der
-     * alte, das nächste Mal geht es von dort weiter. $frist (Sekunden): so
-     * lange höchstens (eine Suche wartet nicht ewig auf den ersten Abgleich).
+     * alte, das nächste Mal geht es von dort weiter. Ebenso, wenn jemand
+     * währenddessen Adresse oder Schlüssel ändert (einstellungenSpeichern()
+     * leert die Merkliste): geprüft wird in derselben Transaktion wie das
+     * Schreiben, damit nie Einträge zweier Instanzen nebeneinander stehen.
+     * $frist (Sekunden): so lange höchstens (eine Suche wartet nicht ewig auf
+     * den ersten Abgleich).
      *
      * @return array{ok:bool,message:string,code?:string,zahlen?:array{firmen:int,projekte:int,auftraege:int},geaendert?:int}
      */
@@ -475,6 +479,12 @@ final class Rentalmanagement
             $seit = is_array($seit) ? $seit : [];
             $vollAm = Zeit::ts(Settings::get(self::VOLL_AM));
             $alleVoll = $voll || $vollAm === null || $vollAm < time() - self::VOLL_ALTER;
+            // Noch derselbe Zugang wie beim Start? Frisch gelesen – in einer
+            // Transaktion (unter SQLite BEGIN IMMEDIATE) der festgeschriebene Stand.
+            $gleicherZugang = static function () use ($fuer): bool {
+                Settings::vergessen();
+                return self::fuer() === $fuer;
+            };
             $geaendert = 0;
             $uebergangen = 0;
             $warVoll = true;
@@ -494,6 +504,9 @@ final class Rentalmanagement
                     if ($bis !== null && self::jetzt() > $bis) {
                         return ['ok' => false, 'code' => 'frist', 'message' => 'Der Abgleich der Merkliste braucht länger, als hier Zeit ist – er geht beim '
                             . 'nächsten Mal weiter (oder in den Systemeinstellungen „Abgleichen“).'];
+                    }
+                    if (!$gleicherZugang()) {
+                        return self::zugangGeaendert();
                     }
                     try {
                         $antwort = self::holen($liste, $parameter + ($cursor !== null ? ['cursor' => $cursor] : []));
@@ -521,7 +534,11 @@ final class Rentalmanagement
                     if (UpdateService::wartungAktiv()) {
                         return self::wartung();
                     }
-                    $geaendert += Database::transaktion(static fn (): int => self::einfuegen($tabelle, $zeilen));
+                    $neu = Database::transaktion(static fn (): ?int => $gleicherZugang() ? self::einfuegen($tabelle, $zeilen) : null);
+                    if ($neu === null) {
+                        return self::zugangGeaendert();
+                    }
+                    $geaendert += $neu;
                     if ($weiter === null) {
                         break;
                     }
@@ -530,15 +547,33 @@ final class Rentalmanagement
                 if (UpdateService::wartungAktiv()) {
                     return self::wartung();
                 }
-                if ($vollListe) {
-                    self::wegraeumen($tabelle, $gesehen);
-                }
                 $seit[$liste] = gmdate('Y-m-d\TH:i:s\Z', $beginn - self::SICHERHEIT);
-                Settings::put(self::ABGLEICH_SEIT, (string) json_encode($seit));
+                $fertig = Database::transaktion(static function () use ($gleicherZugang, $vollListe, $tabelle, $gesehen, $seit): bool {
+                    if (!$gleicherZugang()) {
+                        return false;
+                    }
+                    if ($vollListe) {
+                        self::wegraeumen($tabelle, $gesehen);
+                    }
+                    Settings::put(self::ABGLEICH_SEIT, (string) json_encode($seit));
+                    return true;
+                });
+                if (!$fertig) {
+                    return self::zugangGeaendert();
+                }
             }
-            Settings::put(self::ABGLEICH_AM, gmdate('c'));
-            if ($warVoll) {
-                Settings::put(self::VOLL_AM, gmdate('c'));
+            $fertig = Database::transaktion(static function () use ($gleicherZugang, $warVoll): bool {
+                if (!$gleicherZugang()) {
+                    return false;
+                }
+                Settings::put(self::ABGLEICH_AM, gmdate('c'));
+                if ($warVoll) {
+                    Settings::put(self::VOLL_AM, gmdate('c'));
+                }
+                return true;
+            });
+            if (!$fertig) {
+                return self::zugangGeaendert();
             }
             $zahlen = self::merkliste();
             return ['ok' => true, 'zahlen' => $zahlen, 'geaendert' => $geaendert, 'message' => 'Merkliste abgeglichen: '
@@ -1035,6 +1070,13 @@ final class Rentalmanagement
     }
 
     /** @return array{ok:false,code:string,message:string} */
+    /** @return array{ok:false,code:string,message:string} */
+    private static function zugangGeaendert(): array
+    {
+        return ['ok' => false, 'code' => 'zugang', 'message' => 'Adresse oder Schlüssel von Rentalmanagement wurden während des Abgleichs '
+            . 'geändert – nichts mehr übernommen. Der nächste Abgleich beginnt mit dem neuen Zugang von vorn.'];
+    }
+
     private static function wartung(): array
     {
         return ['ok' => false, 'code' => 'wartung', 'message' => 'Gerade läuft ein Update – die Merkliste ist nicht (weiter) abgeglichen. In etwa einer Minute noch einmal.'];
@@ -1144,7 +1186,7 @@ final class Rentalmanagement
             'me' => ['name' => 'PowerManagement', 'prefix' => 'de000042', 'technical' => true,
                 'scopes' => ['firms:contacts', 'firms:read', 'projects:read', 'quotes:read'],
                 'effective_scopes' => ['firms:contacts', 'firms:read', 'projects:read', 'quotes:read'],
-                'field_rights' => [], 'limits' => ['per_second' => 5, 'per_day' => 10000], 'expires_at' => null, 'api_version' => '1', 'app_version' => 'Demo'],
+                'field_rights' => ['personal.sehen'], 'limits' => ['per_second' => 5, 'per_day' => 10000], 'expires_at' => null, 'api_version' => '1', 'app_version' => 'Demo'],
             'firms' => [
                 ['id' => 87, 'number' => 'KO-1004', 'kind' => 'company', 'name' => 'Muster Events GmbH & Co. KG', 'company_name' => 'Muster Events GmbH & Co. KG',
                     'customer' => true, 'supplier' => false, 'vat_id' => null, 'language' => 'de',

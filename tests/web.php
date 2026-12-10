@@ -416,8 +416,11 @@ try {
     pruefe($r['status'] === 200 && str_contains($r['text'], 'id="rental"') && str_contains($r['text'], 'rm_ab12cd34') && !str_contains($r['text'], substr($rmToken, 12))
         && str_contains($r['text'], $rmAdresse) && phpMeldung($r['text']) === null, 'Karte „Rentalmanagement“ zeigt Adresse und Präfix, nie den Schlüssel');
     pruefe(!str_contains($r['text'], 'onclick=') && !str_contains($r['text'], 'javascript:'), 'Einstellungen ohne Inline-JavaScript');
-    pruefe(preg_match('#<form[^>]*id="rental-pruefen"[^>]*data-laeuft#', $r['text']) === 1 && preg_match('#<form[^>]*id="rental-abgleichen"[^>]*data-laeuft#', $r['text']) === 1,
-        '„Prüfen“ und „Abgleichen“ tragen data-laeuft');
+    // Der Knopf muss im Formular stehen: app.js sperrt bei data-laeuft nur Knöpfe darin (ein Knopf mit form= bliebe beim Doppelklick frei).
+    pruefe(preg_match('#<form[^>]*id="rental-pruefen"[^>]*data-laeuft[^>]*>(?:(?!</form>).)*<button[^>]*type="submit"[^>]*>Prüfen</button>\s*</form>#s', $r['text']) === 1
+        && preg_match('#<form[^>]*id="rental-abgleichen"[^>]*data-laeuft[^>]*>(?:(?!</form>).)*<button[^>]*type="submit"[^>]*>Abgleichen</button>\s*</form>#s', $r['text']) === 1
+        && !str_contains($r['text'], 'form="rental-pruefen"') && !str_contains($r['text'], 'form="rental-abgleichen"'),
+        '„Prüfen“ und „Abgleichen“ tragen data-laeuft, ihr Knopf steht im Formular');
     if (Config::isDemo()) {
         aufruf($basis, $admin['dose'], 'POST', '/system/einstellungen/rental/pruefen', ['_token' => $admin['token']]);
         $r = aufruf($basis, $admin['dose'], 'GET', '/system/einstellungen');
@@ -1853,7 +1856,8 @@ try {
             && Database::scalar('SELECT rm_projekt_id FROM berichte WHERE id = ?', [$bId]) === '412', 'nicht geladenes Projekt → Hinweis, Verweis bleibt');
         $b = BerichtService::find($bId);
         $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $bId . '/speichern', ['version' => $b['version'], 'inhalt' => json_encode($b['inhalt']),
-            'ewx' => 'abcdefgh12345678', '_token' => $admin['token']], $json);
+            // „-“ leerte den Verweis, würde „ewx“ noch als „rm“ gelesen – der Verweis muss bleiben.
+            'ewx' => '-', '_token' => $admin['token']], $json);
         pruefe($r['status'] === 200 && Database::scalar('SELECT ewx_id FROM berichte WHERE id = ?', [$bId]) === ''
             && Database::scalar('SELECT rm_projekt_id FROM berichte WHERE id = ?', [$bId]) === '412', 'das frühere Feld „ewx“ wird nicht mehr gelesen');
     }

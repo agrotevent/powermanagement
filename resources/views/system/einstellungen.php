@@ -194,7 +194,7 @@ $zahl = static fn (int $n): string => number_format($n, 0, ',', '.');
 ?>
 <div class="card mt" id="rental">
     <div class="card-head"><h2>Rentalmanagement</h2><span class="hint">Projekte, Firmen und Aufträge für Übergabeberichte und Kunden – nur lesend</span></div>
-    <form method="post" action="/system/einstellungen/rental">
+    <form method="post" action="/system/einstellungen/rental" id="rental-einstellungen">
         <?= Csrf::field() ?>
         <div class="card-body grid grid-2">
             <div>
@@ -248,16 +248,16 @@ $zahl = static fn (int $n): string => number_format($n, 0, ',', '.');
                 </ol>
             </details>
         </div>
-        <div class="card-footer btn-row">
-            <button class="btn btn-primary" type="submit">Speichern</button>
-            <button class="btn" type="submit" form="rental-pruefen">Prüfen</button>
-            <button class="btn" type="submit" form="rental-abgleichen">Abgleichen</button>
-        </div>
     </form>
-    <form method="post" action="/system/einstellungen/rental/pruefen" id="rental-pruefen" data-laeuft="prüft …"
-          data-laeuft-hinweis="Fragt Rentalmanagement – das dauert höchstens eine Viertelminute."><?= Csrf::field() ?></form>
-    <form method="post" action="/system/einstellungen/rental/abgleichen" id="rental-abgleichen" data-laeuft="gleicht ab …"
-          data-laeuft-hinweis="Liest Firmen, Projekte und Aufträge aus Rentalmanagement – beim ersten Mal alles, das kann eine Weile dauern."><?= Csrf::field() ?></form>
+    <?php /* „Prüfen“ und „Abgleichen“ stehen in ihrem eigenen Formular – app.js sperrt bei
+             data-laeuft nur Knöpfe im Formular (ein Knopf mit form= bliebe frei). */ ?>
+    <div class="card-footer btn-row">
+        <button class="btn btn-primary" type="submit" form="rental-einstellungen">Speichern</button>
+        <form class="inline-form" method="post" action="/system/einstellungen/rental/pruefen" id="rental-pruefen" data-laeuft="prüft …"
+              data-laeuft-hinweis="Fragt Rentalmanagement – das dauert höchstens eine Viertelminute."><?= Csrf::field() ?><button class="btn" type="submit">Prüfen</button></form>
+        <form class="inline-form" method="post" action="/system/einstellungen/rental/abgleichen" id="rental-abgleichen" data-laeuft="gleicht ab …"
+              data-laeuft-hinweis="Liest Firmen, Projekte und Aufträge aus Rentalmanagement – beim ersten Mal alles, das kann eine Weile dauern."><?= Csrf::field() ?><button class="btn" type="submit">Abgleichen</button></form>
+    </div>
 </div>
 <?php
 $kb = $kundenbereich;
