@@ -179,6 +179,24 @@ try {
     pruefe(strlen(Crypto::ableiten('bericht-siegel-1')) === 32 && Crypto::ableiten('bericht-siegel-1') === Crypto::ableiten('bericht-siegel-1')
         && Crypto::ableiten('bericht-siegel-1') !== Crypto::ableiten('anderer-zweck'), 'Crypto::ableiten: 32 Byte, fest je Zweck, verschieden je Zweck');
 
+    // ================================================== Festwerte: Kette und PDF-Siegel bleiben, wie sie sind
+    // Jede eingefrorene Unterschrift und jedes gespeicherte PDF wird mit genau dieser Rechnung geprüft –
+    // ändert sie sich, ist jeder alte Bericht ein Befund.
+    $ketteFn = new ReflectionMethod(BerichtService::class, 'kette');
+    $festeZeile = ['rolle' => 'pruefer', 'art' => 'gezeichnet', 'bericht_id' => '42', 'inhalt_hash' => hash('sha256', 'inhalt'), 'vorher_hash' => null,
+        'striche_hash' => hash('sha256', 'striche'), 'name' => 'Tom Technik', 'funktion' => 'Elektrofachkraft', 'ort' => 'Musterstadt',
+        'angaben' => '{"bestaetigungen":["erhalten"],"vorbehalte":""}', 'unterschrieben_am' => '2026-08-14T10:02:00+00:00', 'user_id' => '3'];
+    gleich($ketteFn->invoke(null, $festeZeile, 'UB-2026-0042', 1), 'c46fa7db363385d9a3aa271000f1fcab2e05de8c24f7ee20d86197409e1cbafc', 'Festwert: Kette einer festen Unterschriftszeile (Tag PM-UB-1)');
+    gleich($ketteFn->invoke(null, ['rolle' => 'kunde', 'vorher_hash' => hash('sha256', 'vorher'), 'angaben' => null, 'user_id' => null] + $festeZeile, 'UB-2026-0042-K1', 2),
+        'f7b138728f171275ad6108854f503ac5fb2d3a30ae3466b5405bb247f0dd0b4d', 'Festwert: Kette einer Kundenzeile mit Vorgänger, ohne Angaben und Konto');
+    $siegelFn = new ReflectionMethod(BerichtService::class, 'pdfSiegel');
+    gleich($siegelFn->invoke(null, 42, 'UB-2026-0042', 1, hash('sha256', 'kette'), hash('sha256', 'pdf'), 'pm-pdf-2'),
+        hash_hmac('sha256', implode("\n", ['PM-UB-PDF-1', '42', 'UB-2026-0042', '1', hash('sha256', 'kette'), hash('sha256', 'pdf'), 'pm-pdf-2']), Crypto::ableiten('bericht-siegel-1')),
+        'Festwert: PDF-Siegel (Tag PM-UB-PDF-1, Schlüssel bericht-siegel-1)');
+    gleich($siegelFn->invoke(null, 42, 'UB-2026-0042', 1, '', hash('sha256', 'pdf'), 'pm-pdf-2'),
+        hash_hmac('sha256', implode("\n", ['PM-UB-PDF-1', '42', 'UB-2026-0042', '1', '-', hash('sha256', 'pdf'), 'pm-pdf-2']), Crypto::ableiten('bericht-siegel-1')),
+        'Festwert: PDF-Siegel ohne Kundenkette mit „-“');
+
     // ================================================== Überstromschutz in der Kette
     $schutz = SchutzService::nachId($vt);
     $abgangX1 = (int) Database::scalar("SELECT schutzorgan_id FROM anschluesse WHERE objekt_id = ? AND bezeichnung = 'X1'", [$vt]);
@@ -1503,9 +1521,14 @@ try {
     // Ganze Nummer: Fassung 1 (ersetzt) und die Korrektur K1.
     Database::update('berichte', $u1, ['aufbewahren_bis' => '2000-12-31']);
     Database::update('berichte', $k1, ['aufbewahren_bis' => '2000-12-31']);
-    $meldungen = implode(' ', BerichtService::wartungHinweise());
+    $zeilenWartung = BerichtService::wartungHinweise();
+    $meldungen = implode(' ', $zeilenWartung);
     pruefe(preg_match('/\d+ Übergabeberichte? über der Aufbewahrungsfrist \(bin\/power berichte:aufbewahrung\)/u', $meldungen) === 1
         && preg_match('/\d+ Entw(urf|ürfe) eines Übergabeberichts seit 180 Tagen unverändert/u', $meldungen) === 1, 'Wartung meldet fällige Berichte und liegende Entwürfe: ' . $meldungen);
+    // Wörtlich wie bisher – Betreiber und Überwachung lesen diese Zeilen.
+    pruefe(count(preg_grep('/^\d+ (Übergabebericht|Übergabeberichte) über der Aufbewahrungsfrist \(bin\/power berichte:aufbewahrung\)\.$/u', $zeilenWartung)) === 1
+        && count(preg_grep('/^\d+ (Entwurf|Entwürfe) eines Übergabeberichts seit 180 Tagen unverändert\.$/u', $zeilenWartung)) === 1,
+        'Wartungstext der Übergabeberichte wörtlich unverändert');
     pruefe(BerichtService::find($u1) !== null && BerichtService::find($entwurfAlt) !== null, 'Wartung löscht keine Berichte');
     [$code, $aus] = $cli('berichte:aufbewahrung');
     pruefe($code === 0 && str_contains($aus, $nummer1) && str_contains($aus, '--ausfuehren') && BerichtService::find($u1) !== null && $ohneKundendaten($aus),

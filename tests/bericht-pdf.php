@@ -306,6 +306,34 @@ try {
         gleich($rc, 0, 'qpdf --check');
     }
 
+    // ================================================== Festwert: die Bytes alter Berichte bleiben
+    // Dasselbe Muster mit festen Grenzwerten (unabhängig von den Einstellungen der Installation),
+    // gehasht mit entpackten Strömen: gzcompress hängt an der zlib-Fassung (zlib, zlib-ng), der
+    // Inhalt der Seiten nicht. Ändert sich dieser Wert, ändert sich das PDF jedes alten
+    // Übergabeberichts – dann BerichtPdf::ERZEUGER hochzählen und den Wert hier neu festhalten.
+    $entpackt = static function (string $pdf): string {
+        $aus = '';
+        $pos = 0;
+        while (preg_match('/\/Length (\d+) >>\nstream\n/', $pdf, $m, PREG_OFFSET_CAPTURE, $pos) === 1) {
+            $start = $m[0][1] + strlen($m[0][0]);
+            $daten = substr($pdf, $start, (int) $m[1][0]);
+            $roh = @gzuncompress($daten);
+            $aus .= substr($pdf, $pos, $m[0][1] - $pos) . "/Length - >>\nstream\n" . (is_string($roh) ? $roh : $daten);
+            $pos = $start + (int) $m[1][0];
+        }
+        $aus .= substr($pdf, $pos);
+        // Die Versätze der Querverweise hängen an den gepackten Längen.
+        return (string) preg_replace(['/^\d{10} 00000 n $/m', '/startxref\n\d+/'], ['- n', "startxref\n-"], $aus);
+    };
+    gleich(BerichtPdf::ERZEUGER, 'pm-pdf-2', 'Erzeuger der Übergabeberichte unverändert');
+    $festeGrenzwerte = ['version' => '2', 'u0' => '230', 'ul' => '50', 'zs_faktor' => '1.0', 'k' => ['B' => '5', 'C' => '10', 'D' => '20', 'K' => '14', 'Z' => '3'],
+        'riso' => ['250' => '1.0', '500' => '1.0', '1000' => '1.0'], 'rcd' => ['i_min' => '0.5', 'i_max' => '1.0', 'ta_max' => '300', 'ta_s_min' => '130', 'ta_s_max' => '500'],
+        'rpe_hinweis' => '1.0', 'erde_generator' => '50', 'u_toleranz' => '0.1',
+        'quelle' => 'DIN VDE 0100-600:2017-06 Tab. 6.1; DIN VDE 0100-410:2018-10; DIN VDE 0100-711:2020-06; DGUV I 203-032'];
+    [$fest, $festU] = $muster(80, ['grenzwerte' => $festeGrenzwerte]);
+    $festPdf = BerichtPdf::erzeugen($fest, $festU, false);
+    gleich(hash('sha256', $entpackt($festPdf)), '3f1da149bc004a9cc404fd54703467c18bb8037e25ff4f269abf956b1b4fc298', 'Festwert: PDF des Musters (80 Kreise, Ströme entpackt) wie vor den Inbetriebnahmeprotokollen');
+
     // ================================================== Vorschau, ohne Kunde, Korrektur
     $vorschau = $bericht;
     $vorschau['status'] = 'geprueft';
