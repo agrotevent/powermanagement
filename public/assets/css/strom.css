@@ -461,6 +461,9 @@ tr.abweichung-zeile td { background: var(--warning-light); }
     tr.live-zeile.stufe-warn { border-left-color: var(--stufe-warn); }
     tr.live-zeile.stufe-bad { border-left-color: var(--stufe-bad); }
     .tabs { overflow-x: auto; white-space: nowrap; }
+    /* Mit overflow schneidet .tabs an der Innenkante ab – der Strich des
+       aktiven Reiters (margin-bottom: -1px) bliebe nur halb zu sehen. */
+    .tabs .tab { margin-bottom: 0; }
     .karte-werkzeuge { width: 100%; }
     .karte-werkzeuge .btn { flex: 1 1 auto; }
     .live-raster { grid-template-columns: 1fr; }

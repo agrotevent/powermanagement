@@ -872,6 +872,15 @@ body.plan-vollbild-an { overflow: hidden; }
     .kv dt { margin-top: .35rem; }
 }
 
+/* Schmale Telefone: der Seitentitel geht dem Logo vor (das Logo steht
+   weiter in der Seitenleiste hinter dem Menüknopf). */
+@media (max-width: 380px) {
+    .topbar-logo { display: none; }
+}
+@media (max-width: 420px) {
+    .topbar:has(.auswertung-zeichen, .update-zeichen) .topbar-logo { display: none; }
+}
+
 /* Drucken: Navigation und Bedienelemente weglassen */
 @media print {
     .sidebar, .topbar, .btn, .nav-toggle, form { display: none !important; }
