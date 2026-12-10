@@ -35,6 +35,12 @@ use App\Support\Zeit;
  * Die Ereignisse (bericht_ereignisse) sind der Lebenslauf eines Berichts,
  * ohne Kundendaten und ohne IP. Anders als das Audit-Log räumt die Wartung
  * sie nicht auf; sie gehen erst mit dem Bericht.
+ *
+ * Inbetriebnahmeprotokolle „Stromerzeuger“ (art = 'inbetriebnahme') gehen
+ * denselben Lebenslauf mit denselben Unterschriften, Ketten und Siegeln.
+ * Ihr Fachliches (Schema, Grenzwerte, Abschluss, feste Kopien, PDF) steht
+ * in App\Berichte\Inbetriebnahme* – die Weichen dafür und alle Schreibwege
+ * (auch Generatoren hinzufügen und entfernen) stehen hier.
  */
 final class BerichtService
 {
@@ -123,6 +129,21 @@ final class BerichtService
     public static function istInbetriebnahme(array $b): bool
     {
         return self::art($b) === 'inbetriebnahme';
+    }
+
+    /** Der Inhalt mit allen Schlüsseln seines Schemas – je nach Art (Anzeige, Kundenbereich, PDF). */
+    public static function vollstaendig(array $b): array
+    {
+        return self::istInbetriebnahme($b) ? InbetriebnahmeSchema::vollstaendig((array) $b['inhalt']) : BerichtSchema::vollstaendig((array) $b['inhalt']);
+    }
+
+    /** Die Bewertung eines Inhalts – je nach Art; ein eingefrorener Inhalt bringt seine mit. */
+    public static function bewertung(array $b, array $inhalt): array
+    {
+        if (is_array($inhalt['bewertung'] ?? null)) {
+            return $inhalt['bewertung'];
+        }
+        return self::istInbetriebnahme($b) ? InbetriebnahmeGrenzwerte::alle($inhalt) : Grenzwerte::alle($inhalt);
     }
 
     /**
@@ -375,6 +396,216 @@ final class BerichtService
         return ['ok' => true, 'message' => 'Entwurf #' . $id . ' angelegt.', 'id' => $id];
     }
 
+    // ------------------------------------------------------------ Inbetriebnahmeprotokoll: Generatoren
+
+    /**
+     * Ein Inbetriebnahmeprotokoll anlegen – mit den gewählten Generatoren
+     * (Anlagen dieses Standorts, Inventarstücke, „von Hand“), jede ID einzeln
+     * geprüft (InbetriebnahmeVorbelegung::auswahl). Ohne Standort nur
+     * Inventar und „von Hand“; sehen darf es dann nur, wer es anlegt (oder
+     * alle Standorte sieht). Protokoll und bericht_aggregate in einer
+     * Transaktion. Wartet auf nichts außerhalb – die Schreibsperre eines
+     * Updates prüft der Router vor jedem POST (UpdateService::wartungsSperre).
+     *
+     * @param list<mixed> $objekte
+     * @param list<mixed> $inventar
+     * @return array{ok:bool,message:string,status:int,id?:int,z?:string,hinweise?:list<string>}
+     */
+    public static function inbetriebnahmeAnlegen(?int $siteId, ?int $aufbauId, array $objekte, array $inventar, int $vonHand): array
+    {
+        if (!Auth::can('berichte.manage')) {
+            return ['ok' => false, 'status' => 403, 'message' => 'Für Inbetriebnahmeprotokolle fehlt das Recht „ausfüllen“.'];
+        }
+        $aufbau = null;
+        if ($aufbauId !== null) {
+            $aufbau = AufbauService::find($aufbauId);
+            if ($aufbau === null) {
+                return ['ok' => false, 'status' => 404, 'message' => 'Diesen Aufbau gibt es nicht.'];
+            }
+            if ($siteId === null) {
+                $siteId = (int) $aufbau['site_id'];
+            } elseif ((int) $aufbau['site_id'] !== $siteId) {
+                return ['ok' => false, 'status' => 403, 'message' => 'Der Aufbau gehört zu einem anderen Standort.'];
+            }
+        }
+        $site = null;
+        if ($siteId !== null) {
+            $site = SiteService::find($siteId);
+            if ($site === null) {
+                return ['ok' => false, 'status' => 404, 'message' => 'Diesen Standort gibt es nicht.'];
+            }
+            if (!Zugriff::darfStandortAendern($siteId)) {
+                return ['ok' => false, 'status' => 403, 'message' => 'Für diesen Standort fehlt eine Freigabe mit „bearbeiten“.'];
+            }
+        }
+        $auswahl = InbetriebnahmeVorbelegung::auswahl($siteId, $objekte, $inventar, $vonHand);
+        if (!$auswahl['ok']) {
+            return ['ok' => false, 'status' => (int) $auswahl['status'], 'message' => (string) $auswahl['message']];
+        }
+        $inhalt = array_replace(InbetriebnahmeSchema::leer(), InbetriebnahmeVorbelegung::kopf($site, $aufbau));
+        $inhalt['aggregate'] = $auswahl['aggregate'];
+        $felder = InbetriebnahmeSchema::listenfelder($inhalt);
+        if ($site !== null) {
+            $felder['standort_name'] = mb_substr((string) $site['name'], 0, 190);
+        }
+        $id = self::transaktion(static function () use ($inhalt, $felder, $siteId, $aufbauId): int {
+            $jetzt = gmdate('c');
+            $id = Database::insert('berichte', $felder + [
+                'art'          => 'inbetriebnahme',
+                'status'       => 'entwurf',
+                'version'      => 1,
+                'fassung'      => 1,
+                'site_id'      => $siteId,
+                'aufbau_id'    => $aufbauId,
+                'inhalt'       => Kanon::json($inhalt),
+                'erstellt_von' => (int) Auth::id(),
+                'geaendert_von' => Auth::id(),
+                'created_at'   => $jetzt,
+                'updated_at'   => $jetzt,
+            ]);
+            self::aggregateEintragen($id, $inhalt['aggregate']);
+            self::ereignis($id, 'angelegt', ['art' => 'inbetriebnahme', 'aggregate' => count($inhalt['aggregate']), 'aufbau' => $aufbauId !== null]);
+            return $id;
+        });
+        Audit::log('bericht.create', 'bericht', (string) $id, ['site' => $siteId, 'aufbau' => $aufbauId, 'art' => 'inbetriebnahme']);
+        return ['ok' => true, 'status' => 200, 'id' => $id, 'z' => (string) $inhalt['aggregate'][0]['z'], 'hinweise' => $auswahl['hinweise'],
+            'message' => 'Inbetriebnahmeprotokoll #' . $id . ' angelegt (' . count($inhalt['aggregate']) . (count($inhalt['aggregate']) === 1 ? ' Generator' : ' Generatoren') . ').'];
+    }
+
+    /**
+     * Generatoren zu einem Entwurf hinzufügen: Zugang (bearbeiten), Art,
+     * Stand (version), dann die Auswahl gegen die vorhandenen Aggregate. In
+     * einer Transaktion: Inhalt mit denselben Schutzbedingungen wie das
+     * Speichern, dazu bericht_aggregate (UNIQUE fängt einen Doppelklick).
+     * Wartet auf nichts außerhalb – die Schreibsperre prüft der Router.
+     *
+     * @param list<mixed> $objekte
+     * @param list<mixed> $inventar
+     * @return array{ok:bool,message:string,status:int,version?:int,z?:string,hinweise?:list<string>,konflikt?:bool}
+     */
+    public static function aggregateHinzufuegen(int $id, int $version, array $objekte, array $inventar, int $vonHand): array
+    {
+        $b = self::find($id);
+        if (($fehler = self::zugang($b, 'bearbeiten')) !== null) {
+            return $fehler;
+        }
+        if (!self::istInbetriebnahme($b)) {
+            return self::nichtDa();
+        }
+        if ($version !== (int) $b['version']) {
+            return self::konflikt($b);
+        }
+        $inhalt = InbetriebnahmeSchema::vollstaendig($b['inhalt']);
+        $vorhanden = Database::select('SELECT objekt_id, inventar_id FROM bericht_aggregate WHERE bericht_id = ?', [$id]);
+        $auswahl = InbetriebnahmeVorbelegung::auswahl($b['site_id'], $objekte, $inventar, $vonHand, [
+            'objekte'  => array_map('intval', array_filter(array_column($vorhanden, 'objekt_id'), static fn ($v): bool => $v !== null)),
+            'inventar' => array_map('intval', array_filter(array_column($vorhanden, 'inventar_id'), static fn ($v): bool => $v !== null)),
+            'anzahl'   => count($inhalt['aggregate']),
+        ]);
+        if (!$auswahl['ok']) {
+            return ['ok' => false, 'status' => (int) $auswahl['status'], 'message' => (string) $auswahl['message']];
+        }
+        $neu = $auswahl['aggregate'];
+        $inhalt = $b['inhalt'];
+        $inhalt['aggregate'] = array_merge(is_array($inhalt['aggregate'] ?? null) ? array_values($inhalt['aggregate']) : [], $neu);
+        $felder = self::ibListenfelder($inhalt, $b);
+        try {
+            $ok = self::transaktion(static function () use ($id, $version, $inhalt, $felder, $neu): bool {
+                if (!self::entwurfAendern($id, $version, $felder + ['inhalt' => Kanon::json($inhalt), 'geaendert_von' => Auth::id(), 'updated_at' => gmdate('c')])) {
+                    return false;
+                }
+                self::aggregateEintragen($id, $neu);
+                foreach ($neu as $a) {
+                    self::ereignis($id, 'aggregat_hinzugefuegt', ['z' => (string) $a['z'], 'quelle' => (string) $a['quelle']]);
+                }
+                return true;
+            });
+        } catch (\PDOException $e) {
+            if (!self::eindeutigVerletzt($e)) {
+                throw $e;
+            }
+            $ok = false;
+        }
+        if (!$ok) {
+            return self::konflikt(self::find($id) ?? $b);
+        }
+        return ['ok' => true, 'status' => 200, 'version' => $version + 1, 'z' => (string) $neu[0]['z'], 'hinweise' => $auswahl['hinweise'],
+            'message' => count($neu) === 1 ? 'Generator hinzugefügt.' : count($neu) . ' Generatoren hinzugefügt.'];
+    }
+
+    /**
+     * Einen Generator aus einem Entwurf entfernen – nur hier, nie im
+     * Autosave. Mängel mit Bezug darauf verlieren den Bezug; die Zeile in
+     * bericht_aggregate geht in derselben Transaktion. Wartet auf nichts
+     * außerhalb – die Schreibsperre prüft der Router.
+     *
+     * @return array{ok:bool,message:string,status:int,version?:int,konflikt?:bool}
+     */
+    public static function aggregatEntfernen(int $id, int $version, string $z): array
+    {
+        $b = self::find($id);
+        if (($fehler = self::zugang($b, 'bearbeiten')) !== null) {
+            return $fehler;
+        }
+        if (!self::istInbetriebnahme($b)) {
+            return self::nichtDa();
+        }
+        if ($version !== (int) $b['version']) {
+            return self::konflikt($b);
+        }
+        $inhalt = $b['inhalt'];
+        $aggregate = is_array($inhalt['aggregate'] ?? null) ? array_values($inhalt['aggregate']) : [];
+        $rest = array_values(array_filter($aggregate, static fn ($a): bool => !is_array($a) || (string) ($a['z'] ?? '') !== $z));
+        if ($z === '' || count($rest) === count($aggregate)) {
+            return ['ok' => false, 'status' => 404, 'message' => 'Diesen Generator gibt es im Protokoll nicht.'];
+        }
+        $inhalt['aggregate'] = $rest;
+        foreach (is_array($inhalt['maengel'] ?? null) ? array_keys($inhalt['maengel']) : [] as $k) {
+            if (is_array($inhalt['maengel'][$k]) && (string) ($inhalt['maengel'][$k]['aggregat'] ?? '') === $z) {
+                $inhalt['maengel'][$k]['aggregat'] = '';
+            }
+        }
+        $felder = self::ibListenfelder($inhalt, $b);
+        $ok = self::transaktion(static function () use ($id, $version, $inhalt, $felder, $z): bool {
+            if (!self::entwurfAendern($id, $version, $felder + ['inhalt' => Kanon::json($inhalt), 'geaendert_von' => Auth::id(), 'updated_at' => gmdate('c')])) {
+                return false;
+            }
+            Database::execute('DELETE FROM bericht_aggregate WHERE bericht_id = ? AND z = ?', [$id, $z]);
+            self::ereignis($id, 'aggregat_entfernt', ['z' => $z]);
+            return true;
+        });
+        if (!$ok) {
+            $aktuell = self::find($id);
+            return $aktuell !== null && ($aktuell['status'] !== 'entwurf' || self::eingefroren($aktuell))
+                ? ['ok' => false, 'status' => 423, 'message' => self::EINGEFROREN]
+                : self::konflikt($aktuell ?? $b);
+        }
+        return ['ok' => true, 'status' => 200, 'version' => $version + 1, 'message' => 'Generator entfernt.'];
+    }
+
+    /** Die Zeilen in bericht_aggregate für neue Aggregate (nur Server-Felder). */
+    private static function aggregateEintragen(int $berichtId, array $aggregate): void
+    {
+        foreach ($aggregate as $a) {
+            Database::insert('bericht_aggregate', [
+                'bericht_id'  => $berichtId,
+                'z'           => (string) $a['z'],
+                'objekt_id'   => (int) ($a['objekt_id'] ?? 0) > 0 ? (int) $a['objekt_id'] : null,
+                'inventar_id' => (int) ($a['inventar_id'] ?? 0) > 0 ? (int) $a['inventar_id'] : null,
+            ]);
+        }
+    }
+
+    /** Listenfelder eines Inbetriebnahmeprotokolls – mit dem Namen des Standorts, wenn es einen gibt. */
+    private static function ibListenfelder(array $inhalt, array $b): array
+    {
+        $felder = InbetriebnahmeSchema::listenfelder($inhalt);
+        if ($b['site_id'] !== null && (string) ($b['site_name'] ?? '') !== '') {
+            $felder['standort_name'] = mb_substr((string) $b['site_name'], 0, 190);
+        }
+        return $felder;
+    }
+
     // ------------------------------------------------------------ Speichern
 
     /**
@@ -399,8 +630,14 @@ final class BerichtService
         if (($fehler = self::zugang($b, 'bearbeiten')) !== null) {
             return $fehler;
         }
-        if (strlen($json) > BerichtSchema::MAX_BYTES) {
-            return ['ok' => false, 'status' => 422, 'message' => 'Der Bericht ist zu groß (höchstens ' . intdiv(BerichtSchema::MAX_BYTES, 1024) . ' KB).'];
+        $ib = self::istInbetriebnahme($b);
+        if ($ib) {
+            // Ein Inbetriebnahmeprotokoll hat keinen Verweis auf einen Vorgang – der Parameter zählt nicht.
+            $rmProjekt = '';
+        }
+        $hoechstens = $ib ? InbetriebnahmeSchema::MAX_BYTES : BerichtSchema::MAX_BYTES;
+        if (strlen($json) > $hoechstens) {
+            return ['ok' => false, 'status' => 422, 'message' => 'Der Bericht ist zu groß (höchstens ' . intdiv($hoechstens, 1024) . ' KB).'];
         }
         try {
             $roh = json_decode($json, true, 64, JSON_THROW_ON_ERROR);
@@ -415,7 +652,7 @@ final class BerichtService
             return self::schonGespeichert($b, $version, $inhalt, $hinweise, trim($rmProjekt)) ?? self::konflikt($b);
         }
 
-        $felder = BerichtSchema::listenfelder($inhalt);
+        $felder = $ib ? InbetriebnahmeSchema::listenfelder($inhalt) : BerichtSchema::listenfelder($inhalt);
         if ($b['site_id'] !== null && (string) ($b['site_name'] ?? '') !== '') {
             $felder['standort_name'] = mb_substr((string) $b['site_name'], 0, 190);
         }
@@ -440,20 +677,14 @@ final class BerichtService
         }
 
         $jetzt = gmdate('c');
-        $ergebnis = self::transaktion(static function () use ($id, $version, $inhalt, $felder, $jetzt, $rm, $rmNeu, $b): ?int {
-            $sets = [];
-            $werte = [];
-            foreach ($felder + ['inhalt' => Kanon::json($inhalt), 'geaendert_von' => Auth::id(), 'updated_at' => $jetzt] as $spalte => $wert) {
-                $sets[] = $spalte . ' = ?';
-                $werte[] = $wert;
-            }
-            array_push($werte, $id, $version);
-            $n = Database::execute('UPDATE berichte SET ' . implode(', ', $sets) . ", version = version + 1 WHERE id = ? AND version = ? AND status = 'entwurf'"
-                . ' AND inhalt_hash IS NULL AND NOT EXISTS (SELECT 1 FROM bericht_unterschriften u WHERE u.bericht_id = berichte.id)', $werte);
-            if ($n !== 1) {
+        $ergebnis = self::transaktion(static function () use ($id, $version, $inhalt, $felder, $jetzt, $rm, $rmNeu, $b, $ib): ?int {
+            if (!self::entwurfAendern($id, $version, $felder + ['inhalt' => Kanon::json($inhalt), 'geaendert_von' => Auth::id(), 'updated_at' => $jetzt])) {
                 return null;
             }
-            self::objekteAbgleichen($id, $inhalt);
+            // Ein Inbetriebnahmeprotokoll gleicht keine Tabelle ab: bericht_aggregate ändern nur Hinzufügen und Entfernen.
+            if (!$ib) {
+                self::objekteAbgleichen($id, $inhalt);
+            }
             if ($rmNeu !== null && ($rm !== (string) $b['rm_projekt_id'] || $rmNeu['host'] !== (string) $b['rm_host'])) {
                 self::ereignis($id, 'rental_uebernommen', ['nummer' => $rmNeu['nummer']]);
             } elseif ($rm === '-' && (string) $b['rm_projekt_id'] !== '') {
@@ -477,7 +708,7 @@ final class BerichtService
                 ? ['ok' => false, 'status' => 423, 'message' => self::EINGEFROREN]
                 : self::konflikt($aktuell ?? $b);
         }
-        $bewertung = Grenzwerte::alle($inhalt);
+        $bewertung = self::bewertung($b, $inhalt);
         return [
             'ok'             => true,
             'status'         => 200,
@@ -491,6 +722,26 @@ final class BerichtService
     }
 
     /**
+     * Einen Entwurf ändern – mit den Schutzbedingungen für beide Arten: nur
+     * im Stand $version, nur als Entwurf, nie nach Prüfsumme oder Unterschrift
+     * (eingefroren nach den Daten). version zählt hoch.
+     *
+     * @param array<string,mixed> $felder Spalte → Wert
+     */
+    private static function entwurfAendern(int $id, int $version, array $felder): bool
+    {
+        $sets = [];
+        $werte = [];
+        foreach ($felder as $spalte => $wert) {
+            $sets[] = $spalte . ' = ?';
+            $werte[] = $wert;
+        }
+        array_push($werte, $id, $version);
+        return Database::execute('UPDATE berichte SET ' . implode(', ', $sets) . ", version = version + 1 WHERE id = ? AND version = ? AND status = 'entwurf'"
+            . ' AND inhalt_hash IS NULL AND NOT EXISTS (SELECT 1 FROM bericht_unterschriften u WHERE u.bericht_id = berichte.id)', $werte) === 1;
+    }
+
+    /**
      * Rohen Inhalt aus dem Browser aufbereiten: Schema (BerichtSchema) und
      * Prüfgeräte (nur vorhandene und aktive).
      *
@@ -498,7 +749,7 @@ final class BerichtService
      */
     private static function aufbereiten(array $roh, array $b): array
     {
-        $bereinigt = BerichtSchema::bereinigen($roh, $b['inhalt']);
+        $bereinigt = self::istInbetriebnahme($b) ? InbetriebnahmeSchema::bereinigen($roh, $b['inhalt']) : BerichtSchema::bereinigen($roh, $b['inhalt']);
         $inhalt = $bereinigt['inhalt'];
         $hinweise = $bereinigt['hinweise'];
         $geraete = [];
@@ -530,7 +781,7 @@ final class BerichtService
         if (!$rmGleich || !hash_equals($gespeichert, Kanon::json($inhalt))) {
             return null;
         }
-        $bewertung = Grenzwerte::alle($inhalt);
+        $bewertung = self::bewertung($b, $inhalt);
         return [
             'ok'             => true,
             'status'         => 200,
@@ -556,6 +807,9 @@ final class BerichtService
         $b = self::find($id);
         if (($fehler = self::zugang($b, 'bearbeiten')) !== null) {
             return $fehler;
+        }
+        if (self::istInbetriebnahme($b)) {
+            return ['ok' => false, 'status' => 422, 'message' => 'Zeilen ergänzen gibt es nur im Übergabebericht.'];
         }
         if ($b['site_id'] === null) {
             return ['ok' => false, 'status' => 422, 'message' => 'Ein Bericht ohne Standort hat keine Anlagen.'];
@@ -626,7 +880,8 @@ final class BerichtService
         $kunde = array_replace(BerichtSchema::leer()['kopf']['kunde'], is_array($q['inhalt']['kopf']['kunde'] ?? null) ? $q['inhalt']['kopf']['kunde'] : []);
         $kunde['quelle'] = 'bericht';
         $verweis = null;
-        if ((string) $q['rm_projekt_id'] !== '') {
+        // In ein Inbetriebnahmeprotokoll kommt kein Verweis auf einen Vorgang – nur Kunde und Projektleiter.
+        if ((string) $q['rm_projekt_id'] !== '' && !self::istInbetriebnahme($b)) {
             $verweis = ['projekt_id' => (string) $q['rm_projekt_id'], 'nummer' => (string) $q['rm_nummer'], 'host' => (string) $q['rm_host'],
                 'firma_id' => (string) $q['rm_firma_id']];
             self::rentalMerken($id, $verweis, $q['rm_am'] !== null ? (string) $q['rm_am'] : null);
@@ -717,6 +972,9 @@ final class BerichtService
      */
     public static function abschlussPruefen(array $b): array
     {
+        if (self::istInbetriebnahme($b)) {
+            return InbetriebnahmeService::abschlussPruefen($b);
+        }
         $i = array_replace_recursive(BerichtSchema::leer(), $b['inhalt']);
         $i['kreise'] = $b['inhalt']['kreise'] ?? [];
         $i['maengel'] = $b['inhalt']['maengel'] ?? [];
@@ -902,6 +1160,9 @@ final class BerichtService
      */
     public static function abschnitte(array $inhalt, ?array $bewertung = null): array
     {
+        if ((string) ($inhalt['art'] ?? '') === 'inbetriebnahme') {
+            return InbetriebnahmeService::abschnitte($inhalt, $bewertung);
+        }
         $bewertung ??= Grenzwerte::alle($inhalt);
         $leer = static fn (mixed $v): bool => trim((string) $v) === '';
         $kopf = $inhalt['kopf'] ?? [];
@@ -1282,9 +1543,10 @@ final class BerichtService
         if (!hash_equals((string) $b['inhalt_hash'], (string) ($u['inhalt_hash'] ?? ''))) {
             return ['ok' => false, 'status' => 409, 'message' => 'Der Bericht wurde inzwischen geändert – bitte neu laden und noch einmal lesen.'];
         }
-        $erlaubt = array_keys(Katalog::bestaetigungen());
+        $katalog = self::istInbetriebnahme($b) ? InbetriebnahmeKatalog::bestaetigungen() : Katalog::bestaetigungen();
+        $erlaubt = array_keys($katalog);
         $bestaetigungen = array_values(array_intersect($erlaubt, is_array($u['bestaetigungen'] ?? null) ? array_map('strval', $u['bestaetigungen']) : []));
-        foreach (Katalog::bestaetigungen() as $schluessel => $bst) {
+        foreach ($katalog as $schluessel => $bst) {
             if ($bst['pflicht'] && !in_array($schluessel, $bestaetigungen, true)) {
                 return ['ok' => false, 'status' => 422, 'message' => 'Bitte „' . $bst['text'] . '“ bestätigen.'];
             }
@@ -1977,7 +2239,7 @@ final class BerichtService
         $out = [];
         $familien = [];
         foreach (Database::select(
-            "SELECT id, nummer, jahr, laufnr, fassung, status, pruefdatum, aufbewahren_bis FROM berichte
+            "SELECT id, art, nummer, jahr, laufnr, fassung, status, pruefdatum, aufbewahren_bis FROM berichte
              WHERE status IN ('abgeschlossen', 'ersetzt', 'verworfen') AND aufbewahren_bis IS NOT NULL AND aufbewahren_bis < ? ORDER BY aufbewahren_bis, id",
             [$heute]
         ) as $r) {
@@ -2045,16 +2307,29 @@ final class BerichtService
     public static function wartungHinweise(): array
     {
         $out = [];
-        $n = count(self::faellig());
+        $faellig = self::faellig();
+        $ib = count(array_filter($faellig, static fn (array $r): bool => (string) ($r['art'] ?? '') === 'inbetriebnahme'));
+        $n = count($faellig) - $ib;
         if ($n > 0) {
             $out[] = $n . ($n === 1 ? ' Übergabebericht' : ' Übergabeberichte') . ' über der Aufbewahrungsfrist (bin/power berichte:aufbewahrung).';
         }
+        $liegt = [gmdate('c', time() - self::ENTWURF_LIEGT_TAGE * 86400)];
         $m = (int) Database::scalar(
-            "SELECT COUNT(*) FROM berichte WHERE status = 'entwurf' AND COALESCE(updated_at, created_at) < ?",
-            [gmdate('c', time() - self::ENTWURF_LIEGT_TAGE * 86400)]
+            "SELECT COUNT(*) FROM berichte WHERE status = 'entwurf' AND art <> 'inbetriebnahme' AND COALESCE(updated_at, created_at) < ?",
+            $liegt
         );
         if ($m > 0) {
             $out[] = $m . ($m === 1 ? ' Entwurf' : ' Entwürfe') . ' eines Übergabeberichts seit ' . self::ENTWURF_LIEGT_TAGE . ' Tagen unverändert.';
+        }
+        if ($ib > 0) {
+            $out[] = $ib . ($ib === 1 ? ' Inbetriebnahmeprotokoll' : ' Inbetriebnahmeprotokolle') . ' über der Aufbewahrungsfrist (bin/power berichte:aufbewahrung).';
+        }
+        $mi = (int) Database::scalar(
+            "SELECT COUNT(*) FROM berichte WHERE status = 'entwurf' AND art = 'inbetriebnahme' AND COALESCE(updated_at, created_at) < ?",
+            $liegt
+        );
+        if ($mi > 0) {
+            $out[] = $mi . ($mi === 1 ? ' Entwurf' : ' Entwürfe') . ' eines Inbetriebnahmeprotokolls seit ' . self::ENTWURF_LIEGT_TAGE . ' Tagen unverändert.';
         }
         return $out;
     }
@@ -2528,12 +2803,14 @@ final class BerichtService
      */
     private static function nummerVergeben(array $b): array
     {
+        // Das Kürzel je Art; der Zähler (bericht_nummern, MAX(laufnr)) ist gemeinsam – UB-…-0042 und IB-…-0042 gibt es nie beide.
+        $praefix = Einstellungen::wert(self::istInbetriebnahme($b) ? 'inbetriebnahme.praefix' : 'berichte.praefix');
         $fassung = (int) $b['fassung'];
         if ($fassung > 1 && $b['jahr'] !== null && $b['laufnr'] !== null) {
             $basis = $b['vorgaenger_id'] !== null ? (string) (Database::scalar('SELECT nummer FROM berichte WHERE id = ?', [(int) $b['vorgaenger_id']]) ?: '') : '';
             $basis = (string) preg_replace('/-K\d+$/', '', $basis);
             if ($basis === '') {
-                $basis = sprintf('%s-%d-%04d', Einstellungen::wert('berichte.praefix'), (int) $b['jahr'], (int) $b['laufnr']);
+                $basis = sprintf('%s-%d-%04d', $praefix, (int) $b['jahr'], (int) $b['laufnr']);
             }
             return [$basis . '-K' . ($fassung - 1), (int) $b['jahr'], (int) $b['laufnr']];
         }
@@ -2545,7 +2822,7 @@ final class BerichtService
         } else {
             Database::execute('UPDATE bericht_nummern SET laufnr = ? WHERE jahr = ?', [$laufnr, $jahr]);
         }
-        return [sprintf('%s-%d-%04d', Einstellungen::wert('berichte.praefix'), $jahr, $laufnr), $jahr, $laufnr];
+        return [sprintf('%s-%d-%04d', $praefix, $jahr, $laufnr), $jahr, $laufnr];
     }
 
     /**
@@ -2562,6 +2839,9 @@ final class BerichtService
      */
     private static function inhaltBauen(array $b, array $pruefer, bool $vorgaengerPflicht = false): array
     {
+        if (self::istInbetriebnahme($b)) {
+            return InbetriebnahmeService::einfrieren($b, $pruefer, $vorgaengerPflicht);
+        }
         $i = self::ohneFesteKopien(BerichtSchema::vollstaendig($b['inhalt']));
         $i['bewertung'] = Grenzwerte::alle($i);
         $fassung = (int) $b['fassung'];

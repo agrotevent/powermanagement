@@ -705,6 +705,19 @@ try {
     gleich(Vorbelegung::netzVorschlag([$vt])['form'] ?? null, 'TN-S', 'Netzform des letzten Berichts als Vorschlag');
     gleich(BerichtService::letzteAnObjekt($vt)['id'] ?? null, $id, 'letzte Prüfung an der Anlage');
     gleich(BerichtService::letzteAnInventar($stueck)['id'] ?? null, $id, 'letzte Prüfung am Inventarstück');
+    // Ein abgeschlossenes Inbetriebnahmeprotokoll am selben Generator ändert daran nichts (es steht nur in bericht_aggregate).
+    $ibAmGen = BerichtService::inbetriebnahmeAnlegen($siteId, null, [$gen], [], 0);
+    pruefe($ibAmGen['ok'], 'Inbetriebnahmeprotokoll am Generator angelegt: ' . $ibAmGen['message']);
+    $ibInhalt = BerichtService::find((int) $ibAmGen['id'])['inhalt'];
+    $ibInhalt['aggregate'][0]['netz']['form'] = 'IT';
+    Database::update('berichte', (int) $ibAmGen['id'], ['inhalt' => Kanon::json($ibInhalt), 'status' => 'abgeschlossen', 'nummer' => $kennung . '-IB',
+        'abgeschlossen_am' => gmdate('c', time() + 3600)]);
+    gleich([BerichtService::letzteAnObjekt($gen)['id'] ?? null, Vorbelegung::netzVorschlag([$gen])['form'] ?? null, Vorbelegung::zuletzt($stueck, 0, 'X1')],
+        [$id, 'TN-S', ['leiter' => '4', 'querschnitt' => '4']], 'letzteAnObjekt, netzVorschlag und zuletzt übergehen ein Inbetriebnahmeprotokoll am selben Generator');
+    foreach (['bericht_aggregate', 'bericht_ereignisse'] as $tabelle) {
+        Database::execute("DELETE FROM {$tabelle} WHERE bericht_id = ?", [(int) $ibAmGen['id']]);
+    }
+    Database::delete('berichte', (int) $ibAmGen['id']);
 
     // ================================================== eingefroren: 423
     gleich(BerichtService::speichern($id, (int) BerichtService::find($id)['version'], json_encode($roh))['status'], 423, 'abgeschlossener Bericht: speichern → 423');

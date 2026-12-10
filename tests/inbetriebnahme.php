@@ -352,6 +352,256 @@ try {
         $kopfV['ergebnis']['naechste'], $kopfV['grenzwerte']['version']],
         ['Musterstadt', 'Nordwiese ' . $kennung . "\nAm Feld 3, 12345 Musterstadt", 'Elektrofachkraft', '', ['dguv-i-203-032', '0100-551', '0100-600', 'dguv-v3'],
             InbetriebnahmeSchema::NAECHSTE, '1'], 'Kopf: Ort aus der Anschrift, Einsatzort, Qualifikation, ohne Aufbau kein Grund, Normen, nächste Prüfung, Grenzwerte');
+
+    // ================================================== Anlegen
+    $anfrage = static fn (): string => bin2hex(random_bytes(16));
+    $version = static fn (int $id): int => (int) BerichtService::find($id)['version'];
+    $speichern = static function (int $id, array $inhalt, string $rm = '') use ($version): array {
+        return BerichtService::speichern($id, $version($id), json_encode($inhalt, JSON_UNESCAPED_UNICODE), $rm);
+    };
+    $zeilen = static fn (int $id): array => Database::select('SELECT z, objekt_id, inventar_id FROM bericht_aggregate WHERE bericht_id = ? ORDER BY id', [$id]);
+    $geraet = (int) \App\Berichte\Pruefgeraete::speichern(null, ['fabrikat' => $kennung . ' Fluke', 'typ' => '1664 FC', 'seriennummer' => 'DEMO-1',
+        'kalibriert_bis' => (new DateTimeImmutable('+1 year', Zeit::zone()))->format('Y-m-d'), 'aktiv' => 1])['id'];
+    Einstellungen::speichern(['firma.name' => 'Muster Eventstrom GmbH', 'berichte.ort' => 'Musterstadt']);
+
+    alsBenutzer($benutzer['technik']);
+    $fremdAufbau = (int) \App\Services\AufbauService::starten($fremdSite, $kennung . ' fremd')['id'];
+    $e = BerichtService::inbetriebnahmeAnlegen($site, $fremdAufbau, [$gen], [], 0);
+    pruefe(!$e['ok'] && $e['status'] === 403 && Database::scalar("SELECT COUNT(*) FROM berichte WHERE art = 'inbetriebnahme'") == 0, 'fremder Aufbau: abgelehnt, nichts angelegt');
+    $e = BerichtService::inbetriebnahmeAnlegen($fremdSite, null, [], [], 1);
+    pruefe(!$e['ok'] && $e['status'] === 403, 'ohne „bearbeiten“ am Standort: abgelehnt');
+    $e = BerichtService::inbetriebnahmeAnlegen($site, null, [$vert], [], 0);
+    pruefe(!$e['ok'] && $e['message'] === InbetriebnahmeVorbelegung::FREMD && Database::scalar("SELECT COUNT(*) FROM berichte WHERE art = 'inbetriebnahme'") == 0,
+        'fremde ID: dieselbe Meldung, nichts angelegt');
+    $aufbau = (int) \App\Services\AufbauService::starten($site, $kennung . ' Sommerfest')['id'];
+    $e = BerichtService::inbetriebnahmeAnlegen(null, $aufbau, [$gen], [$stueck], 0);
+    pruefe($e['ok'], 'mit Aufbau angelegt (Standort aus dem Aufbau): ' . $e['message']);
+    $ib = (int) $e['id'];
+    $b = BerichtService::find($ib);
+    genau([$b['art'], BerichtService::art($b), $b['status'], $b['site_id'], $b['aufbau_id'], $b['inhalt']['art'], count($b['inhalt']['aggregate'])],
+        ['inbetriebnahme', 'inbetriebnahme', 'entwurf', $site, $aufbau, 'inbetriebnahme', 2], 'Spalte und Inhalt mit Art, zwei Aggregate');
+    genau([$b['inhalt']['kopf']['veranstaltung'], $b['inhalt']['grundlage']['grund'], $b['inhalt']['grenzwerte']['version'], $b['inhalt']['messung']['geraete']],
+        [$kennung . ' Sommerfest', 'erstinbetriebnahme', '1', []], 'Kopf aus dem Aufbau, Grund Inbetriebnahme, Grenzwerte festgehalten');
+    $z1 = (string) $b['inhalt']['aggregate'][0]['z'];
+    $z2 = (string) $b['inhalt']['aggregate'][1]['z'];
+    genau(array_map(static fn (array $r): array => [$r['z'], $r['objekt_id'] !== null ? (int) $r['objekt_id'] : null, $r['inventar_id'] !== null ? (int) $r['inventar_id'] : null], $zeilen($ib)),
+        [[$z1, $gen, null], [$z2, null, $stueck]], 'bericht_aggregate folgt dem Inhalt');
+    genau([$b['titel'], $b['standort_name']], [$kennung . ' Aggregat 1, Generator ' . $kennung . '-G60', 'Nordwiese ' . $kennung], 'Listenfelder: Titel aus den Generatoren, Standort');
+    genau(Database::scalar("SELECT details FROM bericht_ereignisse WHERE bericht_id = ? AND ereignis = 'angelegt'", [$ib]), '{"aggregate":2,"art":"inbetriebnahme","aufbau":true}',
+        'Ereignis „angelegt“ mit Art und Zahl der Aggregate');
+    pruefe(str_contains((string) Database::scalar("SELECT details FROM audit_log WHERE action = 'bericht.create' AND target_id = ?", [(string) $ib]), '"art":"inbetriebnahme"'), 'Audit mit Art');
+    pruefe(!BerichtService::inbetriebnahmeAnlegen($site, null, [], [], 0)['ok'], 'ohne Aggregat: abgelehnt');
+    genau(BerichtService::kreiseVorbelegen($ib, $version($ib), [$gen])['status'], 422, 'Zeilen ergänzen gibt es nur im Übergabebericht');
+    $leerIb = (int) BerichtService::inbetriebnahmeAnlegen(null, null, [], [], 1)['id'];
+    genau([BerichtService::find($leerIb)['site_id'], BerichtService::find($leerIb)['inhalt']['aggregate'][0]['quelle']], [null, 'hand'], 'ohne Standort: von Hand');
+
+    // ================================================== Speichern
+    $inhalt = BerichtService::find($ib)['inhalt'];
+    $inhalt['kopf']['kunde']['firma'] = $kennung . ' Kunde GmbH';
+    $inhalt['aggregate'][0]['objekt_id'] = (string) $fremdGen;
+    $inhalt['aggregate'][0]['inventar_id'] = (string) $stueck2;
+    $inhalt['aggregate'][0]['quelle'] = 'hand';
+    $inhalt['aggregate'][0]['netz']['form'] = 'TN-S';
+    $inhalt['aggregate'][] = ['z' => 'aneu1234', 'objekt_id' => (string) $gen2, 'daten' => ['bezeichnung' => 'eingeschmuggelt']];
+    $inhalt['messung']['geraete'] = [(string) $geraet, '999999'];
+    $r = $speichern($ib, $inhalt, '412');
+    $b = BerichtService::find($ib);
+    pruefe($r['ok'] && $r['status'] === 200 && isset($r['bewertung']['aggregate'][$z1], $r['abschnitte']['aggregate']), 'gespeichert, Antwort mit Bewertung und Abschnitten');
+    genau([$b['inhalt']['aggregate'][0]['objekt_id'], $b['inhalt']['aggregate'][0]['inventar_id'], $b['inhalt']['aggregate'][0]['quelle'], count($b['inhalt']['aggregate'])],
+        [(string) $gen, '', 'anlage', 2], 'fremde objekt_id, inventar_id und quelle wirkungslos, unbekanntes z legt nichts an');
+    genau([$b['rm_projekt_id'], $b['inhalt']['messung']['geraete'], $b['kunde_name'], count($zeilen($ib))], ['', [(string) $geraet], $kennung . ' Kunde GmbH', 2],
+        'Vorgangs-Parameter ignoriert, nur aktive Prüfgeräte, bericht_aggregate unverändert');
+    pruefe(in_array('Ein Prüfgerät ist nicht (mehr) aktiv und wurde aus dem Bericht genommen.', $r['hinweise'], true), 'Hinweis zum unbekannten Prüfgerät');
+    $ohne = $b['inhalt'];
+    $ohne['aggregate'] = [$ohne['aggregate'][1]];
+    $r = $speichern($ib, $ohne);
+    pruefe($r['ok'] && count(BerichtService::find($ib)['inhalt']['aggregate']) === 2 && str_contains(implode(' ', $r['hinweise']), 'fehlte'), 'fehlendes Aggregat bleibt (Hinweis)');
+    $alteVersion = $version($ib) - 1;
+    genau(BerichtService::speichern($ib, $alteVersion, json_encode($ohne))['status'], 200, 'derselbe Inhalt mit altem Stand vom selben Konto: 200 (verlorene Antwort)');
+    $anders = $ohne;
+    $anders['bemerkungen'] = 'anders';
+    genau(BerichtService::speichern($ib, $alteVersion, json_encode($anders))['status'], 409, 'anderer Inhalt mit altem Stand: 409');
+    genau(BerichtService::speichern($ib, $version($ib), str_repeat(' ', InbetriebnahmeSchema::MAX_BYTES + 1))['status'], 422, 'zu groß: 422');
+    $abgel = BerichtService::find($ib)['inhalt'];
+    $vorherAbg = $abgel['aggregate'][0]['abgeleitet'];
+    $abgel['aggregate'][0]['abgeleitet'] = array_values(array_diff($vorherAbg, ['daten.kennung']));
+    $abgel['aggregate'][0]['abgeleitet'][] = 'daten.baujahr';
+    $speichern($ib, $abgel);
+    $nachAbg = BerichtService::find($ib)['inhalt']['aggregate'][0]['abgeleitet'];
+    pruefe(!in_array('daten.kennung', $nachAbg, true) && !in_array('daten.baujahr', $nachAbg, true) && in_array('daten.typ', $nachAbg, true), '„aus Anlage“ lässt sich nur entfernen');
+
+    // ================================================== Generatoren hinzufügen und entfernen
+    $v = $version($ib);
+    genau(BerichtService::aggregateHinzufuegen($ib, $v - 1, [$gen2], [], 0)['status'], 409, 'Hinzufügen mit altem Stand: 409');
+    $r = BerichtService::aggregateHinzufuegen($ib, $v, [$gen2, $gen], [$stueck], 1);
+    pruefe($r['ok'] && $r['version'] === $v + 1 && str_contains(implode(' ', $r['hinweise']), 'schon im Protokoll'), 'hinzugefügt, was schon da ist übergangen: ' . $r['message']);
+    $b = BerichtService::find($ib);
+    genau([count($b['inhalt']['aggregate']), count($zeilen($ib)), $b['inhalt']['aggregate'][2]['quelle'], $b['inhalt']['aggregate'][3]['quelle']], [4, 4, 'beide', 'hand'],
+        'Aggregat 2 mit Stück und eins von Hand – Inhalt und bericht_aggregate');
+    genau(BerichtService::aggregateHinzufuegen($ib, $version($ib), [$vert], [], 0)['message'], InbetriebnahmeVorbelegung::FREMD, 'Hinzufügen mit fremder ID: dieselbe Meldung');
+    $leerUb = (int) BerichtService::anlegen($site, null, [])['id'];
+    genau(BerichtService::aggregateHinzufuegen($leerUb, $version($leerUb), [$gen2], [], 0)['status'], 404, 'Generatoren nur im Inbetriebnahmeprotokoll');
+    $z4 = (string) $b['inhalt']['aggregate'][3]['z'];
+    $mit = $b['inhalt'];
+    $mit['maengel'] = [['text' => 'Bindemittel fehlt', 'aggregat' => $z4, 'frist' => '', 'behoben' => '']];
+    $speichern($ib, $mit);
+    genau(BerichtService::aggregatEntfernen($ib, $version($ib), 'aunbekannt')['status'], 404, 'unbekanntes Aggregat: 404');
+    genau(BerichtService::aggregatEntfernen($ib, $version($ib) - 1, $z4)['status'], 409, 'Entfernen mit altem Stand: 409');
+    $r = BerichtService::aggregatEntfernen($ib, $version($ib), $z4);
+    $b = BerichtService::find($ib);
+    pruefe($r['ok'] && count($b['inhalt']['aggregate']) === 3 && count($zeilen($ib)) === 3 && $b['inhalt']['maengel'][0]['aggregat'] === ''
+        && Database::scalar("SELECT COUNT(*) FROM bericht_ereignisse WHERE bericht_id = ? AND ereignis IN ('aggregat_hinzugefuegt', 'aggregat_entfernt')", [$ib]) == 3,
+        'entfernt: Inhalt, bericht_aggregate, Mangel ohne Bezug, Ereignisse');
+    alsBenutzer($benutzer['planer']);
+    pruefe(BerichtService::find($ib) !== null && BerichtService::aggregateHinzufuegen($ib, $version($ib), [], [$stueck2], 0)['message'] === InbetriebnahmeVorbelegung::FREMD,
+        'Inventar ohne „Datenquellen ansehen“ auch beim Hinzufügen abgelehnt');
+    alsBenutzer($benutzer['technik']);
+    BerichtService::aggregatEntfernen($ib, $version($ib), (string) $b['inhalt']['aggregate'][2]['z']);
+
+    // ================================================== Abschluss-Prüfung
+    $codes = static fn (array $l): array => array_column($l, 'feld');
+    $pr = BerichtService::abschlussPruefen(BerichtService::find($ib));
+    $felder = $codes($pr['fehler']);
+    pruefe(in_array('aggregate.' . $z1 . '.w', $felder, true) && in_array('aggregate.' . $z2 . '.netz.form', $felder, true) && in_array('ergebnis.betriebsbereit', $felder, true),
+        'Fehler: noch nichts gemessen, Netzform fehlt, Ergebnis fehlt');
+    $ok = BerichtService::find($ib)['inhalt'];
+    $kurz = static function (): array {
+        $p = ['besichtigung' => [], 'erprobung' => []];
+        foreach (['besichtigung' => InbetriebnahmeKatalog::besichtigung(), 'erprobung' => InbetriebnahmeKatalog::erprobung()] as $teil => $kat) {
+            foreach ($kat as $s => $x) {
+                if ($x['kurz']) {
+                    $p[$teil][$s] = 'io';
+                }
+            }
+        }
+        return $p;
+    };
+    $werte = ['u12' => $mw('401'), 'u23' => $mw('399'), 'u31' => $mw('400'), 'u1n' => $mw('231'), 'u2n' => $mw(''), 'u3n' => $mw(''), 'f' => $mw('50.2'),
+        'drehfeld' => 'rechts', 'riso' => $mw('550', '>'), 'riso_u' => '500', 'rpe' => $mw('0.2'), 'erdung' => $mw('12.4'), 'erdung_methode' => 'Zangenmessung',
+        'last_kw' => '40', 'probelauf_min' => '30', 'u_last' => $mw('395'), 'f_last' => $mw('49.8'), 'bh' => '1234.5', 'kraftstoff_stand' => 'voll'];
+    foreach ($ok['aggregate'] as $k => $a) {
+        $ok['aggregate'][$k]['netz']['form'] = 'TN-S';
+        $ok['aggregate'][$k]['netz']['rcd'] = ['bez' => 'F1', 'in' => '125', 'typ' => 'A', 'idn' => '30', 's' => '0'];
+        $ok['aggregate'][$k]['w'] = array_replace($a['w'], $werte, ['idelta' => $mw('21'), 'ta' => $mw('24'), 'ub' => $mw('1.2')]);
+        $ok['aggregate'][$k]['punkte'] = $kurz();
+        $ok['aggregate'][$k]['daten']['hersteller'] = $a['daten']['hersteller'] !== '' ? $a['daten']['hersteller'] : 'Musterwerk';
+    }
+    $ok['ergebnis']['betriebsbereit'] = 'ja';
+    $ok['ergebnis']['maengelfrei'] = 'nein';
+    $ok['maengel'] = [];
+    $ok['kopf']['ort'] = 'Musterstadt';
+    $r = $speichern($ib, $ok);
+    $pr = BerichtService::abschlussPruefen(BerichtService::find($ib));
+    genau($pr['fehler'], [], 'vollständig: keine Fehler');
+    $warn = array_column($pr['warnungen'], 'code');
+    sort($warn);
+    genau($warn, ['seriennummer:' . $z1], 'Warnung: Seriennummer fehlt an Aggregat 1');
+    $fall = static function (callable $aend) use ($ib, $ok, $speichern, $codes): array {
+        $i = $ok;
+        $aend($i);
+        $speichern($ib, $i);
+        $pr = BerichtService::abschlussPruefen(BerichtService::find($ib));
+        return [$codes($pr['fehler']), array_column($pr['warnungen'], 'code'), $pr];
+    };
+    [$f] = $fall(static function (array &$i): void { $i['kopf']['kunde']['firma'] = ''; $i['kopf']['ort'] = ''; $i['kopf']['einsatzort'] = ''; $i['grundlage']['grund'] = '';
+        $i['grundlage']['normen'] = []; });
+    genau(array_values(array_intersect($f, ['kopf.kunde.firma', 'kopf.ort', 'kopf.einsatzort', 'grundlage.grund', 'grundlage.normen'])),
+        ['kopf.kunde.firma', 'kopf.ort', 'kopf.einsatzort', 'grundlage.normen', 'grundlage.grund'], 'Fehler: Kunde, Ort, Einsatzort, Grundlage, Grund');
+    [$f] = $fall(static function (array &$i) use ($heute): void { $i['kopf']['pruefdatum'] = '1999-01-01'; });
+    pruefe(in_array('kopf.pruefdatum', $f, true), 'Fehler: Prüfdatum unplausibel');
+    [, $w] = $fall(static function (array &$i): void { $i['kopf']['pruefdatum'] = (new DateTimeImmutable('+3 days', Zeit::zone()))->format('Y-m-d'); });
+    pruefe(in_array('pruefdatum_zukunft', $w, true), 'Warnung: Prüfdatum in der Zukunft');
+    [, $w] = $fall(static function (array &$i): void { $i['kopf']['pruefdatum'] = (new DateTimeImmutable('-40 days', Zeit::zone()))->format('Y-m-d'); });
+    pruefe(in_array('pruefdatum_alt', $w, true), 'Warnung: Prüfdatum über 30 Tage alt');
+    [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['daten']['bezeichnung'] = ''; $i['aggregate'][1]['daten']['typ'] = ''; });
+    pruefe(in_array('aggregate.' . $z1 . '.daten.bezeichnung', $f, true) && in_array('aggregate.' . $z2 . '.daten.typ', $f, true), 'Fehler: Bezeichnung, Typ');
+    [$f, , $pr] = $fall(static function (array &$i): void { $i['aggregate'][0]['w']['f'] = ['op' => '', 'w' => '']; });
+    pruefe(in_array('aggregate.' . $z1 . '.w', $f, true) && str_contains(implode(' ', array_column($pr['fehler'], 'text')), 'f fehlt'), 'Fehler: der erste fehlende Wert');
+    [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['w']['riso'] = ['op' => '>', 'w' => '0.5']; });
+    pruefe(in_array('aggregate.' . $z1 . '.pruefer', $f, true), 'Fehler: „selbst bewerten“ ohne Wahl');
+    [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['w']['riso'] = ['op' => '', 'w' => '0.5']; $i['aggregate'][0]['pruefer'] = 'io'; });
+    pruefe(in_array('aggregate.' . $z1 . '.begruendung', $f, true) && in_array('ergebnis.betriebsbereit', $f, true) === false, 'Fehler: abweichend bewertet ohne Begründung');
+    [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['w']['riso'] = ['op' => '', 'w' => '0.5']; });
+    pruefe(in_array('ergebnis.betriebsbereit', $f, true), 'Fehler: „ja“ trotz Mangel');
+    [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['punkte']['besichtigung']['abgas'] = 'nio'; });
+    pruefe(in_array('ergebnis.betriebsbereit', $f, true), 'Fehler: „ja“ trotz n.i.O. (Prüfpunkt zählt als Mangel)');
+    [$f] = $fall(static function (array &$i): void { unset($i['aggregate'][1]['punkte']['erprobung']['not_aus']); });
+    pruefe(in_array('punkte', $f, true), 'Fehler: „ja“ mit unbeantworteter Kurzliste');
+    [$f, $w] = $fall(static function (array &$i): void { unset($i['aggregate'][1]['punkte']['erprobung']['not_aus']); $i['ergebnis']['betriebsbereit'] = 'nein'; });
+    pruefe(in_array('ergebnis.instand_bis', $f, true) && in_array('punkte_offen', $w, true), 'Fehler: „nein“ ohne Frist und Mängel; Warnung: Kurzliste offen');
+    [$f] = $fall(static function (array &$i): void { $i['ergebnis']['maengelfrei'] = 'ja'; $i['maengel'] = [['text' => 'Wanne', 'aggregat' => '', 'frist' => '', 'behoben' => '']]; });
+    pruefe(in_array('ergebnis.maengelfrei', $f, true), 'Fehler: „mängelfrei: ja“ widerspricht den Mängeln');
+    [$f] = $fall(static function (array &$i): void { $i['messung']['geraete'] = []; });
+    pruefe(in_array('messung.geraete', $f, true), 'Fehler: Messwerte ohne Prüfgerät');
+    [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['netz']['form'] = 'IT'; $i['aggregate'][0]['punkte']['erprobung']['imd'] = 'entf'; });
+    pruefe(in_array('aggregate.' . $z1 . '.punkte.erprobung.imd', $f, true), 'Fehler: IT ohne Antwort bei der Isolationsüberwachung');
+    [, $w] = $fall(static function (array &$i): void { $i['aggregate'][0]['netz']['rcd'] = ['bez' => '', 'in' => '', 'typ' => '', 'idn' => '', 's' => '0'];
+        $i['aggregate'][0]['w']['erdung'] = ['op' => '', 'w' => '']; $i['aggregate'][1]['w']['last_kw'] = ''; });
+    pruefe(in_array('erdung_fehlt:' . $z1, $w, true) && in_array('hinweise', $w, true) && in_array('probelauf:' . $z2, $w, true),
+        'Warnungen: Erdung fehlt (TN), Hinweise, Probelauf ohne Last');
+    Database::update('pruefgeraete', $geraet, ['kalibriert_bis' => '2020-01-01']);
+    [, $w] = $fall(static function (array &$i): void {});
+    pruefe(in_array('kalibrierung:' . $geraet, $w, true), 'Warnung: Kalibrierung abgelaufen');
+    Database::update('pruefgeraete', $geraet, ['kalibriert_bis' => (new DateTimeImmutable('+1 year', Zeit::zone()))->format('Y-m-d')]);
+    InventarService::speichern($stueck, ['art' => 'generator', 'kennung' => $kennung . '-G60', 'vorlage_id' => $genTyp, 'seriennummer' => 'SN-G60', 'defekt' => 1]);
+    [, $w] = $fall(static function (array &$i): void {});
+    pruefe(in_array('defekt:' . $z2, $w, true), 'Warnung: Stück als defekt markiert');
+    InventarService::speichern($stueck, ['art' => 'generator', 'kennung' => $kennung . '-G60', 'vorlage_id' => $genTyp, 'seriennummer' => 'SN-G60', 'defekt' => 0]);
+    alsBenutzer($benutzer['planer']);
+    pruefe(in_array('kopf.qualifikation', $codes(BerichtService::abschlussPruefen(BerichtService::find($ib))['fehler']), true), 'Fehler: keine Qualifikation');
+    alsBenutzer($benutzer['technik']);
+    $speichern($ib, $ok);
+    genau(BerichtService::abschnitte(BerichtService::find($ib)['inhalt']), ['kopf' => ['offen' => 0, 'mangel' => 0], 'aggregate' => ['offen' => 0, 'mangel' => 0],
+        'ergebnis' => ['offen' => 0, 'mangel' => 0]], 'Abschnitte: Kopf, Aggregate, Ergebnis ohne Offenes');
+
+    // ================================================== Einfrieren und Nummer
+    $jahr = (int) substr($heute, 0, 4);
+    $ubVorher = (int) BerichtService::anlegen($site, null, [])['id'];
+    $vorherMax = (int) Database::scalar('SELECT COALESCE(MAX(laufnr), 0) FROM berichte WHERE jahr = ?', [$jahr]);
+    $unterschrift = ['striche' => unterschriftStriche(), 'name' => 'Tom Technik', 'ort' => 'Musterstadt', 'anfrage' => $anfrage(), 'warnungen' => ['seriennummer:' . $z1]];
+    alsBenutzer($benutzer['planer']);
+    genau(BerichtService::prueferUnterschreiben($ib, $version($ib), $unterschrift)['status'], 403, 'ohne Prüfer-Recht: 403');
+    alsBenutzer($benutzer['technik']);
+    genau(BerichtService::prueferUnterschreiben($ib, $version($ib), ['name' => 'Jemand Anders'] + $unterschrift)['status'], 422, 'Name passt nicht zum Konto: 422');
+    $r = BerichtService::prueferUnterschreiben($ib, $version($ib), $unterschrift);
+    pruefe($r['ok'], 'als Prüfer unterschrieben: ' . $r['message']);
+    $b = BerichtService::find($ib);
+    $nummer = sprintf('IB-%d-%04d', $jahr, $vorherMax + 1);
+    genau([$b['nummer'], $b['status'], $b['inhalt']['nummer'], $b['inhalt']['art'], (int) $b['laufnr']], [$nummer, 'geprueft', $nummer, 'inbetriebnahme', $vorherMax + 1],
+        'Nummer IB-<Jahr>-<laufend>, Art im Inhalt');
+    genau($b['inhalt_hash'], Kanon::hash($b['inhalt']), 'inhalt_hash = Kanon-Hash des eingefrorenen Inhalts');
+    foreach (['nummer', 'fassung', 'auftragnehmer', 'messgeraete', 'labels', 'texte', 'bewertung'] as $k) {
+        pruefe(isset($b['inhalt'][$k]), 'feste Kopie: ' . $k);
+    }
+    genau([$b['inhalt']['auftragnehmer']['name'], $b['inhalt']['labels']['bestaetigungen']['erhalten'], $b['inhalt']['labels']['netzformen']['IT'] ?? '',
+        $b['inhalt']['kopf']['pruefer']['name'], $b['inhalt']['kopf']['pruefer']['konto'], isset($b['inhalt']['kopf']['rental']), isset($b['inhalt']['kopf']['eventworx'])],
+        ['Muster Eventstrom GmbH', 'Protokoll erhalten', 'IT (mit Isolationsüberwachung)', 'Tom Technik', 'Tom Technik', false, false],
+        'feste Kopien: Firma, Labels des eigenen Katalogs, Prüfer mit Konto, kein Verweis auf einen Vorgang');
+    pruefe(str_contains($b['inhalt']['texte']['einweisung'], 'Betanken nur im Stillstand') && $b['inhalt']['texte']['kunde'] === Einstellungen::wert('inbetriebnahme.text_kunde'),
+        'Texte aus inbetriebnahme.*');
+    pruefe(isset($b['inhalt']['bewertung']['aggregate'][$z1]) && $b['inhalt']['bewertung']['aggregate'][$z1]['auto'] === 'ok', 'Bewertung eingefroren');
+    $zeile = Database::first("SELECT * FROM bericht_unterschriften WHERE bericht_id = ? AND rolle = 'pruefer'", [$ib]);
+    $ketteFn = new ReflectionMethod(BerichtService::class, 'kette');
+    genau($zeile['kette_hash'], $ketteFn->invoke(null, $zeile, $nummer, 1), 'Kette mit unverändertem Tag (PM-UB-1)');
+    genau(BerichtService::integritaet($ib)['befunde'], [], 'Integrität nach der Prüfer-Unterschrift');
+    $wieder = BerichtService::prueferUnterschreiben($ib, $version($ib), $unterschrift);
+    pruefe($wieder['ok'] && !empty($wieder['wiederholt']) && (int) $wieder['unterschrift'] === (int) $zeile['id'], 'dieselbe Anfrage noch einmal: dieselbe Unterschrift');
+    $ubStriche = (string) Database::scalar("SELECT striche FROM bericht_unterschriften WHERE bericht_id = ? AND rolle = 'pruefer'", [$ib]);
+    // Dieselben Striche unter einem Übergabebericht: abgelehnt (in beide Richtungen, Unterschrift::stricheBekannt).
+    $ubInhalt = BerichtService::find($ubVorher)['inhalt'];
+    $ubDoppelt = BerichtService::prueferUnterschreiben($ubVorher, $version($ubVorher), ['striche' => json_encode(json_decode($ubStriche, true)['s']), 'name' => 'Tom Technik',
+        'ort' => 'Musterstadt', 'anfrage' => $anfrage()]);
+    pruefe(!$ubDoppelt['ok'] && in_array($ubDoppelt['status'], [422], true), 'Striche eines Inbetriebnahmeprotokolls unter einem Übergabebericht: 422');
+    // Übergabebericht im selben Jahr: der Zähler ist gemeinsam.
+    Database::update('berichte', $ubVorher, ['inhalt' => Kanon::json(array_replace_recursive($ubInhalt, ['kopf' => ['kunde' => ['firma' => 'K'], 'anlage' => ['bezeichnung' => 'A',
+        'aufstellort' => 'B']], 'netz' => ['form' => 'TN-S'], 'grundlage' => ['grund' => 'aufbau'], 'ergebnis' => ['entspricht' => 'nein', 'instand_bis' => $heute],
+        'bemerkungen' => 'Sichtprüfung'])), 'pruefdatum' => $heute]);
+    $warnUb = array_column(BerichtService::abschlussPruefen(BerichtService::find($ubVorher))['warnungen'], 'code');
+    $ru = BerichtService::prueferUnterschreiben($ubVorher, $version($ubVorher), ['striche' => unterschriftStriche(), 'name' => 'Tom Technik', 'ort' => 'Musterstadt',
+        'anfrage' => $anfrage(), 'warnungen' => $warnUb]);
+    pruefe($ru['ok'] && BerichtService::find($ubVorher)['nummer'] === sprintf('UB-%d-%04d', $jahr, $vorherMax + 2), 'Übergabebericht danach: UB-…-' . sprintf('%04d', $vorherMax + 2)
+        . ' (gemeinsamer Zähler) – ' . ($ru['message'] ?? ''));
+    genau((int) Database::scalar('SELECT laufnr FROM bericht_nummern WHERE jahr = ?', [$jahr]), $vorherMax + 2, 'bericht_nummern zählt für beide Arten');
 } finally {
     alsBenutzer(null);
 }
