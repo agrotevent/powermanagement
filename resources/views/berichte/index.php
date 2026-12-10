@@ -3,16 +3,28 @@ use App\Berichte\BerichtService;
 use App\Support\View;
 use App\Support\Zeit;
 
-$title = 'Übergabeberichte';
-$subtitle = 'Prüfprotokolle der elektrischen Anlage – am Tablet ausfüllen, unterschreiben, als PDF übergeben';
+$artFilter = (string) ($filter['art'] ?? '');
+$title = $artFilter === 'inbetriebnahme' ? 'Inbetriebnahmeprotokolle' : 'Übergabeberichte';
+$subtitle = $artFilter === 'inbetriebnahme' ? 'Stromerzeuger vor der Inbetriebnahme prüfen – am Tablet ausfüllen, unterschreiben, als PDF übergeben'
+    : 'Prüfprotokolle der elektrischen Anlage und Inbetriebnahme der Stromerzeuger – am Tablet ausfüllen, unterschreiben, als PDF übergeben';
+$artKurz = ['uebergabe' => 'Übergabe', 'inbetriebnahme' => 'Inbetriebnahme'];
 $klasse = ['entwurf' => 'warn', 'geprueft' => 'info', 'abgeschlossen' => 'ok', 'ersetzt' => '', 'verworfen' => ''];
 $datum = static fn (string $d): string => preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m) === 1 ? $m[3] . '.' . $m[2] . '.' . $m[1] : $d;
 ?>
 <div class="toolbar-zeile">
-    <?php if (View::can('berichte.manage')): ?><a class="btn btn-primary" href="/berichte/neu">+ Neuer Bericht</a><?php endif; ?>
+    <?php if (View::can('berichte.manage')): ?>
+        <a class="btn btn-primary" href="/berichte/neu">+ Neuer Bericht</a>
+        <a class="btn btn-primary" href="/berichte/inbetriebnahme/neu">+ Inbetriebnahme</a>
+    <?php endif; ?>
     <a class="btn" href="/berichte/pruefgeraete">Prüfgeräte</a>
     <div class="spacer"></div>
     <form method="get" action="/berichte" class="inline-form bericht-filter" role="search">
+        <select name="art" aria-label="Art" data-absenden>
+            <option value="">alle Arten</option>
+            <?php foreach (['uebergabe' => 'Übergabeberichte', 'inbetriebnahme' => 'Inbetriebnahmeprotokolle'] as $k => $n): ?>
+                <option value="<?= View::e($k) ?>"<?= $artFilter === $k ? ' selected' : '' ?>><?= View::e($n) ?></option>
+            <?php endforeach; ?>
+        </select>
         <select name="status" aria-label="Status" data-absenden>
             <option value="">alle Stände</option>
             <?php foreach (BerichtService::STATUS as $k => $n): ?>
@@ -41,18 +53,19 @@ $datum = static fn (string $d): string => preg_match('/^(\d{4})-(\d{2})-(\d{2})$
 <div class="card">
     <div class="table-wrap">
         <table class="tabelle-karten">
-            <thead><tr><th>Bericht</th><th>Stand</th><th>Kunde</th><th>Veranstaltung</th><th>Anlage</th><th>Prüfdatum</th></tr></thead>
+            <thead><tr><th>Bericht</th><th>Art</th><th>Stand</th><th>Kunde</th><th>Veranstaltung</th><th>Anlage</th><th>Prüfdatum</th></tr></thead>
             <tbody>
             <?php if ($liste === []): ?>
-                <tr><td colspan="6" class="muted"><?= array_filter($filter) !== [] ? 'Nichts gefunden.' : 'Noch kein Übergabebericht.' ?>
-                    <?= View::can('berichte.manage') ? 'Angelegt wird er im Aufbau, an der Anlage oder über „Neuer Bericht“.' : '' ?></td></tr>
+                <tr><td colspan="7" class="muted"><?= array_filter($filter) !== [] ? 'Nichts gefunden.' : 'Noch kein Protokoll.' ?>
+                    <?= View::can('berichte.manage') ? 'Angelegt wird es im Aufbau, an der Anlage oder über „Neuer Bericht“ bzw. „Inbetriebnahme“.' : '' ?></td></tr>
             <?php endif; ?>
             <?php foreach ($liste as $b): ?>
-                <tr>
+                <tr data-art="<?= View::e((string) $b['art']) ?>">
                     <td data-label="Bericht"><a href="/berichte/<?= (int) $b['id'] ?>"><strong><?= View::e($b['nummer'] ?? ('Entwurf #' . $b['id'])) ?></strong></a>
                         <?= (int) $b['fassung'] > 1 ? '<span class="small muted">Fassung ' . (int) $b['fassung'] . '</span>' : '' ?>
                         <?php if ((string) ($b['rm_nummer'] ?? '') !== ''): ?><div class="small muted">Rentalmanagement <?= View::e((string) $b['rm_nummer']) ?></div>
                         <?php elseif ((string) $b['ewx_nummer'] !== ''): ?><div class="small muted">Eventworx <?= View::e($b['ewx_nummer']) ?></div><?php endif; ?></td>
+                    <td data-label="Art"><span class="badge<?= $b['art'] === 'inbetriebnahme' ? ' info' : '' ?>"><?= View::e($artKurz[$b['art']] ?? (string) $b['art']) ?></span></td>
                     <td data-label="Stand"><span class="badge <?= $klasse[$b['status']] ?? '' ?>"><?= View::e(BerichtService::STATUS[$b['status']] ?? $b['status']) ?></span></td>
                     <td data-label="Kunde"><?= View::e($b['kunde_name'] !== '' ? $b['kunde_name'] : '–') ?></td>
                     <td data-label="Veranstaltung"><?= View::e($b['veranstaltung'] !== '' ? $b['veranstaltung'] : '–') ?></td>

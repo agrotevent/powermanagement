@@ -1094,7 +1094,7 @@ gleich(holen($basis . '/profil')['status'], 200, 'nach Seiten, Geräten, Clouds 
 // Kundenmodus beginnt mittendrin. Das Dashboard darf danach nicht mit
 // Navigation ankommen – die Sperre per BroadcastChannel hat diesen Reiter
 // nie erreicht, er lud ja noch –, sondern führt zur Kundenseite.
-$geprueft = (int) ($abfrage("SELECT id FROM berichte WHERE status = 'geprueft' ORDER BY nummer LIMIT 1")[0]['id'] ?? 0);
+$geprueft = (int) ($abfrage("SELECT id FROM berichte WHERE status = 'geprueft' AND art = 'uebergabe' ORDER BY nummer LIMIT 1")[0]['id'] ?? 0);
 pruefe($geprueft > 0, 'Kundenmodus: ein vom Prüfer unterschriebener Bericht im Demo-Gelände');
 if ($geprueft > 0) {
     $kunde = '/berichte/' . $geprueft . '/kunde';

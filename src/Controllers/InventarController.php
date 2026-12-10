@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Auth\Auth;
 use App\Auth\Zugriff;
 use App\Berichte\BerichtService;
+use App\Berichte\InbetriebnahmeService;
 use App\Geraetepruefung\Prueflinge;
 use App\Messung\Messdaten;
 use App\Services\AnlagenService;
@@ -63,6 +64,9 @@ final class InventarController extends Controller
             'geschichte'  => $geschichte,
             'darf'        => Auth::can('inventar.manage'),
             'letztePruefung' => Auth::can('berichte.view') ? BerichtService::letzteAnInventar((int) $item['id']) : null,
+            // Generatoren: Inbetriebnahmeprotokoll „Stromerzeuger“ – nur mit „Datenquellen ansehen“ (wie die Auswahl).
+            'inbetriebnahmeNeu' => $item['art'] === 'generator' && Auth::can('berichte.manage') && Auth::can('datenquellen.view'),
+            'letzteInbetriebnahme' => $item['art'] === 'generator' && Auth::can('berichte.view') ? InbetriebnahmeService::letzteAnInventar((int) $item['id']) : null,
             // Geräteprüfung (DGUV V3): der verknüpfte Prüfling – nur mit „geraetepruefung.view“, nie an einem Tanksensor.
             'geraetepruefung' => Auth::can('geraetepruefung.view') && $item['art'] !== 'tanksensor'
                 ? ['pruefling' => Prueflinge::fuerInventar((int) $item['id']), 'pflegen' => Auth::can('geraetepruefung.manage')] : null,

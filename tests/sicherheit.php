@@ -239,15 +239,18 @@ try {
         'geraetepruefung.js: keine Zeit, kein Druck, kein fetch ohne Zeitgrenze');
     // Abmelden: bericht.js hört vorher (Capture) und schreibt danach nichts mehr zurück – sonst
     // legte pagehide den gerade gelöschten Entwurf mit Kundendaten wieder ab.
-    pruefe(preg_match('/document\.addEventListener\(\'submit\', function \(e\) \{[^}]*form\[action="\/logout"\][\s\S]{0,600}?uebernahme = true;[\s\S]{0,200}?\}, true\);/',
-        (string) file_get_contents($js . 'bericht.js')) === 1, 'bericht.js: Abmelden im Capture, danach kein lokaler Entwurf mehr');
+    foreach (['bericht.js', 'bericht-inbetriebnahme.js'] as $datei) {
+        pruefe(preg_match('/document\.addEventListener\(\'submit\', function \(e\) \{[^}]*form\[action="\/logout"\][\s\S]{0,600}?uebernahme = true;[\s\S]{0,200}?\}, true\);/',
+            (string) file_get_contents($js . $datei)) === 1, $datei . ': Abmelden im Capture, danach kein lokaler Entwurf mehr');
+    }
     // Netz: jede Anfrage der Berichte mit Zeitgrenze (PMNetz, AbortController) – kein fetch ohne.
     $app = (string) file_get_contents($js . 'app.js');
     pruefe(str_contains($app, 'window.PMNetz') && str_contains($app, 'AbortController') && str_contains($app, "BroadcastChannel('pm-kundenmodus')"),
         'app.js: POST mit Zeitgrenze, Sperre anderer Tabs im Kundenmodus');
-    foreach (['bericht.js', 'bericht-kunde.js', 'unterschrift.js'] as $datei) {
+    foreach (['bericht.js', 'bericht-inbetriebnahme.js', 'bericht-kunde.js', 'unterschrift.js'] as $datei) {
         pruefe(!str_contains((string) file_get_contents($js . $datei), 'fetch('), $datei . ': kein fetch ohne Zeitgrenze');
     }
+    pruefe(str_contains((string) file_get_contents($js . 'bericht-inbetriebnahme.js'), 'window.PMNetz.post('), 'bericht-inbetriebnahme.js: Netz nur über PMNetz');
     pruefe(str_contains((string) file_get_contents($js . 'bericht-kunde.js'), "BroadcastChannel('pm-kundenmodus')"), 'bericht-kunde.js meldet den Kundenmodus an andere Tabs');
     // Die Fläche selbst: Handballen zuerst, dann Stift; viele Punkte mit großen Koordinaten.
     $node = trim((string) shell_exec('command -v node 2>/dev/null'));
@@ -351,6 +354,16 @@ try {
         $text = (string) file_get_contents($datei);
         $name = basename(dirname($datei)) . '/' . basename($datei);
         pruefe(preg_match('/<script(?![^>]*\bnonce=)/i', $text) !== 1, $name . ': kein <script> ohne Nonce');
+        pruefe(preg_match('/\son[a-z]+\s*=/i', $text) !== 1 && stripos($text, 'javascript:') === false, $name . ': kein on…= und kein javascript:');
+    }
+    // Die Ansichten der Inbetriebnahmeprotokolle – ausdrücklich: gar kein Inline-Skript, kein on…=, kein javascript:.
+    $ibAnsichten = glob(dirname(__DIR__) . '/resources/views/inbetriebnahme/*.php') ?: [];
+    gleich(array_map('basename', $ibAnsichten), ['_abschluss.php', '_aggregat.php', '_ansicht.php', '_ergebnis.php', '_kopf.php', 'formular.php', 'neu.php'],
+        'Ansichten der Inbetriebnahmeprotokolle gefunden');
+    foreach ($ibAnsichten as $datei) {
+        $text = (string) file_get_contents($datei);
+        $name = 'inbetriebnahme/' . basename($datei);
+        pruefe(preg_match('/<script\b/i', $text) !== 1, $name . ': kein Inline-Skript');
         pruefe(preg_match('/\son[a-z]+\s*=/i', $text) !== 1 && stripos($text, 'javascript:') === false, $name . ': kein on…= und kein javascript:');
     }
     // Die Ansichten der Geräteprüfung: gar kein Inline-Skript, kein on…=, kein javascript:.

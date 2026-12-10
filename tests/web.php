@@ -2382,6 +2382,229 @@ try {
         'Formular der Korrektur nennt Fassung und Grund');
     $r = aufruf($basis, $admin['dose'], 'GET', '/berichte/' . $b3);
     pruefe(str_contains($r['text'], 'Eine Korrektur ist in Arbeit') && !str_contains($r['text'], 'action="/berichte/' . $b3 . '/korrektur"'), 'Vorgänger: Hinweis auf die offene Korrektur');
+
+    // ---------------------------------------------------- Inbetriebnahmeprotokolle „Stromerzeuger“
+    $geraetId = (int) Database::scalar('SELECT id FROM pruefgeraete WHERE fabrikat = ?', [$kennung]);
+    $ibGen = (int) \App\Services\AnlagenService::speichern(null, ['art' => 'generator', 'name' => $kennung . ' Aggregat', 'kennung' => $kennung . '-G100',
+        'hersteller' => 'Musterwerk', 'modell' => 'SG 100', 'nennleistung_kva' => '100', 'site_id' => $bSite, 'floor_id' => $bEtage, 'ohne_anschluesse' => true])['id'];
+    $ibInv = (int) \App\Services\InventarService::speichern(null, ['art' => 'generator', 'kennung' => $kennung . '-G60', 'name' => 'Lageraggregat', 'seriennummer' => 'SN-' . $kennung])['id'];
+    $ibVertInv = (int) \App\Services\InventarService::speichern(null, ['art' => 'verteilung', 'kennung' => $kennung . '-V1', 'name' => 'Verteiler'])['id'];
+    array_push($auditZiele, ['objekt', $ibGen], ['inventar', $ibInv], ['inventar', $ibVertInv]);
+    pruefe($ibGen > 0 && $ibInv > 0 && $ibVertInv > 0, 'IB: Generator am Standort, Generator und Verteiler im Inventar angelegt');
+    $ibZahl = static fn (): int => (int) Database::scalar("SELECT COUNT(*) FROM berichte WHERE art = 'inbetriebnahme' AND erstellt_von IN (" . implode(',', array_map('intval', $benutzer)) . ')');
+
+    // Auswahlseite: Wo? und Welche?
+    $r = aufruf($basis, $admin['dose'], 'GET', '/berichte/inbetriebnahme/neu');
+    pruefe($r['status'] === 200 && phpMeldung($r['text']) === null && str_contains($r['text'], '<option value="' . $bSite . '">')
+        && str_contains($r['text'], 'href="/berichte/inbetriebnahme/neu?site=ohne"'), 'IB-Auswahl: Standorte mit „bearbeiten“ und „Ohne Standort“');
+    $ohneSkript('/berichte/inbetriebnahme/neu', $r['text']);
+    $r = aufruf($basis, $admin['dose'], 'GET', '/berichte/inbetriebnahme/neu?site=' . $bSite);
+    pruefe($r['status'] === 200 && phpMeldung($r['text']) === null && str_contains($r['text'], 'name="objekte[]" value="' . $ibGen . '"')
+        && !str_contains($r['text'], 'value="' . $bVert . '"') && !str_contains($r['text'], 'value="' . $bTank . '"')
+        && str_contains($r['text'], 'name="inventar[]" value="' . $ibInv . '"') && !str_contains($r['text'], 'value="' . $ibVertInv . '"')
+        && str_contains($r['text'], 'data-ib-filter') && str_contains($r['text'], 'data-suchtext=') && str_contains($r['text'], '/assets/js/bericht-inbetriebnahme.js'),
+        'IB-Auswahl am Standort: nur Generatoren (Anlage und Inventar), kein Tank, keine Verteilung, Filter');
+    $ohneSkript('/berichte/inbetriebnahme/neu?site=', $r['text']);
+    $r = aufruf($basis, $admin['dose'], 'GET', '/berichte/inbetriebnahme/neu?site=ohne');
+    pruefe($r['status'] === 200 && !str_contains($r['text'], 'name="objekte[]"') && str_contains($r['text'], 'name="inventar[]" value="' . $ibInv . '"')
+        && str_contains($r['text'], 'name="ohne" value="1"'), 'IB-Auswahl ohne Standort: nur Inventar und von Hand');
+    pruefe(str_contains(aufruf($basis, $admin['dose'], 'GET', '/berichte/inbetriebnahme/neu?anlage=' . $ibGen)['text'], 'value="' . $ibGen . '" checked'),
+        'IB-Auswahl von der Anlage: dieser Generator vorausgewählt');
+    pruefe(str_contains(aufruf($basis, $admin['dose'], 'GET', '/berichte/inbetriebnahme/neu?site=ohne&inventar=' . $ibInv)['text'], 'value="' . $ibInv . '" checked'),
+        'IB-Auswahl vom Inventar: dieses Stück vorausgewählt');
+    gleich(aufruf($basis, $admin['dose'], 'GET', '/berichte/inbetriebnahme/neu?zu=' . $b2Id)['status'], 404, 'IB-Auswahl mit `zu` eines Übergabeberichts → 404');
+    gleich(aufruf($basis, $bplaner['dose'], 'GET', '/berichte/inbetriebnahme/neu?site=' . $bSite)['status'], 403, 'IB-Auswahl ohne „bearbeiten“ am Standort → 403');
+    gleich(aufruf($basis, $bkunde['dose'], 'GET', '/berichte/inbetriebnahme/neu')['status'], 403, 'IB-Auswahl ohne „ausfüllen“ → 403');
+
+    // Ohne „Datenquellen ansehen“: kein Inventar, IDs abgelehnt.
+    $ibPlanerRolle = $rolleId('ibplaner', ['berichte.view', 'berichte.manage', 'anlagen.view']);
+    $benutzer['ibplaner'] = BenutzerService::anlegen($kennung . '-ibplaner', $kennwort, $rolleKey($ibPlanerRolle), false);
+    BenutzerService::freigabeSpeichern(['subject_type' => 'user', 'subject_id' => $benutzer['ibplaner'], 'ziel_art' => 'site', 'ziel_id' => $bSite, 'darf_bearbeiten' => 1]);
+    $ibplaner = anmelden($basis, $kennung . '-ibplaner', $kennwort);
+    $dosen[] = $ibplaner['dose'];
+    $r = aufruf($basis, $ibplaner['dose'], 'GET', '/berichte/inbetriebnahme/neu?site=' . $bSite);
+    pruefe($r['status'] === 200 && str_contains($r['text'], 'value="' . $ibGen . '"') && !str_contains($r['text'], 'name="inventar[]"'),
+        'ohne „Datenquellen ansehen“: Anlagen ja, kein Inventar');
+    $vorher = $ibZahl();
+    $r = aufruf($basis, $ibplaner['dose'], 'POST', '/berichte/inbetriebnahme/anlegen', ['site_id' => $bSite, 'inventar' => [$ibInv], '_token' => $ibplaner['token']]);
+    pruefe($r['status'] === 302 && $r['ziel'] === '/berichte/inbetriebnahme/neu?site=' . $bSite && $ibZahl() === $vorher
+        && str_contains(aufruf($basis, $ibplaner['dose'], 'GET', (string) $r['ziel'])['text'], 'gehört nicht hierher'),
+        'ohne „Datenquellen ansehen“: Inventar-ID abgelehnt, nichts angelegt, Meldung');
+
+    // Anlegen: fremde IDs abgelehnt (dieselbe Meldung), dann mit Anlage, Inventar und von Hand
+    foreach (['Verteilung' => ['objekte' => [$bVert]], 'Tank' => ['objekte' => [$bTank]], 'Verteiler aus dem Inventar' => ['inventar' => [$ibVertInv]],
+        'keine Auswahl' => []] as $was => $felder) {
+        $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/inbetriebnahme/anlegen', $felder + ['site_id' => $bSite, '_token' => $admin['token']]);
+        pruefe($r['status'] === 302 && str_starts_with((string) $r['ziel'], '/berichte/inbetriebnahme/neu') && $ibZahl() === $vorher, 'IB anlegen mit ' . $was . ' abgelehnt');
+    }
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/inbetriebnahme/anlegen', ['site_id' => $bSite, 'objekte' => [$ibGen]]);
+    pruefe($r['status'] === 419 || ($r['status'] === 302 && $ibZahl() === $vorher), 'IB anlegen ohne Token → nichts angelegt');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/inbetriebnahme/anlegen', ['site_id' => $bSite, 'aufbau_id' => $bAufbau, 'objekte' => [$ibGen],
+        'inventar' => [$ibInv], 'von_hand' => 1, '_token' => $admin['token']]);
+    $ib = (int) Database::scalar("SELECT id FROM berichte WHERE art = 'inbetriebnahme' AND site_id = ? ORDER BY id DESC LIMIT 1", [$bSite]);
+    $ibZeilen = Database::select('SELECT z, objekt_id, inventar_id FROM bericht_aggregate WHERE bericht_id = ? ORDER BY id', [$ib]);
+    pruefe($ib > 0 && $r['status'] === 302 && $r['ziel'] === '/berichte/' . $ib . '#aggregat-' . $ibZeilen[0]['z'] && count($ibZeilen) === 3,
+        'IB angelegt: Weiterleitung auf das erste Aggregat, drei Aggregate (Anlage, Inventar, von Hand) ' . $r['ziel']);
+    $form = aufruf($basis, $admin['dose'], 'GET', '/berichte/' . $ib);
+    pruefe($form['status'] === 200 && phpMeldung($form['text']) === null && str_contains($form['text'], 'data-bericht="' . $ib . '"') && substr_count($form['text'], 'data-aggregat="') === 3
+        && str_contains($form['text'], '/assets/js/bericht-inbetriebnahme.js') && !str_contains($form['text'], '/assets/js/bericht.js')
+        && str_contains($form['text'], 'data-feld="w.u12.w"') && str_contains($form['text'], 'data-feld="netz.form"') && !str_contains($form['text'], 'data-zeile=')
+        && str_contains($form['text'], 'href="/berichte/inbetriebnahme/neu?zu=' . $ib . '"') && str_contains($form['text'], 'data-aggregat-entfernen')
+        && !str_contains($form['text'], $kennung . ' Bühnentank'), 'IB-Formular: je Aggregat ein Block mit relativen Feldern, eigenes Skript, kein Tank');
+    $ohneSkript('/berichte/' . $ib . ' (IB-Formular)', $form['text']);
+    pruefe(str_contains($form['text'], 'aus Anlage') && str_contains($form['text'], 'aus Inventar') && !preg_match('/data-feld="netz\.form"[^>]*checked/', $form['text']),
+        'IB-Formular: Marken „aus Anlage“ und „aus Inventar“, Netzform ohne Vorwahl');
+
+    // Autosave: 200 mit Bewertung je Aggregat; doppelt 200; 409; 422; IDs aus dem Browser wirkungslos
+    $b = BerichtService::find($ib);
+    $i = $b['inhalt'];
+    $z1 = (string) $i['aggregate'][0]['z'];
+    $i['aggregate'][0]['w']['u12'] = ['op' => '', 'w' => '460'];
+    $i['aggregate'][0]['objekt_id'] = (string) $bVert;
+    $i['aggregate'][0]['quelle'] = 'hand';
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/speichern', ['version' => $b['version'], 'inhalt' => json_encode($i), '_token' => $admin['token']], $json);
+    $j = json_decode($r['text'], true) ?? [];
+    pruefe($r['status'] === 200 && ($j['version'] ?? 0) === (int) $b['version'] + 1 && ($j['bewertung']['aggregate'][$z1]['auto'] ?? '') === 'mangel'
+        && isset($j['abschnitte']['aggregate']), 'IB-Autosave: 200 mit Bewertung je Aggregat (U 15 % daneben → Mangel) und Stand je Abschnitt');
+    $nachher = BerichtService::find($ib)['inhalt']['aggregate'][0];
+    pruefe($nachher['objekt_id'] === (string) $ibGen && $nachher['quelle'] !== 'hand' && $nachher['w']['u12']['w'] === '460', 'IB-Autosave: Server-Felder aus dem gespeicherten Aggregat');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/speichern', ['version' => $b['version'], 'inhalt' => json_encode($i), '_token' => $admin['token']], $json);
+    gleich($r['status'], 200, 'IB-Autosave doppelt (Antwort verloren) → 200');
+    $anders = $i;
+    $anders['kopf']['ort'] = 'Anderswo';
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/speichern', ['version' => $b['version'], 'inhalt' => json_encode($anders), '_token' => $admin['token']], $json);
+    gleich($r['status'], 409, 'IB-Autosave mit veralteter Version → 409');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/speichern', ['version' => $b['version'] + 1, 'inhalt' => str_repeat('x', 600000), '_token' => $admin['token']], $json);
+    gleich($r['status'], 422, 'IB-Autosave über 512 KB → 422');
+
+    // Hinzufügen und Entfernen: CSRF, Version, fremde IDs
+    $v = static fn (int $id): int => (int) BerichtService::find($id)['version'];
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/aggregate', ['version' => $v($ib), 'von_hand' => 1], $json);
+    pruefe($r['status'] === 419 && count(Database::select('SELECT id FROM bericht_aggregate WHERE bericht_id = ?', [$ib])) === 3, 'Hinzufügen ohne Token → 419, nichts hinzugefügt');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/aggregate', ['version' => $v($ib), 'objekte' => [$bVert], '_token' => $admin['token']], $json);
+    pruefe($r['status'] === 403 && count(Database::select('SELECT id FROM bericht_aggregate WHERE bericht_id = ?', [$ib])) === 3, 'Hinzufügen einer Verteilung → 403, nichts hinzugefügt');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $b2Id . '/aggregate', ['version' => $v($b2Id), 'von_hand' => 1, '_token' => $admin['token']], $json);
+    gleich($r['status'], 404, 'Hinzufügen zu einem Übergabebericht → 404');
+    $r = aufruf($basis, $admin['dose'], 'GET', '/berichte/inbetriebnahme/neu?zu=' . $ib);
+    pruefe($r['status'] === 200 && phpMeldung($r['text']) === null && preg_match('/value="' . $ibGen . '"[^>]*checked disabled/', $r['text']) === 1
+        && str_contains($r['text'], 'action="/berichte/' . $ib . '/aggregate"') && str_contains($r['text'], 'schon im Protokoll'), 'Auswahl mit `zu`: Vorhandene angehakt und gesperrt');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/aggregate', ['version' => $v($ib), 'von_hand' => 1, '_token' => $admin['token']]);
+    $ibZeilen = Database::select('SELECT z FROM bericht_aggregate WHERE bericht_id = ? ORDER BY id', [$ib]);
+    pruefe($r['status'] === 302 && count($ibZeilen) === 4 && $r['ziel'] === '/berichte/' . $ib . '#aggregat-' . $ibZeilen[3]['z'], 'Generator von Hand hinzugefügt → zum neuen Aggregat');
+    $zNeu = (string) $ibZeilen[3]['z'];
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/aggregate/entfernen', ['version' => $v($ib), 'z' => $zNeu], $json);
+    gleich($r['status'], 419, 'Entfernen ohne Token → 419');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/aggregate/entfernen', ['version' => $v($ib) - 1, 'z' => $zNeu, '_token' => $admin['token']], $json);
+    gleich($r['status'], 409, 'Entfernen mit veralteter Version → 409');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/aggregate/entfernen', ['version' => $v($ib), 'z' => 'a00000000', '_token' => $admin['token']], $json);
+    gleich($r['status'], 404, 'Entfernen eines unbekannten Aggregats → 404');
+    $r = aufruf($basis, $bplaner['dose'], 'POST', '/berichte/' . $ib . '/aggregate/entfernen', ['version' => $v($ib), 'z' => $zNeu, '_token' => $bplaner['token']], $json);
+    pruefe(in_array($r['status'], [403, 404], true), 'Entfernen ohne „bearbeiten“ → ' . $r['status']);
+    $vorEntfernen = $v($ib);
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/aggregate/entfernen', ['version' => $vorEntfernen, 'z' => $zNeu, '_token' => $admin['token']], $json);
+    $j = json_decode($r['text'], true) ?? [];
+    pruefe($r['status'] === 200 && ($j['version'] ?? 0) === $vorEntfernen + 1 && count(Database::select('SELECT id FROM bericht_aggregate WHERE bericht_id = ?', [$ib])) === 3
+        && count(BerichtService::find($ib)['inhalt']['aggregate']) === 3, 'Entfernen: 200 mit neuer Version, Aggregat weg (Tabelle und Inhalt)');
+
+    // Liste mit Art, Knöpfe an Anlage und Inventar nur bei Generatoren
+    $r = aufruf($basis, $admin['dose'], 'GET', '/berichte?art=inbetriebnahme');
+    pruefe($r['status'] === 200 && phpMeldung($r['text']) === null && str_contains($r['text'], 'href="/berichte/' . $ib . '"') && !str_contains($r['text'], 'href="/berichte/' . $b2Id . '"')
+        && str_contains($r['text'], '<tr data-art="inbetriebnahme">') && !str_contains($r['text'], '<tr data-art="uebergabe">'), 'Liste ?art=inbetriebnahme: nur Inbetriebnahmeprotokolle');
+    $r = aufruf($basis, $admin['dose'], 'GET', '/berichte');
+    pruefe(str_contains($r['text'], '<tr data-art="inbetriebnahme">') && str_contains($r['text'], '<tr data-art="uebergabe">') && str_contains($r['text'], 'href="/berichte/inbetriebnahme/neu"'),
+        'Liste: beide Arten mit Abzeichen, Knopf „+ Inbetriebnahme“');
+    $r = aufruf($basis, $admin['dose'], 'GET', '/anlagen/' . $ibGen);
+    pruefe($r['status'] === 200 && phpMeldung($r['text']) === null && str_contains($r['text'], 'href="/berichte/inbetriebnahme/neu?anlage=' . $ibGen . '"')
+        && str_contains($r['text'], 'Letzte Inbetriebnahme'), 'Anlage (Generator): Knopf „Inbetriebnahme“ und „Letzte Inbetriebnahme“');
+    $r = aufruf($basis, $admin['dose'], 'GET', '/anlagen/' . $bVert);
+    pruefe(!str_contains($r['text'], '/berichte/inbetriebnahme/neu') && !str_contains($r['text'], 'Letzte Inbetriebnahme'), 'Anlage (Verteilung): kein Knopf „Inbetriebnahme“');
+    $r = aufruf($basis, $admin['dose'], 'GET', '/inventar/' . $ibInv);
+    pruefe($r['status'] === 200 && phpMeldung($r['text']) === null && str_contains($r['text'], 'href="/berichte/inbetriebnahme/neu?inventar=' . $ibInv . '"')
+        && str_contains($r['text'], 'Letzte Inbetriebnahme'), 'Inventar (Generator): Knopf „Inbetriebnahme“');
+    pruefe(!str_contains(aufruf($basis, $admin['dose'], 'GET', '/inventar/' . $ibVertInv)['text'], '/berichte/inbetriebnahme/neu'), 'Inventar (Verteiler): kein Knopf „Inbetriebnahme“');
+    $r = aufruf($basis, $admin['dose'], 'GET', '/aufbau/' . $bAufbau);
+    pruefe(str_contains($r['text'], '<span class="badge info">Inbetriebnahme</span>'), 'Aufbau-Karte: Abzeichen der Art');
+
+    // Ausfüllen, unterschreiben, Leseansicht, PDF, Kundenmodus
+    $b = BerichtService::find($ib);
+    $i = $b['inhalt'];
+    $kurz = [];
+    foreach (['besichtigung' => \App\Berichte\InbetriebnahmeKatalog::besichtigung(), 'erprobung' => \App\Berichte\InbetriebnahmeKatalog::erprobung()] as $teil => $katalog) {
+        foreach ($katalog as $s => $punkt) {
+            if ($punkt['kurz']) {
+                $kurz[$teil][$s] = 'io';
+            }
+        }
+    }
+    $werte = ['u12' => ['op' => '', 'w' => '401'], 'u23' => ['op' => '', 'w' => '399'], 'u31' => ['op' => '', 'w' => '400'], 'f' => ['op' => '', 'w' => '50.1'],
+        'drehfeld' => 'rechts', 'riso' => ['op' => '>', 'w' => '550'], 'riso_u' => '500', 'erdung' => ['op' => '', 'w' => '12.4'], 'erdung_methode' => 'Zangenmessung',
+        'idelta' => ['op' => '', 'w' => '21'], 'ta' => ['op' => '', 'w' => '24'], 'ub' => ['op' => '', 'w' => '1.2'], 'last_kw' => '40', 'probelauf_min' => '30'];
+    foreach ($i['aggregate'] as $n => $a) {
+        $i['aggregate'][$n]['daten']['bezeichnung'] = $a['daten']['bezeichnung'] !== '' ? $a['daten']['bezeichnung'] : 'Fremdaggregat ' . $n;
+        $i['aggregate'][$n]['daten']['hersteller'] = $a['daten']['hersteller'] !== '' ? $a['daten']['hersteller'] : 'Musterwerk';
+        $i['aggregate'][$n]['daten']['typ'] = $a['daten']['typ'] !== '' ? $a['daten']['typ'] : 'SG 60';
+        $i['aggregate'][$n]['daten']['seriennummer'] = 'SN-' . $n;
+        $i['aggregate'][$n]['netz']['form'] = 'TN-S';
+        $i['aggregate'][$n]['netz']['rcd'] = ['bez' => 'F1', 'in' => '125', 'typ' => 'A', 'idn' => '30', 's' => '0'];
+        $i['aggregate'][$n]['w'] = array_replace($a['w'], $werte);
+        $i['aggregate'][$n]['punkte'] = $kurz;
+    }
+    $i['kopf']['kunde']['firma'] = $kennung . ' Kunde GmbH';
+    $i['kopf']['ort'] = 'Musterstadt';
+    $i['kopf']['einsatzort'] = 'Nordwiese 1';
+    $i['grundlage']['normen'] = ['dguv-i-203-032', '0100-551'];
+    $i['grundlage']['grund'] = 'erstinbetriebnahme';
+    $i['messung']['geraete'] = [(string) $geraetId];
+    $i['ergebnis']['betriebsbereit'] = 'ja';
+    $i['ergebnis']['maengelfrei'] = 'ja';
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/speichern', ['version' => $b['version'], 'inhalt' => json_encode($i), '_token' => $admin['token']], $json);
+    gleich($r['status'], 200, 'IB ausgefüllt gespeichert');
+    $p = json_decode(aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/pruefen', ['_token' => $admin['token']], $json)['text'], true) ?? [];
+    pruefe(($p['fehler'] ?? null) === [], 'IB prüfen: keine Fehler ' . json_encode($p['fehler'] ?? null, JSON_UNESCAPED_UNICODE));
+    $u = $unterschreiben($ib, ['warnungen' => array_column($p['warnungen'] ?? [], 'code')]);
+    $b = BerichtService::find($ib);
+    pruefe($u['status'] === 200 && $b['status'] === 'geprueft' && preg_match('/^IB-\d{4}-\d{4}$/', (string) $b['nummer']) === 1 && ($b['inhalt']['art'] ?? '') === 'inbetriebnahme',
+        'IB vom Prüfer unterschrieben → eingefroren mit Nummer ' . $b['nummer']);
+    $r = aufruf($basis, $admin['dose'], 'GET', '/berichte/' . $ib);
+    pruefe($r['status'] === 200 && phpMeldung($r['text']) === null && !str_contains($r['text'], 'data-bericht=') && str_contains($r['text'], 'Stromerzeugungsaggregate')
+        && str_contains($r['text'], 'Inbetriebnahmeprotokoll · ') && str_contains($r['text'], 'action="/berichte/' . $ib . '/kundenmodus"') && str_contains($r['text'], '✓ Integrität geprüft')
+        && !str_contains($r['text'], 'Messprotokoll') && str_contains($r['text'], 'Generator hinzugefügt'), 'IB-Leseansicht: Aggregate, Übergabe, Prüfnachweis, Verlauf mit „Generator hinzugefügt“');
+    $ohneSkript('/berichte/' . $ib . ' (IB unterschrieben)', $r['text']);
+    pruefe($pdfAntwort(aufruf($basis, $admin['dose'], 'GET', '/berichte/' . $ib . '/pdf'), $b['nummer'] . '.pdf'), 'IB-PDF (Vorschau): Kopfzeilen');
+    gleich(aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/speichern', ['version' => $b['version'], 'inhalt' => '{}', '_token' => $admin['token']], $json)['status'],
+        423, 'IB unterschrieben: Speichern → 423');
+    gleich(aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/aggregate', ['version' => $b['version'], 'von_hand' => 1, '_token' => $admin['token']], $json)['status'],
+        423, 'IB unterschrieben: Hinzufügen → 423');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/kundenmodus', ['_token' => $admin['token']]);
+    pruefe($r['status'] === 302 && $r['ziel'] === '/berichte/' . $ib . '/kunde', 'IB an den Kunden übergeben → Kundenseite');
+    $kSeite = aufruf($basis, $admin['dose'], 'GET', '/berichte/' . $ib . '/kunde');
+    pruefe($kSeite['status'] === 200 && phpMeldung($kSeite['text']) === null && str_contains($kSeite['text'], 'Inbetriebnahmeprotokoll ' . $b['nummer'])
+        && str_contains($kSeite['text'], 'Protokoll erhalten') && str_contains($kSeite['text'], 'Stromerzeuger übernommen') && str_contains($kSeite['text'], 'Übergabe-/Dokumentbestätigung')
+        && str_contains($kSeite['text'], 'Stromerzeugungsaggregate') && !str_contains($kSeite['text'], 'class="sidebar'), 'IB-Kundenseite: Überschrift, Häkchen und Texte der Inbetriebnahme');
+    $ohneSkript('/berichte/' . $ib . '/kunde', $kSeite['text']);
+    $ibKunde = ['striche' => unterschriftStriche(), 'name' => 'Kim Kunde', 'funktion' => 'Produktion', 'ort' => 'Musterstadt', 'vorbehalte' => '',
+        'anfrage' => bin2hex(random_bytes(16)), 'geraet_am' => gmdate('c'), '_token' => $admin['token'], 'inhalt_hash' => (string) $b['inhalt_hash']];
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/kunde/unterschreiben', $ibKunde + ['bestaetigungen' => ['uebernommen']], $json);
+    pruefe($r['status'] === 422 && BerichtService::find($ib)['status'] === 'geprueft', 'IB: Kunde ohne „Protokoll erhalten“ → 422');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/kunde/unterschreiben', $ibKunde + ['bestaetigungen' => ['erhalten', 'eingewiesen', 'uebernommen']], $json);
+    pruefe($r['status'] === 200 && BerichtService::find($ib)['status'] === 'abgeschlossen'
+        && Database::scalar('SELECT erzeuger FROM bericht_pdf WHERE bericht_id = ?', [$ib]) === \App\Berichte\InbetriebnahmePdf::ERZEUGER, 'IB: Kunde unterschreibt → abgeschlossen, PDF mit Erzeuger pm-ib-pdf-1');
+    $r = aufruf($basis, $admin['dose'], 'POST', '/berichte/' . $ib . '/kunde/beenden', ['kennwort' => $kennwort, '_token' => $admin['token']]);
+    pruefe($r['status'] === 302 && $r['ziel'] === '/berichte/' . $ib, 'IB: entsperrt → zurück zum Protokoll');
+    $r = aufruf($basis, $admin['dose'], 'GET', '/dashboard');
+    $admin['token'] = token($r['text']);
+    $r = aufruf($basis, $admin['dose'], 'GET', '/berichte/' . $ib . '/pdf');
+    pruefe($pdfAntwort($r, BerichtService::find($ib)['nummer'] . '.pdf') && hash('sha256', $r['text']) === BerichtService::pdfHash($ib), 'IB abgeschlossen: ausgeliefert werden die gespeicherten Bytes');
+    $r = aufruf($basis, $admin['dose'], 'GET', '/berichte/' . $ib);
+    pruefe(phpMeldung($r['text']) === null && substr_count($r['text'], '<svg class="unterschrift-svg"') === 2 && str_contains($r['text'], 'Stromerzeuger übernommen')
+        && str_contains($r['text'], 'data-titel="Inbetriebnahmeprotokoll ' . BerichtService::find($ib)['nummer'] . '"'), 'IB abgeschlossen: Unterschriften, Bestätigungen, Teilen mit Titel der Art');
+    $r = aufruf($basis, $admin['dose'], 'GET', '/anlagen/' . $ibGen);
+    pruefe(str_contains($r['text'], 'href="/berichte/' . $ib . '"') && str_contains($r['text'], (string) BerichtService::find($ib)['nummer']), 'Anlage: „Letzte Inbetriebnahme“ nennt das Protokoll');
+    $r = aufruf($basis, $admin['dose'], 'GET', '/berichte/inbetriebnahme/neu?site=' . $bSite);
+    pruefe(str_contains($r['text'], 'zuletzt in Betrieb genommen: ' . BerichtService::find($ib)['nummer']), 'IB-Auswahl: „zuletzt in Betrieb genommen“ am Generator');
+    $r = aufruf($basis, $bkunde['dose'], 'GET', '/berichte/' . $ib);
+    pruefe($r['status'] === 200 && phpMeldung($r['text']) === null && str_contains($r['text'], 'Stromerzeugungsaggregate') && !str_contains($r['text'], '/korrektur"'),
+        'Kunde mit Freigabe sieht das abgeschlossene IB (nur lesen)');
     gleich(serverMeldungen($serverFehler), [], 'keine PHP-Meldung im Fehlerprotokoll des Servers');
 } finally {
     foreach (Database::select('SELECT id FROM api_partner WHERE name LIKE ?', [$kennung . '%']) as $p) {

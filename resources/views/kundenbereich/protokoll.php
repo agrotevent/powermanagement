@@ -1,8 +1,8 @@
 <?php
 /**
  * Ein Protokoll zum Lesen – derselbe Inhalt wie im PDF (berichte/_ansicht
- * mit fuerKunde): Kopf, Besichtigung, Erprobung, Messprotokoll, Ergebnis,
- * Unterschriften. Nichts vom Personal: kein Lebenslauf, keine Knöpfe,
+ * bzw. inbetriebnahme/_ansicht nach der Art, mit fuerKunde): Kopf,
+ * Besichtigung, Erprobung, Messwerte, Ergebnis, Unterschriften. Nichts vom Personal: kein Lebenslauf, keine Knöpfe,
  * keine Verweise nach Rentalmanagement oder Eventworx. Dazu das gespeicherte PDF mit Prüfsumme.
  *
  * @var array<string,mixed> $kunde
@@ -14,18 +14,20 @@
  * @var ?array{id:int,nummer:string,fassung:int} $vorgaenger
  * @var ?array{id:int,nummer:string,fassung:int} $nachfolger
  */
+use App\Berichte\BerichtService;
 use App\Kunden\Kundenbereich;
 use App\Support\View;
 use App\Support\Zeit;
 
 $b = $bericht;
 $title = (string) $b['nummer'];
+$ib = ($b['art'] ?? 'uebergabe') === 'inbetriebnahme';
 $basis = Kundenbereich::PFAD . '/protokolle/';
 $datum = static fn (string $d): string => preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m) === 1 ? $m[3] . '.' . $m[2] . '.' . $m[1] : $d;
 $fassung = static fn (array $f): string => $f['nummer'] . ((int) $f['fassung'] > 1 ? ' (Fassung ' . (int) $f['fassung'] . ')' : '');
 ?>
 <a class="kb-zurueck" href="<?= View::e(Kundenbereich::PFAD . '/protokolle') ?>">← Alle Protokolle</a>
-<h1 class="kb-titel">Übergabebericht <?= View::e($fassung($b)) ?></h1>
+<h1 class="kb-titel"><?= View::e(BerichtService::ARTEN[$ib ? 'inbetriebnahme' : 'uebergabe']) ?> <?= View::e($fassung($b)) ?></h1>
 <p class="kb-einleitung"><?= View::e(implode(' · ', array_filter([(string) $b['titel'], (string) $b['veranstaltung'], (string) $b['standort'],
     'Prüfung am ' . $datum((string) $b['pruefdatum'])]))) ?></p>
 
@@ -52,4 +54,4 @@ $fassung = static fn (array $f): string => $f['nummer'] . ((int) $f['fassung'] >
     </div>
 </section>
 
-<?= View::partial('berichte/_ansicht', ['bericht' => $b, 'inhalt' => $inhalt, 'bewertung' => $bewertung, 'unterschriften' => $unterschriften, 'fuerKunde' => true]) ?>
+<?= View::partial($ib ? 'inbetriebnahme/_ansicht' : 'berichte/_ansicht', ['bericht' => $b, 'inhalt' => $inhalt, 'bewertung' => $bewertung, 'unterschriften' => $unterschriften, 'fuerKunde' => true]) ?>

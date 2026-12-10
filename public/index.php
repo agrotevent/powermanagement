@@ -14,6 +14,7 @@ use App\Controllers\BenutzerController;
 use App\Controllers\DashboardController;
 use App\Controllers\DatenquellenController;
 use App\Controllers\InstanzenController;
+use App\Controllers\InbetriebnahmeController;
 use App\Controllers\InventarController;
 use App\Controllers\EinstellungenController;
 use App\Controllers\GeraeteImportController;
@@ -278,12 +279,20 @@ $router->get('/aufbau/{id}/druck', [AufbauController::class, 'druck'], 'anlagen.
 $router->get('/berichte', [BerichtController::class, 'index'], 'berichte.view');
 $router->get('/berichte/neu', [BerichtController::class, 'neu'], 'berichte.manage');
 $router->post('/berichte/anlegen', [BerichtController::class, 'anlegen'], 'berichte.manage');
+// Inbetriebnahmeprotokolle „Stromerzeuger“: Generatoren wählen und anlegen; alles Weitere über /berichte/{id}
+// (BerichtService verzweigt nach der Art). Generatoren kommen und gehen nur über /aggregate…, nie im Autosave.
+// Ohne eigene Seite fiele /berichte/inbetriebnahme unter /berichte/{id} – etwa beim Rücksprung nach einer Schreibsperre (Router::hatSeite()).
+$router->get('/berichte/inbetriebnahme', [InbetriebnahmeController::class, 'liste'], 'berichte.view');
+$router->get('/berichte/inbetriebnahme/neu', [InbetriebnahmeController::class, 'neu'], 'berichte.manage');
+$router->post('/berichte/inbetriebnahme/anlegen', [InbetriebnahmeController::class, 'anlegen'], 'berichte.manage');
 $router->get('/berichte/pruefgeraete', [PruefgeraeteController::class, 'index'], 'berichte.view');
 $router->post('/berichte/pruefgeraete/speichern', [PruefgeraeteController::class, 'speichern'], 'berichte.manage');
 $router->get('/berichte/{id}', [BerichtController::class, 'show'], 'berichte.view');
 $router->get('/berichte/{id}/pdf', [BerichtController::class, 'pdf'], 'berichte.view');
 $router->post('/berichte/{id}/speichern', [BerichtController::class, 'speichern'], 'berichte.manage');
 $router->post('/berichte/{id}/kreise', [BerichtController::class, 'kreise'], 'berichte.manage');
+$router->post('/berichte/{id}/aggregate', [InbetriebnahmeController::class, 'hinzufuegen'], 'berichte.manage');
+$router->post('/berichte/{id}/aggregate/entfernen', [InbetriebnahmeController::class, 'entfernen'], 'berichte.manage');
 $router->post('/berichte/{id}/kunde-aus', [BerichtController::class, 'kundeAus'], 'berichte.manage');
 // Kundendaten aus Rentalmanagement (nur lesend): Suche in der Merkliste, Projekt laden – beide ohne Sitzungssperre.
 $router->post('/berichte/{id}/rental/suche', [BerichtController::class, 'rentalSuche'], 'berichte.rental');

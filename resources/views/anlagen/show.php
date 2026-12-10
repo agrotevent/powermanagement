@@ -84,6 +84,7 @@ $messgeraet = static function (array $m) use ($objekt, $auswertung, $live): stri
         <?php if (!$vorlage && View::can('statistik.view') && $messpunkte !== []): ?><a class="btn btn-sm" href="/statistik?anlage=<?= $id ?>">Statistik</a><?php endif; ?>
         <a class="btn btn-sm" href="/anlagen/<?= $id ?>/druck" target="_blank" rel="noopener">Dokumentation drucken</a>
         <?php if (!empty($berichtNeu)): ?><a class="btn btn-sm" href="/berichte/neu?anlage=<?= $id ?>">Übergabebericht</a><?php endif; ?>
+        <?php if (!empty($inbetriebnahmeNeu)): ?><a class="btn btn-sm" href="/berichte/inbetriebnahme/neu?anlage=<?= $id ?>">Inbetriebnahme</a><?php endif; ?>
         <?php if ($darfAendern): ?>
             <a class="btn btn-sm btn-primary" href="/anlagen/<?= $id ?>/bearbeiten">Bearbeiten</a>
         <?php endif; ?>
@@ -152,6 +153,10 @@ $messgeraet = static function (array $m) use ($objekt, $auswertung, $live): stri
                     <?php if (!$vorlage && View::can('berichte.view')): ?>
                         <dt>Letzte Prüfung</dt><dd><?php if (!empty($letztePruefung)): ?><a href="/berichte/<?= (int) $letztePruefung['id'] ?>"><?= View::e((string) ($letztePruefung['nummer'] ?? ('#' . $letztePruefung['id']))) ?></a>
                             am <?= View::e(preg_replace('/^(\d{4})-(\d{2})-(\d{2})$/', '$3.$2.$1', (string) $letztePruefung['pruefdatum'])) ?><?php else: ?><span class="muted">kein abgeschlossener Übergabebericht</span><?php endif; ?></dd>
+                    <?php endif; ?>
+                    <?php if (!$vorlage && $objekt['art'] === 'generator' && View::can('berichte.view')): ?>
+                        <dt>Letzte Inbetriebnahme</dt><dd><?php if (!empty($letzteInbetriebnahme)): ?><a href="/berichte/<?= (int) $letzteInbetriebnahme['id'] ?>"><?= View::e((string) ($letzteInbetriebnahme['nummer'] ?: ('#' . $letzteInbetriebnahme['id']))) ?></a>
+                            am <?= View::e(preg_replace('/^(\d{4})-(\d{2})-(\d{2})$/', '$3.$2.$1', (string) $letzteInbetriebnahme['pruefdatum'])) ?><?php else: ?><span class="muted">kein abgeschlossenes Inbetriebnahmeprotokoll</span><?php endif; ?></dd>
                     <?php endif; ?>
                     <?php foreach (AnlagenService::FELDER[$objekt['art']] as $k => [$beschriftung, $typ, $zusatz]): ?>
                         <?php if (isset($objekt['eigenschaften'][$k])): ?>

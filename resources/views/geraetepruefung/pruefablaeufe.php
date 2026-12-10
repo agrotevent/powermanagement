@@ -15,7 +15,7 @@ $darf = View::can('geraetepruefung.manage');
 // Prüfgeräte (auch Zubehör wie Messadapter) pflegt die Seite der Übergabeberichte – verlinkt nur für wen, der dort pflegen darf.
 $pruefgeraeteHinweis = View::can('berichte.view') && View::can('berichte.manage')
     ? 'Prüfgeräte und Zubehör (etwa den Messadapter MA 4) trägst du unter <a href="/berichte/pruefgeraete">Übergabeberichte → Prüfgeräte</a> ein.'
-    : 'Prüfgeräte und Zubehör (etwa den Messadapter MA 4) trägt ein, wer Übergabeberichte anlegt (Recht „Übergabeberichte anlegen …“) – '
+    : 'Prüfgeräte und Zubehör (etwa den Messadapter MA 4) trägt ein, wer Übergabeberichte anlegt (Recht „Übergabeberichte und Inbetriebnahmeprotokolle anlegen …“) – '
         . 'unter Übergabeberichte → Prüfgeräte.';
 $geraetText = static fn (array $g): string => trim($g['fabrikat'] . ' ' . $g['typ']) . ($g['seriennummer'] !== '' ? ', Nr. ' . $g['seriennummer'] : '')
     . ((int) $g['aktiv'] === 1 ? '' : ' (stillgelegt)');

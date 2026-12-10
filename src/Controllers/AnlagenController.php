@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Auth\Auth;
 use App\Auth\Zugriff;
 use App\Berichte\BerichtService;
+use App\Berichte\InbetriebnahmeService;
 use App\Messung\Messdaten;
 use App\Services\AnlagenService;
 use App\Services\InventarService;
@@ -248,6 +249,11 @@ final class AnlagenController extends Controller
             'letztePruefung' => (int) $objekt['ist_vorlage'] === 0 && Auth::can('berichte.view') ? BerichtService::letzteAnObjekt($id) : null,
             'berichtNeu'   => (int) $objekt['ist_vorlage'] === 0 && $objekt['site_id'] !== null && Auth::can('berichte.manage')
                 && Zugriff::darfStandortAendern((int) $objekt['site_id']),
+            // Generatoren: Inbetriebnahmeprotokoll „Stromerzeuger“ (anlegen nur mit „bearbeiten“ am Standort).
+            'inbetriebnahmeNeu' => $objekt['art'] === 'generator' && (int) $objekt['ist_vorlage'] === 0 && $objekt['site_id'] !== null && Auth::can('berichte.manage')
+                && Zugriff::darfStandortAendern((int) $objekt['site_id']),
+            'letzteInbetriebnahme' => $objekt['art'] === 'generator' && (int) $objekt['ist_vorlage'] === 0 && Auth::can('berichte.view')
+                ? InbetriebnahmeService::letzteAnObjekt($id) : null,
             'scripts'      => ['/assets/js/live.js'],
         ]);
     }
