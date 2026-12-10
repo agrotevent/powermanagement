@@ -387,7 +387,7 @@ final class Vorbelegung
     }
 
     /** „Aufbau ab 12.10.2026 08:00, Betrieb ab 13.10.2026 18:00, bis 16.10.2026 23:00“ */
-    private static function zeitraum(array $aufbau): string
+    public static function zeitraum(array $aufbau): string
     {
         $teile = [];
         if (!empty($aufbau['gestartet_am'])) {
@@ -403,7 +403,7 @@ final class Vorbelegung
     }
 
     /** Ort aus der Adresse des Standorts (Text nach der Postleitzahl), sonst aus den Einstellungen. */
-    private static function ort(?array $site): string
+    public static function ort(?array $site): string
     {
         $adresse = (string) ($site['address'] ?? '');
         if (preg_match('/\b\d{5}\s+([^,\n]+)/u', $adresse, $m) === 1) {
@@ -413,7 +413,7 @@ final class Vorbelegung
     }
 
     /** Die Prüfgeräte des letzten eigenen Berichts – nur aktive mit gültiger Kalibrierung. */
-    private static function letzteGeraete(string $datum): array
+    public static function letzteGeraete(string $datum): array
     {
         $id = Auth::id();
         if ($id === null) {

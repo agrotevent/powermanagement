@@ -332,7 +332,7 @@ final class BerichtSchema
         ];
     }
 
-    private static function felder(array $muster, mixed $roh): array
+    public static function felder(array $muster, mixed $roh): array
     {
         $roh = is_array($roh) ? $roh : [];
         $out = [];
@@ -391,7 +391,7 @@ final class BerichtSchema
      * hat ihn nicht entfernt, und der Wert ist derselbe. Neu hinzufügen kann
      * ihn der Browser nicht.
      */
-    private static function abgeleitet(array $rk, array $kreis, ?array $vorher): array
+    public static function abgeleitet(array $rk, array $kreis, ?array $vorher): array
     {
         if ($vorher === null || !is_array($vorher['abgeleitet'] ?? null)) {
             return [];
@@ -411,7 +411,7 @@ final class BerichtSchema
     }
 
     /** @return array<string,string> Prüfpunkt → io|nio|entf; nicht geprüfte fehlen */
-    private static function punkte(mixed $roh, array $katalog): array
+    public static function punkte(mixed $roh, array $katalog): array
     {
         $out = [];
         if (!is_array($roh)) {
@@ -427,7 +427,7 @@ final class BerichtSchema
     }
 
     /** @return list<string> */
-    private static function schluesselListe(mixed $roh, array $erlaubt, int $hoechstens): array
+    public static function schluesselListe(mixed $roh, array $erlaubt, int $hoechstens): array
     {
         $out = [];
         foreach (is_array($roh) ? $roh : [] as $w) {
@@ -439,7 +439,7 @@ final class BerichtSchema
     }
 
     /** @return list<string> IDs als Text (existieren und aktiv: prüft BerichtService) */
-    private static function idListe(mixed $roh, int $hoechstens): array
+    public static function idListe(mixed $roh, int $hoechstens): array
     {
         $out = [];
         foreach (is_array($roh) ? $roh : [] as $w) {
@@ -487,7 +487,7 @@ final class BerichtSchema
         return $s === '' || $s === '-0' ? '0' : $s;
     }
 
-    private static function zeile(mixed $roh, int $hoechstens): string
+    public static function zeile(mixed $roh, int $hoechstens): string
     {
         $s = self::skalarText($roh);
         $s = (string) preg_replace(self::BIDI, '', $s);
@@ -496,7 +496,7 @@ final class BerichtSchema
         return mb_substr($s, 0, $hoechstens);
     }
 
-    private static function text(mixed $roh, int $hoechstens): string
+    public static function text(mixed $roh, int $hoechstens): string
     {
         $s = str_replace(["\r\n", "\r", "\t"], ["\n", "\n", ' '], self::skalarText($roh));
         $s = (string) preg_replace(self::BIDI, '', $s);

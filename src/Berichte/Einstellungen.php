@@ -49,6 +49,17 @@ final class Einstellungen
             . 'verarbeitet (Art. 6 Abs. 1 lit. b und c DSGVO) und mit dem Bericht aufbewahrt. Gespeichert wird die Unterschrift nur als '
             . 'Linienzug, ohne Zeit- und Druckwerte. Verantwortlich ist der oben genannte Auftragnehmer.',
         'berichte.aufbewahrung_jahre' => '10',
+        // Inbetriebnahmeprotokolle „Stromerzeuger“ – Firma, Ort, Bereitschaft, U_L,
+        // Erdung, R_PE, Messspannung und Aufbewahrung teilen sie mit den Übergabeberichten.
+        'inbetriebnahme.praefix'         => 'IB',
+        'inbetriebnahme.normen'          => 'dguv-i-203-032,0100-551,0100-600,dguv-v3',
+        'inbetriebnahme.text_kunde'      => 'Übergabe-/Dokumentbestätigung – es wird nicht der prüftechnische Inhalt bestätigt. '
+            . 'Mit der Unterschrift bestätigt der Kunde den Erhalt des Protokolls; Einweisung und Übernahme ergeben sich aus den angekreuzten Feldern.',
+        'inbetriebnahme.text_einweisung' => 'Einweisung in die Bedienung erhalten: Start und Stopp, Not-Aus, Betanken nur im Stillstand, Kontrolle auf Leckage, '
+            . 'Verhalten bei Störung oder Auslösung (nicht wiederholt einschalten, Elektrofachkraft rufen), keine Eingriffe durch Laien, Bereitschaft {telefon}.',
+        'inbetriebnahme.datenschutz'     => 'Name, Funktion, Ort und Unterschrift werden zur Dokumentation der Inbetriebnahme und Übergabe der Stromerzeuger '
+            . 'verarbeitet (Art. 6 Abs. 1 lit. b und c DSGVO) und mit dem Protokoll aufbewahrt. Gespeichert wird die Unterschrift nur als '
+            . 'Linienzug, ohne Zeit- und Druckwerte. Verantwortlich ist der oben genannte Auftragnehmer.',
     ];
 
     /** Längen der Felder (Textareas: mehrzeilig). */
@@ -56,10 +67,12 @@ final class Einstellungen
         'firma.name' => 120, 'firma.zusatz' => 190, 'firma.anschrift' => 500, 'firma.kontakt' => 500, 'firma.bank' => 500,
         'firma.register' => 500, 'berichte.ort' => 120, 'berichte.bereitschaft' => 120, 'berichte.text_kunde' => 2000,
         'berichte.text_einweisung' => 2000, 'berichte.text_errichter' => 2000, 'berichte.datenschutz' => 3000,
+        'inbetriebnahme.text_kunde' => 2000, 'inbetriebnahme.text_einweisung' => 2000, 'inbetriebnahme.datenschutz' => 3000,
     ];
 
     private const MEHRZEILIG = ['firma.anschrift', 'firma.kontakt', 'firma.bank', 'firma.register', 'berichte.text_kunde',
-        'berichte.text_einweisung', 'berichte.text_errichter', 'berichte.datenschutz'];
+        'berichte.text_einweisung', 'berichte.text_errichter', 'berichte.datenschutz', 'inbetriebnahme.text_kunde', 'inbetriebnahme.text_einweisung',
+        'inbetriebnahme.datenschutz'];
 
     public const ZS_FAKTOREN = ['1.0', '0.8', '0.67'];
     public const UL = ['50', '25'];
@@ -151,6 +164,7 @@ final class Einstellungen
         $wert = trim($wert);
         switch ($schluessel) {
             case 'berichte.praefix':
+            case 'inbetriebnahme.praefix':
                 $wert = strtoupper($wert);
                 return preg_match('/^[A-Z]{1,6}$/', $wert) === 1 ? $wert : null;
             case 'berichte.zs_faktor':
@@ -174,6 +188,14 @@ final class Einstellungen
                     }
                 }
                 return implode(',', $normen);
+            case 'inbetriebnahme.normen':
+                $normen = [];
+                foreach (array_map('trim', explode(',', $wert)) as $n) {
+                    if (isset(InbetriebnahmeKatalog::normen()[$n]) && !in_array($n, $normen, true)) {
+                        $normen[] = $n;
+                    }
+                }
+                return implode(',', $normen);
         }
         if (!array_key_exists($schluessel, self::VORGABEN)) {
             return null;
@@ -185,6 +207,7 @@ final class Einstellungen
     {
         return match ($schluessel) {
             'berichte.praefix'            => 'Das Kürzel der Berichtsnummer besteht aus 1 bis 6 Großbuchstaben (z. B. UB).',
+            'inbetriebnahme.praefix'      => 'Das Kürzel der Nummer eines Inbetriebnahmeprotokolls besteht aus 1 bis 6 Großbuchstaben (z. B. IB).',
             'berichte.zs_faktor'          => 'Faktor für Zs: 1,0, 0,8 oder 0,67.',
             'berichte.ul'                 => 'Berührungsspannung U_L: 50 V oder 25 V.',
             'berichte.riso_u'             => 'Messspannung für R_iso: 250, 500 oder 1000 V.',

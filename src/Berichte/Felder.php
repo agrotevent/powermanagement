@@ -39,7 +39,8 @@ final class Felder
     /**
      * Ein Text- oder Zahlenfeld mit Beschriftung.
      *
-     * @param array{z?:string,typ?:string,mehrzeilig?:bool,zahl?:bool,hilfe?:string,platzhalter?:string,klasse?:string,max?:int,einheit?:string,abgeleitet?:bool,zeilen?:int,auto?:string} $o
+     * @param array{z?:string,typ?:string,mehrzeilig?:bool,zahl?:bool,hilfe?:string,platzhalter?:string,klasse?:string,max?:int,einheit?:string,abgeleitet?:bool|string,zeilen?:int,auto?:string} $o
+     *        abgeleitet: true = Marke „aus Plan“, ein Text = Marke mit diesem Text (etwa „aus Anlage“)
      */
     public static function text(string $pfad, string $wert, string $label, array $o = []): string
     {
@@ -68,7 +69,7 @@ final class Felder
             $feld = '<span class="mit-einheit">' . $feld . '<span class="einheit">' . View::e((string) $o['einheit']) . '</span></span>';
         }
         return '<div class="field' . (($o['klasse'] ?? '') !== '' ? ' ' . View::e((string) $o['klasse']) : '') . '">'
-            . '<label for="' . View::e($id) . '">' . View::e($label) . self::abgeleitet(!empty($o['abgeleitet']), $pfad) . '</label>'
+            . '<label for="' . View::e($id) . '">' . View::e($label) . self::abgeleitet($o['abgeleitet'] ?? false, $pfad) . '</label>'
             . $feld
             . (($o['hilfe'] ?? '') !== '' ? '<div class="help">' . View::e((string) $o['hilfe']) . '</div>' : '')
             . '</div>';
@@ -78,14 +79,14 @@ final class Felder
      * Auswahlliste.
      *
      * @param array<string,string> $optionen Wert → Text
-     * @param array{z?:string,hilfe?:string,klasse?:string,abgeleitet?:bool} $o
+     * @param array{z?:string,hilfe?:string,klasse?:string,abgeleitet?:bool|string} $o
      */
     public static function auswahl(string $pfad, string $wert, string $label, array $optionen, array $o = []): string
     {
         $z = (string) ($o['z'] ?? '');
         $id = self::id($pfad, $z);
         $html = '<div class="field' . (($o['klasse'] ?? '') !== '' ? ' ' . View::e((string) $o['klasse']) : '') . '">'
-            . '<label for="' . View::e($id) . '">' . View::e($label) . self::abgeleitet(!empty($o['abgeleitet']), $pfad) . '</label>'
+            . '<label for="' . View::e($id) . '">' . View::e($label) . self::abgeleitet($o['abgeleitet'] ?? false, $pfad) . '</label>'
             . '<select id="' . View::e($id) . '" data-feld="' . View::e($pfad) . '">';
         if (!array_key_exists($wert, $optionen) && $wert !== '') {
             $optionen = [$wert => $wert] + $optionen;
@@ -272,9 +273,13 @@ final class Felder
         return implode(' ', array_filter(array_map('trim', $teile), static fn (string $t): bool => $t !== ''));
     }
 
-    /** Marke „aus Plan“ an einem Feld, das die App nur erschlossen hat. */
-    private static function abgeleitet(bool $an, string $pfad): string
+    /** Marke „aus Plan“ (oder ein anderer Text) an einem Feld, das die App nur erschlossen hat. */
+    private static function abgeleitet(mixed $an, string $pfad): string
     {
-        return $an ? ' <span class="abgeleitet" data-abgeleitet-marke="' . View::e($pfad) . '" title="von der App erschlossen – bitte prüfen">aus Plan</span>' : '';
+        if ($an === false || $an === null || $an === '' || $an === 0) {
+            return '';
+        }
+        $text = is_string($an) ? $an : 'aus Plan';
+        return ' <span class="abgeleitet" data-abgeleitet-marke="' . View::e($pfad) . '" title="von der App erschlossen – bitte prüfen">' . View::e($text) . '</span>';
     }
 }
