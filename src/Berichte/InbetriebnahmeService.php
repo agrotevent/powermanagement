@@ -113,8 +113,10 @@ final class InbetriebnahmeService
                 $f($p . '.w', $name . ': noch nichts gemessen.');
             } else {
                 $gemessen = true;
-                if ($auto === 'fehlt') {
-                    $erste = array_values(array_filter($bw['meldungen'], static fn (array $m): bool => $m['stufe'] === 'fehlt'))[0]['text'] ?? 'Wert fehlt.';
+                // Der erste „fehlt“-Wert ist immer ein Fehler – auch wenn ein Mangel die Stufe bestimmt: eine Wahl
+                // des Prüfers (i.O.) bewertet gemessene Werte und ersetzt keine fehlenden.
+                $erste = array_values(array_filter($bw['meldungen'], static fn (array $m): bool => $m['stufe'] === 'fehlt'))[0]['text'] ?? null;
+                if ($erste !== null) {
                     $f($p . '.w', $name . ': ' . $erste);
                 }
             }

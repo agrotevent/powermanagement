@@ -708,18 +708,22 @@
     /**
      * Erst speichern, dann entfernen (mit der Version danach). Bei Erfolg neu
      * laden; bei 503 (Update), 409 oder 423 nur eine Meldung – kein Neuversuch.
+     * Scheitert schon das Speichern, bleibt dessen Meldung stehen (mit „Neu
+     * laden“, „Neu anmelden“ bzw. „Erneut senden“) – wie bei aggregatNeu().
      */
     function aggregatEntfernen(knopf) {
         var agg = knopf.closest('[data-aggregat]');
         if (!agg || knopf.disabled) { return; }
         knopf.disabled = true;
         speichern().then(function (ok) {
-            if (!ok) {
-                return { status: zuletztWartung ? 503 : 0, erg: { ok: false, wartung: zuletztWartung,
-                    message: 'Das Protokoll ist nicht gespeichert – siehe Meldung oben. Der Generator bleibt.' } };
-            }
+            if (!ok) { return null; }
             return anfrage('/aggregate/entfernen', { version: String(version), z: agg.dataset.aggregat });
         }).then(function (r) {
+            if (!r) {
+                knopf.disabled = false;
+                if (meldung.hidden) { meldungZeigen('Das Protokoll ist nicht gespeichert – der Generator bleibt.', { erneut: true }); }
+                return;
+            }
             if (r.status === 200 && r.erg.ok) {
                 gestoppt = true;
                 uebernahme = true;

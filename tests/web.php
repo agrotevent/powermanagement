@@ -2597,6 +2597,17 @@ try {
     pruefe($r['status'] === 200 && phpMeldung($r['text']) === null && str_contains($r['text'], 'href="/berichte/inbetriebnahme/neu?inventar=' . $ibInv . '"')
         && str_contains($r['text'], 'Letzte Inbetriebnahme'), 'Inventar (Generator): Knopf „Inbetriebnahme“');
     pruefe(!str_contains(aufruf($basis, $admin['dose'], 'GET', '/inventar/' . $ibVertInv)['text'], '/berichte/inbetriebnahme/neu'), 'Inventar (Verteiler): kein Knopf „Inbetriebnahme“');
+    // Aufbau-Modus der Karte: ein Generator aus dem Inventar nur in einen Generator, ein Verteiler nur in eine Verteilung – wie die Anlagenseite.
+    $ibTyp = (int) \App\Services\AnlagenService::speichern(null, ['art' => 'generator', 'name' => $kennung . ' SG 100 (Typ)', 'modell' => 'SG 100', 'ist_vorlage' => 1,
+        'ohne_anschluesse' => true])['id'];
+    $ibInvTyp = (int) \App\Services\InventarService::speichern(null, ['art' => 'generator', 'kennung' => $kennung . '-G100T', 'vorlage_id' => $ibTyp])['id'];
+    array_push($auditZiele, ['objekt', $ibTyp], ['inventar', $ibInvTyp]);
+    $frei = static fn (int $objekt): array => array_column(json_decode(aufruf($basis, $admin['dose'], 'GET', '/karte/objekt/' . $objekt)['text'], true)['inventar_frei'] ?? [], null, 'id');
+    $amGen = $frei($ibGen);
+    $anVert = $frei($bVert);
+    pruefe($ibInvTyp > 0 && isset($amGen[$ibInv], $amGen[$ibInvTyp]) && !isset($amGen[$ibVertInv]) && ($amGen[$ibInvTyp]['passend'] ?? false) === true
+        && ($amGen[$ibInv]['passend'] ?? true) === false, 'Karte (Aufbau) am Generator: Generatoren aus dem Inventar, der vom Typ „SG 100“ passend, kein Verteiler');
+    pruefe(isset($anVert[$ibVertInv]) && !isset($anVert[$ibInv]) && !isset($anVert[$ibInvTyp]), 'Karte (Aufbau) an der Verteilung: der Verteiler, kein Generator aus dem Inventar');
     $r = aufruf($basis, $admin['dose'], 'GET', '/aufbau/' . $bAufbau);
     pruefe(str_contains($r['text'], '<span class="badge info">Inbetriebnahme</span>'), 'Aufbau-Karte: Abzeichen der Art');
 

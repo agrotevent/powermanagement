@@ -575,6 +575,11 @@ final class Grenzwerte
     /**
      * Liegt der Wert im Bereich (min, max]? $minEinschliesslich für
      * [min, max]. min null = ohne Untergrenze. Rückgabe ok | aussen | unklar.
+     *
+     * „< x“ ohne Untergrenze liegt sicher in (−∞, max], wenn x ≤ max (etwa
+     * t_A „< 40“ bei höchstens 300 ms). „> x“ ist nie sicher ok – der Wert hat
+     * keine Obergrenze. Eingefrorene Berichte bringen ihre Bewertung mit; das
+     * ändert nur, wie ein Entwurf bewertet wird.
      */
     public static function bereich(array $wert, ?float $min, bool $minEinschliesslich, float $max): string
     {
@@ -582,7 +587,7 @@ final class Grenzwerte
         $ueberMin = static fn (float $x): bool => $min === null || ($minEinschliesslich ? $x >= $min : $x > $min);
         return match ($wert['op']) {
             '>'     => $w >= $max ? 'aussen' : 'unklar',
-            '<'     => ($min !== null && $w <= $min) ? 'aussen' : 'unklar',
+            '<'     => $min !== null ? ($w <= $min ? 'aussen' : 'unklar') : ($w <= $max ? 'ok' : 'unklar'),
             default => ($ueberMin($w) && $w <= $max) ? 'ok' : 'aussen',
         };
     }

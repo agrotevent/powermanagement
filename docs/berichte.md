@@ -119,7 +119,8 @@ noch zum Server).
 
 Ein Messwert hat einen **Operator**: `=`, `>` (über dem Messbereich, etwa
 „> 550 MΩ“) oder `<`. Geräte zeigen oft nur „> 550“; das ist ein gültiger
-Wert, kein Tippfehler.
+Wert, kein Tippfehler. Klärt der Operator die Grenze nicht, heißt es
+„selbst bewerten“; „t_A < 40 ms“ bei höchstens 300 ms ist i.O.
 
 Wurden die RCD-Werte an einem anderen Kreis desselben RCD gemessen, steht
 in der Zeile „RCD-Werte gemessen an Kreis …“ statt einer Kopie der Werte –

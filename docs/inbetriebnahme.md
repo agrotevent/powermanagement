@@ -127,7 +127,7 @@ nicht.
 |---|---|---|
 | U L-L gegen die Nennspannung, U L-N gegen U/√3 (einphasig gegen U) | über 5 % Abweichung Hinweis, über 10 % Mangel | DIN EN 50160 |
 | f im Leerlauf | über 2 % Hinweis („Statik des Reglers prüfen“), über 10 % Mangel | DIN ISO 8528-5 (mechanisch geregelt bis 8 %) |
-| U und f unter Last | außerhalb ±10 % bzw. ±2 % nur Hinweis | DIN ISO 8528-5 |
+| U und f unter Last | außerhalb ±10 % bzw. ±2 % nur Hinweis (lässt „>“/„<“ es offen: Hinweis „bitte selbst prüfen“) | DIN ISO 8528-5 |
 | Drehfeld | links: Mangel | DIN VDE 0100-600 |
 | R_iso | unter 1,0 MΩ (250/500/1000 V) Mangel; ohne Messspannung „fehlt“ | DIN VDE 0100-600 Tab. 6.1 |
 | R_PE | über dem eingestellten Wert (Vorgabe 1 Ω) Hinweis | – |
@@ -140,10 +140,13 @@ nicht.
 
 Stufen wie im Übergabebericht: Mangel vor „Wert fehlt“ vor „selbst
 bewerten“ vor Hinweis vor i.O. Ein Wert mit „>“ oder „<“, der die Grenze
-nicht klärt, heißt „selbst bewerten“. Der Prüfer kann je Aggregat
-abweichend i.O. oder n.i.O. wählen – i.O. bei Mangel oder „selbst
-bewerten“ nur mit Begründung; im PDF steht dann „abweichend bewertet“. Ein
-n.i.O. an einem Prüfpunkt zählt beim Abschluss als Mangel.
+nicht klärt, heißt „selbst bewerten“ („< 40 ms“ bei höchstens 300 ms ist
+dagegen i.O.). Der Prüfer kann je Aggregat i.O. oder n.i.O. wählen – i.O.
+bei Mangel oder „selbst bewerten“ nur mit Begründung. „Abweichend
+bewertet“ steht im PDF nur, wenn die Wahl der Bewertung widerspricht (i.O.
+bei Mangel oder „selbst bewerten“, n.i.O. bei i.O. oder Hinweis). Die Wahl
+bewertet gemessene Werte – ein fehlender Pflichtwert bleibt ein Fehler.
+Ein n.i.O. an einem Prüfpunkt zählt beim Abschluss als Mangel.
 
 ## Prüfen und Unterschrift
 
@@ -153,7 +156,7 @@ und Warnungen zum Abhaken:
 - Fehler: Kunde, Firmendaten, Prüfdatum (fehlt oder unplausibel), Ort,
   Einsatzort, Prüfgrundlage oder Grund fehlen; kein Generator; je Aggregat
   Bezeichnung, Hersteller/Typ oder Netzform fehlen, noch nichts gemessen
-  oder ein Pflichtwert fehlt, abweichende Bewertung ohne Begründung,
+  oder ein Pflichtwert fehlt (auch neben einem Mangel), abweichende Bewertung ohne Begründung,
   „selbst bewerten“ ohne Wahl, IT ohne Antwort beim Punkt
   Isolationsüberwachung; Messwerte ohne Prüfgerät; Ergebnis fehlt; „ja“
   trotz Mangel, n.i.O. oder unbeantworteter Kurzliste; „nein“ ohne Frist und
@@ -176,7 +179,9 @@ festgehalten; dazu `inhalt.art = "inbetriebnahme"`.
 Das **PDF** hat ein Blatt 1 mit Kopf, Übersicht der Aggregate (Symbol und
 Wort), Messgeräten, Mängeln, Ergebnis und Unterschriften, dann je Aggregat
 eine Seite „Aggregat n von N“ mit Stammdaten, Netz, Prüfpunkten,
-Messwerten mit Grenzwert und Bewertung, Probelauf und Bemerkung, am Ende die
+Messwerten mit Grenzwert und Bewertung (ein Wert ohne Grenzwert – etwa IΔ
+ohne IΔn am Aggregat – „nicht bewertet“, die Erdung im IT-System
+„entfällt“), Probelauf und Bemerkung, am Ende die
 Grenzwerte mit Quellen und den Prüfnachweis (Prüfsummen). Es kommt nur aus
 dem eingefrorenen Inhalt (`InbetriebnahmePdf`, Erzeuger `pm-ib-pdf-1`):
 zweimal erzeugt, dieselben Bytes.

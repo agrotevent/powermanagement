@@ -2540,6 +2540,10 @@ $entfernen = preg_match('/\n    function aggregatEntfernen\(knopf\) \{\n(.*?)\n 
 pruefe($entfernen !== '' && str_contains($entfernen, "'/aggregate/entfernen'") && str_contains($entfernen, 'r.status === 503')
     && preg_match('/setTimeout|setInterval|planen\(|aggregatEntfernen\(/', $entfernen) === 0,
     'bericht-inbetriebnahme.js: „Aggregat entfernen“ meldet 503, 409 und 423 – ohne automatischen Neuversuch');
+// Scheitert schon das Speichern davor, bleibt dessen Meldung stehen (mit „Neu laden“, „Neu anmelden“ bzw. „Erneut senden“) – wie bei „+ Generator hinzufügen“.
+pruefe(preg_match('/speichern\(\)\.then\(function \(ok\) \{\s*if \(!ok\) \{ return null; \}/', $entfernen) === 1
+    && preg_match('/\.then\(function \(r\) \{\s*if \(!r\) \{\s*knopf\.disabled = false;\s*if \(meldung\.hidden\) \{ meldungZeigen\([^;]*\); \}\s*return;\s*\}/', $entfernen) === 1,
+    'bericht-inbetriebnahme.js: „Aggregat entfernen“ überschreibt die Meldung eines gescheiterten Speicherns nicht');
 
 // Tankseite: Der Verbrauch je Tag (tank.js, GET) nimmt 502–504 während eines
 // Updates als „gleich noch einmal“ – ohne Browser (Node) durchgespielt.

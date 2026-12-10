@@ -411,8 +411,8 @@ final class InbetriebnahmePdf
         $this->abschnitt('Bewertung');
         $teile = [['t' => $wort, 'fett' => true]];
         if ((string) $a['pruefer'] !== 'auto') {
-            $teile[] = ['t' => 'vom Prüfer abweichend bewertet: ' . ((string) $a['pruefer'] === 'io' ? 'in Ordnung' : 'nicht in Ordnung')
-                . ((string) $a['begruendung'] !== '' ? ' – ' . $a['begruendung'] : '')];
+            $teile[] = ['t' => 'vom Prüfer ' . (self::abweichend((string) ($bw['auto'] ?? ''), (string) $a['pruefer']) ? 'abweichend ' : '') . 'bewertet: '
+                . ((string) $a['pruefer'] === 'io' ? 'in Ordnung' : 'nicht in Ordnung') . ((string) $a['begruendung'] !== '' ? ' – ' . $a['begruendung'] : '')];
         }
         foreach ((array) ($bw['meldungen'] ?? []) as $m) {
             $teile[] = ['t' => '· ' . (string) ($m['text'] ?? ''), 'pt' => 7.2, 'grau' => ($m['stufe'] ?? '') === 'info' ? 0.35 : 0.0];
@@ -490,33 +490,39 @@ final class InbetriebnahmePdf
             if ($ln && (string) $w[$feld]['w'] === '') {
                 continue;
             }
-            $zeilen[] = [$namen[$feld][0], self::wert($w[$feld], 'V'), $ln ? $bereich('uln_min', 'uln_max', 'V') : $bereich('u_min', 'u_max', 'V'), ['u_' . $feld, 'fehlt_' . $feld, 'unlesbar_' . $feld, 'u_nenn']];
+            $zeilen[] = [$namen[$feld][0], self::wert($w[$feld], 'V'), $ln ? $bereich('uln_min', 'uln_max', 'V') : $bereich('u_min', 'u_max', 'V'),
+                ['u_' . $feld, 'fehlt_' . $feld, 'unlesbar_' . $feld, 'u_nenn'], isset($g[$ln ? 'uln_min' : 'u_min'])];
         }
-        $zeilen[] = [$namen['f'][0] . ' (Leerlauf)', self::wert($w['f'], 'Hz'), $bereich('f_min', 'f_max', 'Hz'), ['f', 'fehlt_f', 'unlesbar_f']];
+        $zeilen[] = [$namen['f'][0] . ' (Leerlauf)', self::wert($w['f'], 'Hz'), $bereich('f_min', 'f_max', 'Hz'), ['f', 'fehlt_f', 'unlesbar_f'], true];
         if (!$einphasig || (string) $w['drehfeld'] !== '') {
-            $zeilen[] = ['Drehfeld', (string) $w['drehfeld'] !== '' ? (string) $w['drehfeld'] : '', 'rechts', ['drehfeld', 'fehlt_drehfeld']];
+            $zeilen[] = ['Drehfeld', (string) $w['drehfeld'] !== '' ? (string) $w['drehfeld'] : '', 'rechts', ['drehfeld', 'fehlt_drehfeld'], true];
         }
         $riso = (string) $w['riso']['w'] !== '' ? self::wert($w['riso'], 'MΩ') . ((string) $w['riso_u'] !== '' ? ' bei ' . $w['riso_u'] . ' V' : '')
             : ((string) $w['riso_grund'] !== '' ? 'nicht gemessen: ' . $w['riso_grund'] : '');
-        $zeilen[] = [$namen['riso'][0], $riso, ($g['riso_min'] ?? null) !== null ? '≥ ' . $k($g['riso_min']) . ' MΩ' : '', ['riso_klein', 'riso_unklar', 'riso_u_fehlt', 'fehlt_riso', 'unlesbar_riso']];
+        $zeilen[] = [$namen['riso'][0], $riso, ($g['riso_min'] ?? null) !== null ? '≥ ' . $k($g['riso_min']) . ' MΩ' : '',
+            ['riso_klein', 'riso_unklar', 'riso_u_fehlt', 'fehlt_riso', 'unlesbar_riso'], isset($g['riso_min'])];
         if ((string) $w['rpe']['w'] !== '') {
-            $zeilen[] = [$namen['rpe'][0], self::wert($w['rpe'], 'Ω'), ($g['rpe_max'] ?? null) !== null ? 'Hinweis über ' . $k($g['rpe_max']) . ' Ω' : '', ['rpe_hoch', 'unlesbar_rpe']];
+            $zeilen[] = [$namen['rpe'][0], self::wert($w['rpe'], 'Ω'), ($g['rpe_max'] ?? null) !== null ? 'Hinweis über ' . $k($g['rpe_max']) . ' Ω' : '', ['rpe_hoch', 'unlesbar_rpe'],
+                isset($g['rpe_max'])];
         }
         $erdText = (string) $w['erdung']['w'] !== '' ? self::wert($w['erdung'], 'Ω') . ((string) $w['erdung_methode'] !== '' ? ' (' . $w['erdung_methode'] . ')' : '') : '';
         $zeilen[] = [$namen['erdung'][0], $erdText, (($erd['grenze'] ?? null) !== null ? '≤ ' . $k((string) $erd['grenze']) . ' Ω · ' : '') . (string) ($erd['bezug'] ?? ''),
-            ['erdung_hoch', 'erdung_unklar', 'erdung_manuell', 'erdung_unlesbar', 'erdung_bezug']];
+            ['erdung_hoch', 'erdung_unklar', 'erdung_manuell', 'erdung_unlesbar', 'erdung_bezug'], ($erd['auto'] ?? '') === 'ok', ($erd['auto'] ?? '') === 'entf'];
         if ((string) $a['netz']['rcd']['idn'] !== '' || (string) $w['idelta']['w'] !== '' || (string) $w['ta']['w'] !== '') {
             $zeilen[] = [$namen['idelta'][0], self::wert($w['idelta'], 'mA'), ($g['idelta_max'] ?? null) !== null ? '> ' . $k($g['idelta_min'] ?? null) . ' … ≤ ' . $k($g['idelta_max']) . ' mA' : '',
-                ['idelta', 'idelta_unklar', 'rcd_fehlt', 'unlesbar_idelta']];
+                ['idelta', 'idelta_unklar', 'rcd_fehlt', 'unlesbar_idelta'], isset($g['idelta_max'])];
             $zeilen[] = [$namen['ta'][0], self::wert($w['ta'], 'ms'), ($g['ta_max'] ?? null) !== null
-                ? (($g['ta_min'] ?? null) !== null ? $k($g['ta_min']) . ' … ' . $k($g['ta_max']) . ' ms' : '≤ ' . $k($g['ta_max']) . ' ms') : '', ['ta', 'ta_unklar', 'unlesbar_ta']];
-            $zeilen[] = [$namen['ub'][0], self::wert($w['ub'], 'V'), ($g['ub_max'] ?? null) !== null ? '≤ ' . $k($g['ub_max']) . ' V' : '', ['ub', 'ub_unklar', 'unlesbar_ub']];
+                ? (($g['ta_min'] ?? null) !== null ? $k($g['ta_min']) . ' … ' . $k($g['ta_max']) . ' ms' : '≤ ' . $k($g['ta_max']) . ' ms') : '', ['ta', 'ta_unklar', 'unlesbar_ta'],
+                isset($g['ta_max'])];
+            $zeilen[] = [$namen['ub'][0], self::wert($w['ub'], 'V'), ($g['ub_max'] ?? null) !== null ? '≤ ' . $k($g['ub_max']) . ' V' : '', ['ub', 'ub_unklar', 'unlesbar_ub'],
+                isset($g['ub_max'])];
         }
         if ((string) $w['u_last']['w'] !== '') {
-            $zeilen[] = [$namen['u_last'][0], self::wert($w['u_last'], 'V'), '± ' . Grenzwerte::komma(self::prozent($this->p('u_last'))) . ' %', ['u_last', 'unlesbar_u_last']];
+            $zeilen[] = [$namen['u_last'][0], self::wert($w['u_last'], 'V'), '± ' . Grenzwerte::komma(self::prozent($this->p('u_last'))) . ' %', ['u_last', 'unlesbar_u_last'],
+                isset($g['u_min'])];
         }
         if ((string) $w['f_last']['w'] !== '') {
-            $zeilen[] = [$namen['f_last'][0], self::wert($w['f_last'], 'Hz'), '± ' . Grenzwerte::komma(self::prozent($this->p('f_last'))) . ' %', ['f_last', 'unlesbar_f_last']];
+            $zeilen[] = [$namen['f_last'][0], self::wert($w['f_last'], 'Hz'), '± ' . Grenzwerte::komma(self::prozent($this->p('f_last'))) . ' %', ['f_last', 'unlesbar_f_last'], true];
         }
 
         $this->abschnitt('Messwerte', 'Messung des Prüfers mit kalibriertem Messgerät', 14.0);
@@ -533,7 +539,11 @@ final class InbetriebnahmePdf
         }, self::UNTEN);
         $tabelle->kopf();
         $meldungen = (array) ($bw['meldungen'] ?? []);
-        foreach ($zeilen as [$name, $wert, $grenze, $codes]) {
+        // Ohne Meldung ist ein Wert nur „in Ordnung“, wenn er gegen einen Grenzwert lief – sonst „nicht bewertet“
+        // (etwa IΔ ohne IΔn am Aggregat) bzw. „entfällt“ (Erdung im IT-System).
+        foreach ($zeilen as $zeile) {
+            [$name, $wert, $grenze, $codes, $bewertet] = $zeile;
+            $entfaellt = $zeile[5] ?? false;
             $stufe = '';
             foreach ($meldungen as $m) {
                 if (in_array((string) ($m['code'] ?? ''), $codes, true) && (Grenzwerte::STUFEN[(string) $m['stufe']] ?? 0) > (Grenzwerte::STUFEN[$stufe] ?? 0)) {
@@ -541,7 +551,7 @@ final class InbetriebnahmePdf
                 }
             }
             if ($stufe === '' && $wert !== '' && !str_starts_with($wert, 'nicht gemessen')) {
-                $stufe = 'ok';
+                $stufe = $bewertet ? 'ok' : ($entfaellt ? 'entf' : 'ohne');
             }
             [$symbol, $wort] = match ($stufe) {
                 'ok'      => ['haken', 'in Ordnung'],
@@ -549,6 +559,8 @@ final class InbetriebnahmePdf
                 'mangel'  => ['kreuz', 'Mangel'],
                 'fehlt'   => ['', '… fehlt'],
                 'manuell' => ['', '? vom Prüfer zu bewerten'],
+                'entf'    => ['', 'entfällt'],
+                'ohne'    => ['', 'nicht bewertet'],
                 default   => ['', ''],
             };
             $tabelle->zeile([$name, $wert !== '' ? $wert : '–', $grenze, ['symbol' => $symbol], $wort]);
@@ -942,11 +954,12 @@ final class InbetriebnahmePdf
     /** @return array{0:string,1:string} [Symbol, Wort] – immer ein Wort, nie nur ein Zeichen */
     private function ergebnis1(string $auto, string $pruefer): array
     {
+        $abweichend = self::abweichend($auto, $pruefer) ? ' (abweichend bewertet)' : '';
         if ($pruefer === 'io') {
-            return ['haken', 'in Ordnung (abweichend bewertet)'];
+            return ['haken', $abweichend !== '' ? 'in Ordnung' . $abweichend : ($auto === 'hinweis' ? 'in Ordnung, mit Hinweis' : 'in Ordnung')];
         }
         if ($pruefer === 'nio') {
-            return ['kreuz', 'nicht in Ordnung'];
+            return ['kreuz', 'nicht in Ordnung' . $abweichend];
         }
         return match ($auto) {
             'ok'      => ['haken', 'in Ordnung'],
@@ -956,6 +969,16 @@ final class InbetriebnahmePdf
             'manuell' => ['', '? vom Prüfer zu bewerten'],
             default   => ['', 'nicht gemessen'],
         };
+    }
+
+    /**
+     * Widerspricht die Wahl des Prüfers der automatischen Bewertung? i.O. bei
+     * „mangel“ oder „manuell“ (§8: dann mit Begründung), n.i.O. bei „ok“ oder
+     * „hinweis“ – nur dann steht „abweichend bewertet“ im PDF.
+     */
+    private static function abweichend(string $auto, string $pruefer): bool
+    {
+        return ($pruefer === 'io' && in_array($auto, ['mangel', 'manuell'], true)) || ($pruefer === 'nio' && in_array($auto, ['ok', 'hinweis'], true));
     }
 
     /** Ein Parameter der Grenzwerte als Text. */

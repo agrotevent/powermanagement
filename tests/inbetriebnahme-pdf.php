@@ -6,7 +6,9 @@ declare(strict_types=1);
  * poppler (pdfinfo, pdffonts, pdftotext, pdfimages): A4, Titel, zwei
  * eingebettete Teilschriften, keine Bilder, Texte (Kopf, Übersicht,
  * Stammdaten, Prüfpunkte, Messwerte mit Komma, Grenzwerte, Ergebnis,
- * Unterschriften, Prüfnachweis), Fuß mit Kurz-Prüfsumme und „Blatt x von
+ * Unterschriften, Prüfnachweis), Bewertung je Messwert (ohne Grenzwert
+ * „nicht bewertet“, Erdung im IT-System „entfällt“), „abweichend bewertet“
+ * nur gegen die Bewertung, Fuß mit Kurz-Prüfsumme und „Blatt x von
  * y“, Tabellenkopf wiederholt, dieselben Bytes, /ID aus dem inhalt_hash,
  * keine Kundendaten in Metadaten und Dateiname; Vorschau, ohne Kunde,
  * Korrektur, 20 Aggregate, kein .notdef. Schreibt nichts in die
@@ -59,11 +61,19 @@ $text = static function (string $pfad, ?int $seite = null, array $bereich = []) 
         array_push($befehl, '-f', (string) $seite, '-l', (string) $seite);
     }
     foreach ($bereich as $k => $v) {
-        array_push($befehl, '-' . $k, (string) $v);
+        $befehl[] = '-' . $k;
+        if ($v !== '') {   // '' = Schalter ohne Wert (-layout)
+            $befehl[] = (string) $v;
+        }
     }
     array_push($befehl, $pfad, '-');
     [$aus, $fehler, $rc] = $lauf($befehl);
     return [$aus, trim($fehler), $rc];
+};
+/** Die Zeilen (mit -layout), die mit $anfang beginnen – je Zeile der Tabelle eine. */
+$zeilenMit = static function (string $pfad, string $anfang) use ($text): array {
+    [$aus] = $text($pfad, null, ['layout' => '']);
+    return array_values(array_map('trim', array_filter(explode("\n", $aus), static fn (string $z): bool => str_starts_with(ltrim($z), $anfang))));
 };
 $seitenzahl = static function (string $pfad) use ($lauf, $werkzeug): int {
     [$aus] = $lauf([$werkzeug['pdfinfo'], $pfad]);
@@ -200,7 +210,7 @@ try {
         'Verbrauch 22,5 l/h', 'DSE 7320', '95 dB(A)', 'IT (mit Isolationsüberwachung)', 'Ansprechwert 100 kΩ', 'F1 · 125 A · 30 mA · Typ A',
         'Sternpunktbehandlung passt zur Netzform', 'Leckageschutz', 'Bindemittel fehlt ?', 'Messgröße', 'U L1-L2', '401 V', '399,5 V', '380 … 420 V', '230,9 V',
         '50,2 Hz', '49 … 51 Hz', '> 550 MΩ bei 500 V', '≥ 1 MΩ', '12,4 Ω (Zangenmessung)', '≤ 50 Ω', 'Last 40 kW · Dauer 30 min', 'Betriebsstunden 1234,5 h',
-        'Kraftstoff bei Übergabe: voll', 'vom Prüfer abweichend bewertet: in Ordnung – Wanne nachgerüstet', 'Abgas Richtung Wald',
+        'Kraftstoff bei Übergabe: voll', 'vom Prüfer bewertet: in Ordnung – Wanne nachgerüstet', 'Abgas Richtung Wald',
         'Die Stromerzeugungsaggregate sind betriebsbereit und können in Betrieb genommen werden', 'Einweisung erfolgt an', InbetriebnahmeSchema::NAECHSTE,
         'Übergabe an den Kunden', 'Protokoll erhalten', 'Betanken nur im Stillstand', 'Kim Kunde', 'Vorbehalte des Kunden: Wanne folgt.',
         'Messgeräte nach DIN EN 61557 (VDE 0413)', 'Fluke 1664 FC, Nr. DEMO-0001, kalibriert bis 31.03.2027', 'Bindemittel an Aggregat 1 fehlt', 'Aggregat 1 · Frist 14.08.2026',
@@ -209,6 +219,11 @@ try {
         pruefe(str_contains($flach, $soll), 'Text: ' . $soll);
     }
     pruefe(!str_contains($alles, '😀'), 'Emoji wird „?“');
+    // Aggregat 1: i.O. gewählt, die Bewertung sagt auch ok – keine Abweichung. Erdung im IT-System (Aggregat 2): ohne Grenzwert, „entfällt“.
+    pruefe(!str_contains($flach, 'abweichend'), 'Wahl des Prüfers wie die Bewertung: nirgends „abweichend bewertet“');
+    $erdZeilen = $zeilenMit($datei, 'Erdungswiderstand R_E');
+    pruefe(count($erdZeilen) === 2 && str_ends_with($erdZeilen[0], 'in Ordnung') && str_contains($erdZeilen[1], 'ohne Grenzwert') && str_ends_with($erdZeilen[1], 'entfällt'),
+        'Erdung: TN-S gegen 50 Ω „in Ordnung“, IT ohne Grenzwert „entfällt“ – ' . implode(' | ', $erdZeilen));
     for ($p = 1; $p <= $seiten; $p++) {
         [$fuss] = $text($datei, $p, ['x' => 0, 'y' => 768, 'W' => 596, 'H' => 74]);
         pruefe(str_contains($fuss, 'Muster Eventstrom GmbH') && str_contains($fuss, 'Blatt ' . $p . ' von ' . $seiten)
@@ -231,6 +246,27 @@ try {
         }
     }
     gleich($null, 0, 'kein Zeichen als .notdef');
+
+    // ================================================== Bewertung je Messwert, abweichend bewertet
+    // Aggregat 1: U L1-L2 460 V (Mangel), der Prüfer wählt i.O.; Aggregat 2 (IT): RCD-Werte ohne Grenzwert, der Prüfer wählt n.i.O. bei „ok“.
+    [$abw, $abwU] = $muster(2, ['aggregate' => [
+        0 => ['w' => ['u12' => ['op' => '', 'w' => '460']]],
+        1 => ['pruefer' => 'nio', 'netz' => ['rcd' => ['idn' => '30']], 'w' => ['idelta' => ['op' => '', 'w' => '200'], 'ta' => ['op' => '', 'w' => '900'], 'ub' => ['op' => '', 'w' => '80']]],
+    ]]);
+    gleich([$abw['inhalt']['bewertung']['aggregate']['a0000001']['auto'], $abw['inhalt']['bewertung']['aggregate']['a0000002']['auto']], ['mangel', 'ok'],
+        'Muster: Aggregat 1 Mangel, Aggregat 2 ok (IT – kein Grenzwert für die RCD-Werte)');
+    $abwDatei = $ablegen('abweichend.pdf', InbetriebnahmePdf::erzeugen($abw, $abwU, false));
+    [$abwText] = $text($abwDatei);
+    $abwFlach = (string) preg_replace('/\s+/u', ' ', $abwText);
+    pruefe(str_contains($abwFlach, 'in Ordnung (abweichend bewertet)') && str_contains($abwFlach, 'vom Prüfer abweichend bewertet: in Ordnung – Wanne nachgerüstet')
+        && str_contains($abwFlach, 'nicht in Ordnung (abweichend bewertet)') && str_contains($abwFlach, 'vom Prüfer abweichend bewertet: nicht in Ordnung'),
+        'Wahl gegen die Bewertung (i.O. bei Mangel, n.i.O. bei ok): „abweichend bewertet“ in Übersicht und Bewertung');
+    $ohneGrenze = array_merge($zeilenMit($abwDatei, 'Auslösestrom IΔ'), $zeilenMit($abwDatei, 'Auslösezeit t_A'), $zeilenMit($abwDatei, 'Berührungsspannung U_B'));
+    $amIt = array_values(array_filter($ohneGrenze, static fn (string $z): bool => str_contains($z, '200 mA') || str_contains($z, '900 ms') || str_contains($z, '80 V')));
+    pruefe(count($amIt) === 3 && array_filter($amIt, static fn (string $z): bool => !str_ends_with($z, 'nicht bewertet')) === [],
+        'IΔ, t_A und U_B ohne Grenzwert (IT): „nicht bewertet“, nie „in Ordnung“ – ' . implode(' | ', $amIt));
+    $u12 = $zeilenMit($abwDatei, 'U L1-L2');
+    pruefe(count($u12) === 2 && str_ends_with($u12[0], 'Mangel') && str_ends_with($u12[1], 'in Ordnung'), 'U L1-L2: 460 V Mangel, 401 V in Ordnung');
 
     // ================================================== Vorschau, ohne Kunde, Korrektur
     $entwurf = $bericht;

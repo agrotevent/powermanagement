@@ -161,13 +161,27 @@ final class InbetriebnahmeGrenzwerte
         // ---------------------------------------------- Unter Last (nur Hinweise)
         $ul = $zahl('u_last', 0.10);
         $fl = $zahl('f_last', 0.02);
-        if ($gelesen['u_last'] !== null && $un !== null && $un > 0 && self::abweichung($gelesen['u_last'], $un, $ul, INF) !== 'ok') {
-            $melden('u_last', 'hinweis', sprintf('Spannung unter Last %s V außerhalb %s V ± %s %%.', Grenzwerte::komma($gelesen['u_last']['w'], 1), Grenzwerte::komma($un, 1),
-                Grenzwerte::komma($ul * 100)));
+        // „außerhalb“ nur, wenn es feststeht; lässt der Operator es offen („> 400“ bei 360–440 V), sagt der Hinweis das.
+        $mitOp = static fn (array $wert, int $stellen = 2): string => ($wert['op'] !== '' ? $wert['op'] . ' ' : '') . Grenzwerte::komma($wert['w'], $stellen);
+        if ($gelesen['u_last'] !== null && $un !== null && $un > 0) {
+            $stufe = self::abweichung($gelesen['u_last'], $un, $ul, INF);
+            if ($stufe === 'hinweis') {
+                $melden('u_last', 'hinweis', sprintf('Spannung unter Last %s V außerhalb %s V ± %s %%.', $mitOp($gelesen['u_last'], 1), Grenzwerte::komma($un, 1),
+                    Grenzwerte::komma($ul * 100)));
+            } elseif ($stufe === 'unklar') {
+                $melden('u_last', 'hinweis', sprintf('Spannung unter Last %s V – ob innerhalb %s V ± %s %%, bitte selbst prüfen.', $mitOp($gelesen['u_last'], 1),
+                    Grenzwerte::komma($un, 1), Grenzwerte::komma($ul * 100)));
+            }
         }
-        if ($gelesen['f_last'] !== null && self::abweichung($gelesen['f_last'], $fn, $fl, INF) !== 'ok') {
-            $melden('f_last', 'hinweis', sprintf('Frequenz unter Last %s Hz außerhalb %s Hz ± %s %%.', Grenzwerte::komma($gelesen['f_last']['w']), Grenzwerte::komma($fn),
-                Grenzwerte::komma($fl * 100)));
+        if ($gelesen['f_last'] !== null) {
+            $stufe = self::abweichung($gelesen['f_last'], $fn, $fl, INF);
+            if ($stufe === 'hinweis') {
+                $melden('f_last', 'hinweis', sprintf('Frequenz unter Last %s Hz außerhalb %s Hz ± %s %%.', $mitOp($gelesen['f_last']), Grenzwerte::komma($fn),
+                    Grenzwerte::komma($fl * 100)));
+            } elseif ($stufe === 'unklar') {
+                $melden('f_last', 'hinweis', sprintf('Frequenz unter Last %s Hz – ob innerhalb %s Hz ± %s %%, bitte selbst prüfen.', $mitOp($gelesen['f_last']),
+                    Grenzwerte::komma($fn), Grenzwerte::komma($fl * 100)));
+            }
         }
 
         // ---------------------------------------------- Drehfeld

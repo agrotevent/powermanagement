@@ -1651,11 +1651,14 @@ final class BerichtService
             $neu = self::transaktion(static function () use ($b, $id, $fassung, $grund, $inhalt): int {
                 $jetzt = gmdate('c');
                 // Gleiche Verweise – auch die Zuordnung zum Kunden (Kundenbereich): sie gilt für die ganze Nummer.
-                // Die Art kommt mit: ohne sie machte die Vorgabe der Spalte aus einer Korrektur einen Übergabebericht.
-                $spalten = ['art', 'jahr', 'laufnr', 'site_id', 'aufbau_id', 'standort_name', 'titel', 'veranstaltung', 'kunde_name', 'pruefdatum',
+                // Die Art kommt mit – und zwar aus dem eingefrorenen Inhalt (art()), nie aus der Spalte: eine per SQL
+                // verfälschte Spalte ist am Vorgänger nur ein Befund, die Korrektur liefe sonst durch das Schema der
+                // anderen Art und verlöre beim ersten Speichern Kreise bzw. Aggregate.
+                $spalten = ['jahr', 'laufnr', 'site_id', 'aufbau_id', 'standort_name', 'titel', 'veranstaltung', 'kunde_name', 'pruefdatum',
                     'ewx_host', 'ewx_id', 'ewx_art', 'ewx_nummer', 'ewx_am', 'ewx_kunde_ref', 'rm_host', 'rm_projekt_id', 'rm_nummer', 'rm_am', 'rm_firma_id',
                     'kunde_id'];
                 $neu = Database::insert('berichte', array_intersect_key($b, array_flip($spalten)) + [
+                    'art'             => self::art($b),
                     'nummer'          => null,
                     'fassung'         => $fassung,
                     'vorgaenger_id'   => $id,

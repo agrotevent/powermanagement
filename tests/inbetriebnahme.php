@@ -7,8 +7,9 @@ declare(strict_types=1);
  * (bereinigen nur über z, normal), Grenzwerte (jede Regel an der Grenze),
  * Auswahl (jede ID einzeln, eine Meldung), Vorbelegung (jedes Feld, nie
  * Messwerte, kein Tank), Speichern, Abschluss-Prüfung, Einfrieren und
- * Nummer (gemeinsamer Zähler), Kundenmodus, Korrektur, Integrität (Art im
- * Inhalt maßgeblich), Sichtbarkeit und Kundenbereich, Aufbewahrung,
+ * Nummer (gemeinsamer Zähler, Striche in beide Richtungen), Kundenmodus,
+ * Korrektur (Art aus dem Inhalt), Integrität (Art im Inhalt maßgeblich),
+ * festgehaltene Grenzwerte, Sichtbarkeit, Aufbewahrung,
  * Wartung, Kommandozeile und Lösch-Haken. Das Layout des PDF prüft
  * tests/inbetriebnahme-pdf.php.
  */
@@ -196,6 +197,15 @@ try {
     genau([$bewerte($voll(['u_last' => $mw('361')]))[1]['u_last'] ?? 'ok', $bewerte($voll(['u_last' => $mw('300')]))[1]['u_last'] ?? 'ok',
         $bewerte($voll(['f_last' => $mw('49')]))[1]['f_last'] ?? 'ok', $bewerte($voll(['f_last' => $mw('48.9')]))[1]['f_last'] ?? 'ok'],
         ['ok', 'hinweis', 'ok', 'hinweis'], 'unter Last: außerhalb ±10 % bzw. ±2 % nur ein Hinweis, nie ein Mangel');
+    $lastText = static fn (array $w): array => array_column(array_values(array_filter(InbetriebnahmeGrenzwerte::aggregat($voll($w), $p)['meldungen'],
+        static fn (array $m): bool => in_array($m['code'], ['u_last', 'f_last'], true))), 'text', 'stufe');
+    genau([$lastText(['u_last' => $mw('300')]), $lastText(['u_last' => $mw('450', '>')]), $lastText(['u_last' => $mw('400', '>')]), $lastText(['f_last' => $mw('50', '<')]),
+        $lastText(['u_last' => $mw('400', '<')])],
+        [['hinweis' => 'Spannung unter Last 300 V außerhalb 400 V ± 10 %.'], ['hinweis' => 'Spannung unter Last > 450 V außerhalb 400 V ± 10 %.'],
+            ['hinweis' => 'Spannung unter Last > 400 V – ob innerhalb 400 V ± 10 %, bitte selbst prüfen.'],
+            ['hinweis' => 'Frequenz unter Last < 50 Hz – ob innerhalb 50 Hz ± 2 %, bitte selbst prüfen.'],
+            ['hinweis' => 'Spannung unter Last < 400 V – ob innerhalb 400 V ± 10 %, bitte selbst prüfen.']],
+        'unter Last mit Operator: „außerhalb“ nur, wenn es feststeht – sonst „bitte selbst prüfen“ (mit Operator)');
     genau($bewerte($voll(['drehfeld' => 'links']))[1]['drehfeld'] ?? null, 'mangel', 'Linksdrehfeld: Mangel');
     genau($bewerte($voll(['drehfeld' => '']))[1]['fehlt_drehfeld'] ?? null, 'fehlt', 'dreiphasig: Drehfeld Pflicht');
     genau([$bewerte($voll(['riso' => $mw('1.0')]))[1]['riso_klein'] ?? 'ok', $bewerte($voll(['riso' => $mw('0.99')]))[1]['riso_klein'] ?? 'ok',
@@ -221,6 +231,11 @@ try {
     genau([$rcdA(['idelta' => $mw('20'), 'ta' => $mw('130')], '1')['ta'] ?? 'ok', $rcdA(['idelta' => $mw('20'), 'ta' => $mw('129')], '1')['ta'] ?? 'ok',
         $rcdA(['idelta' => $mw('20'), 'ta' => $mw('500')], '1')['ta'] ?? 'ok', $rcdA(['idelta' => $mw('20'), 'ta' => $mw('501')], '1')['ta'] ?? 'ok'],
         ['ok', 'mangel', 'ok', 'mangel'], 'selektiver RCD: t_A 130–500 ms');
+    genau([$rcdA(['idelta' => $mw('20'), 'ta' => $mw('40', '<')]), $rcdA(['idelta' => $mw('20'), 'ta' => $mw('300', '<')]), $rcdA(['idelta' => $mw('20'), 'ta' => $mw('301', '<')])['ta_unklar'] ?? 'ok',
+        $rcdA(['idelta' => $mw('20'), 'ta' => $mw('40', '>')])['ta_unklar'] ?? 'ok', $rcdA(['idelta' => $mw('20'), 'ta' => $mw('100', '<')], '1')['ta'] ?? 'ok',
+        $rcdA(['idelta' => $mw('20'), 'ta' => $mw('200', '<')], '1')['ta_unklar'] ?? 'ok'],
+        [[], [], 'manuell', 'manuell', 'mangel', 'manuell'],
+        't_A „< 40“ und „< 300“ ohne Untergrenze: ok; „< 301“ und „> 40“: selbst bewerten; selektiv „< 100“ Mangel, „< 200“ selbst bewerten');
     $it = $bewerte($voll([], ['netz' => ['form' => 'IT']]))[1];
     genau([$it['it'] ?? null, $it['imd_ran'] ?? null, isset($it['rcd_nachgeschaltet']), $bewerte($voll([], ['netz' => ['form' => 'IT', 'imd_ran' => '100']]))[1]['imd_ran'] ?? 'ok'],
         ['info', 'hinweis', false, 'ok'], 'IT: Info, ohne Ansprechwert der Isolationsüberwachung ein Hinweis');
@@ -255,6 +270,9 @@ try {
     $fremdEtage = SiteService::saveFloor(null, ['site_id' => $fremdSite, 'name' => 'Halle']);
     BenutzerService::freigabeSpeichern(['subject_type' => 'user', 'subject_id' => $benutzer['technik'], 'ziel_art' => 'site', 'ziel_id' => $site, 'darf_bearbeiten' => 1]);
     BenutzerService::freigabeSpeichern(['subject_type' => 'user', 'subject_id' => $benutzer['planer'], 'ziel_art' => 'site', 'ziel_id' => $site, 'darf_bearbeiten' => 1]);
+    // Dieselbe Rolle wie technik, am Standort aber nur sehen.
+    $konto('seher', 'technik', ['full_name' => 'Sina Seher', 'pruefer_qualifikation' => 'Elektrofachkraft']);
+    BenutzerService::freigabeSpeichern(['subject_type' => 'user', 'subject_id' => $benutzer['seher'], 'ziel_art' => 'site', 'ziel_id' => $site, 'darf_bearbeiten' => 0]);
 
     $genTyp = (int) AnlagenService::speichern(null, ['art' => 'generator', 'name' => $kennung . ' SG 60', 'modell' => 'SG 60', 'hersteller' => 'Musterwerk',
         'nennleistung_kva' => 60, 'nennstrom_a' => 87, 'spannung_v' => 400, 'phasen' => 3, 'ist_vorlage' => 1, 'ohne_anschluesse' => true,
@@ -370,7 +388,13 @@ try {
     $e = BerichtService::inbetriebnahmeAnlegen($site, $fremdAufbau, [$gen], [], 0);
     pruefe(!$e['ok'] && $e['status'] === 403 && Database::scalar("SELECT COUNT(*) FROM berichte WHERE art = 'inbetriebnahme'") == 0, 'fremder Aufbau: abgelehnt, nichts angelegt');
     $e = BerichtService::inbetriebnahmeAnlegen($fremdSite, null, [], [], 1);
-    pruefe(!$e['ok'] && $e['status'] === 403, 'ohne „bearbeiten“ am Standort: abgelehnt');
+    pruefe(!$e['ok'] && $e['status'] === 403, 'ohne Freigabe am Standort: abgelehnt');
+    alsBenutzer($benutzer['seher']);
+    pruefe(\App\Auth\Zugriff::siehtStandort($site) && !\App\Auth\Zugriff::darfStandortAendern($site), 'Konto „seher“: sieht den Standort, ohne „bearbeiten“');
+    $e = BerichtService::inbetriebnahmeAnlegen($site, null, [$gen], [], 1);
+    pruefe(!$e['ok'] && $e['status'] === 403 && Database::scalar("SELECT COUNT(*) FROM berichte WHERE art = 'inbetriebnahme'") == 0,
+        'nur sehen am Standort (ohne „bearbeiten“): abgelehnt, nichts angelegt');
+    alsBenutzer($benutzer['technik']);
     $e = BerichtService::inbetriebnahmeAnlegen($site, null, [$vert], [], 0);
     pruefe(!$e['ok'] && $e['message'] === InbetriebnahmeVorbelegung::FREMD && Database::scalar("SELECT COUNT(*) FROM berichte WHERE art = 'inbetriebnahme'") == 0,
         'fremde ID: dieselbe Meldung, nichts angelegt');
@@ -387,6 +411,15 @@ try {
     $z2 = (string) $b['inhalt']['aggregate'][1]['z'];
     genau(array_map(static fn (array $r): array => [$r['z'], $r['objekt_id'] !== null ? (int) $r['objekt_id'] : null, $r['inventar_id'] !== null ? (int) $r['inventar_id'] : null], $zeilen($ib)),
         [[$z1, $gen, null], [$z2, null, $stueck]], 'bericht_aggregate folgt dem Inhalt');
+    alsBenutzer($benutzer['seher']);
+    $vorherVersion = $version($ib);
+    $hinzu = BerichtService::aggregateHinzufuegen($ib, $vorherVersion, [$gen2], [], 1);
+    $weg = BerichtService::aggregatEntfernen($ib, $vorherVersion, $z2);
+    // Einen Entwurf sieht nur, wer am Standort „bearbeiten“ hat (sichtbar()) – für alle anderen gibt es ihn nicht.
+    pruefe(!BerichtService::sichtbar(BerichtService::find($ib)) && $hinzu['status'] === 404 && $weg['status'] === 404 && count($zeilen($ib)) === 2
+        && count(BerichtService::find($ib)['inhalt']['aggregate']) === 2 && $version($ib) === $vorherVersion,
+        'nur sehen: den Entwurf gibt es nicht (404), Generatoren hinzufügen und entfernen abgelehnt, bericht_aggregate und Inhalt unverändert');
+    alsBenutzer($benutzer['technik']);
     genau([$b['titel'], $b['standort_name']], [$kennung . ' Aggregat 1, Generator ' . $kennung . '-G60', 'Nordwiese ' . $kennung], 'Listenfelder: Titel aus den Generatoren, Standort');
     genau(Database::scalar("SELECT details FROM bericht_ereignisse WHERE bericht_id = ? AND ereignis = 'angelegt'", [$ib]), '{"aggregate":2,"art":"inbetriebnahme","aufbau":true}',
         'Ereignis „angelegt“ mit Art und Zahl der Aggregate');
@@ -524,6 +557,12 @@ try {
     pruefe(in_array('aggregate.' . $z1 . '.begruendung', $f, true) && in_array('ergebnis.betriebsbereit', $f, true) === false, 'Fehler: abweichend bewertet ohne Begründung');
     [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['w']['riso'] = ['op' => '', 'w' => '0.5']; });
     pruefe(in_array('ergebnis.betriebsbereit', $f, true), 'Fehler: „ja“ trotz Mangel');
+    // Ein Mangel (U L1-L2 500 V) bestimmt die Stufe, die Wahl i.O. mit Begründung zählt ihn nicht – fehlende Werte bleiben trotzdem ein Fehler.
+    [$f, , $pr] = $fall(static function (array &$i): void { $i['aggregate'][0]['w']['u12'] = ['op' => '', 'w' => '500']; $i['aggregate'][0]['w']['u23'] = ['op' => '', 'w' => ''];
+        $i['aggregate'][0]['w']['f'] = ['op' => '', 'w' => '']; $i['aggregate'][0]['pruefer'] = 'io'; $i['aggregate'][0]['begruendung'] = 'Messfehler'; });
+    $texte = array_column($pr['fehler'], 'text', 'feld');
+    pruefe(in_array('aggregate.' . $z1 . '.w', $f, true) && str_contains((string) ($texte['aggregate.' . $z1 . '.w'] ?? ''), 'f fehlt')
+        && !in_array('ergebnis.betriebsbereit', $f, true), 'Fehler: der erste fehlende Wert auch neben einem Mangel (i.O. ersetzt keinen fehlenden Wert)');
     [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['punkte']['besichtigung']['abgas'] = 'nio'; });
     pruefe(in_array('ergebnis.betriebsbereit', $f, true), 'Fehler: „ja“ trotz n.i.O. (Prüfpunkt zählt als Mangel)');
     [$f] = $fall(static function (array &$i): void { unset($i['aggregate'][1]['punkte']['erprobung']['not_aus']); });
@@ -551,7 +590,14 @@ try {
     alsBenutzer($benutzer['planer']);
     pruefe(in_array('kopf.qualifikation', $codes(BerichtService::abschlussPruefen(BerichtService::find($ib))['fehler']), true), 'Fehler: keine Qualifikation');
     alsBenutzer($benutzer['technik']);
+    // Eine spätere Einstellung ändert ein angelegtes Protokoll nicht (§17.2.6): die Parameter stehen seit dem Anlegen in inhalt.grenzwerte.
+    genau(Einstellungen::speichern(['berichte.erde_generator' => '10'])['ok'] ?? false, true, 'Erdung „Generator im TN-System“ jetzt auf 10 Ω gestellt');
+    $ok['aggregate'][0]['w']['erdung'] = $mw('30');
     $speichern($ib, $ok);
+    $bIb = BerichtService::find($ib);
+    $erdIb = BerichtService::bewertung($bIb, $bIb['inhalt'])['aggregate'][$z1]['erdung'];
+    genau([InbetriebnahmeGrenzwerte::parameter()['erde_generator'], $bIb['inhalt']['grenzwerte']['erde_generator'], $erdIb['auto'], $erdIb['grenze']], ['10', '50', 'ok', '50'],
+        'spätere Einstellung (10 Ω): das angelegte Protokoll bewertet 30 Ω weiter gegen die festgehaltenen 50 Ω');
     genau(BerichtService::abschnitte(BerichtService::find($ib)['inhalt']), ['kopf' => ['offen' => 0, 'mangel' => 0], 'aggregate' => ['offen' => 0, 'mangel' => 0],
         'ergebnis' => ['offen' => 0, 'mangel' => 0]], 'Abschnitte: Kopf, Aggregate, Ergebnis ohne Offenes');
 
@@ -581,23 +627,28 @@ try {
     pruefe(str_contains($b['inhalt']['texte']['einweisung'], 'Betanken nur im Stillstand') && $b['inhalt']['texte']['kunde'] === Einstellungen::wert('inbetriebnahme.text_kunde'),
         'Texte aus inbetriebnahme.*');
     pruefe(isset($b['inhalt']['bewertung']['aggregate'][$z1]) && $b['inhalt']['bewertung']['aggregate'][$z1]['auto'] === 'ok', 'Bewertung eingefroren');
+    genau([$b['inhalt']['grenzwerte']['erde_generator'], $b['inhalt']['bewertung']['aggregate'][$z1]['erdung']['grenze'], $b['inhalt']['bewertung']['aggregate'][$z1]['erdung']['auto']],
+        ['50', '50', 'ok'], 'eingefroren mit den Parametern vom Anlegen (Erdung gegen 50 Ω, nicht gegen die spätere Einstellung)');
+    Einstellungen::speichern(['berichte.erde_generator' => '50']);
     $zeile = Database::first("SELECT * FROM bericht_unterschriften WHERE bericht_id = ? AND rolle = 'pruefer'", [$ib]);
     $ketteFn = new ReflectionMethod(BerichtService::class, 'kette');
     genau($zeile['kette_hash'], $ketteFn->invoke(null, $zeile, $nummer, 1), 'Kette mit unverändertem Tag (PM-UB-1)');
     genau(BerichtService::integritaet($ib)['befunde'], [], 'Integrität nach der Prüfer-Unterschrift');
     $wieder = BerichtService::prueferUnterschreiben($ib, $version($ib), $unterschrift);
     pruefe($wieder['ok'] && !empty($wieder['wiederholt']) && (int) $wieder['unterschrift'] === (int) $zeile['id'], 'dieselbe Anfrage noch einmal: dieselbe Unterschrift');
-    $ubStriche = (string) Database::scalar("SELECT striche FROM bericht_unterschriften WHERE bericht_id = ? AND rolle = 'pruefer'", [$ib]);
-    // Dieselben Striche unter einem Übergabebericht: abgelehnt (in beide Richtungen, Unterschrift::stricheBekannt).
+    $ibStriche = (string) Database::scalar("SELECT striche FROM bericht_unterschriften WHERE bericht_id = ? AND rolle = 'pruefer'", [$ib]);
     $ubInhalt = BerichtService::find($ubVorher)['inhalt'];
-    $ubDoppelt = BerichtService::prueferUnterschreiben($ubVorher, $version($ubVorher), ['striche' => json_encode(json_decode($ubStriche, true)['s']), 'name' => 'Tom Technik',
-        'ort' => 'Musterstadt', 'anfrage' => $anfrage()]);
-    pruefe(!$ubDoppelt['ok'] && in_array($ubDoppelt['status'], [422], true), 'Striche eines Inbetriebnahmeprotokolls unter einem Übergabebericht: 422');
     // Übergabebericht im selben Jahr: der Zähler ist gemeinsam.
     Database::update('berichte', $ubVorher, ['inhalt' => Kanon::json(array_replace_recursive($ubInhalt, ['kopf' => ['kunde' => ['firma' => 'K'], 'anlage' => ['bezeichnung' => 'A',
         'aufstellort' => 'B']], 'netz' => ['form' => 'TN-S'], 'grundlage' => ['grund' => 'aufbau'], 'ergebnis' => ['entspricht' => 'nein', 'instand_bis' => $heute],
         'bemerkungen' => 'Sichtprüfung'])), 'pruefdatum' => $heute]);
     $warnUb = array_column(BerichtService::abschlussPruefen(BerichtService::find($ubVorher))['warnungen'], 'code');
+    genau(BerichtService::abschlussPruefen(BerichtService::find($ubVorher))['fehler'], [], 'der Übergabebericht ist vollständig (sonst prüfte die nächste Zeile nichts)');
+    // Dieselben Striche unter einem Übergabebericht: abgelehnt (Unterschrift::stricheBekannt) – mit allem anderen ginge er durch (die Zeile danach).
+    $ubDoppelt = BerichtService::prueferUnterschreiben($ubVorher, $version($ubVorher), ['striche' => $ibStriche, 'name' => 'Tom Technik', 'ort' => 'Musterstadt',
+        'anfrage' => $anfrage(), 'warnungen' => $warnUb]);
+    pruefe(!$ubDoppelt['ok'] && $ubDoppelt['status'] === 422 && str_contains((string) $ubDoppelt['message'], 'gibt es schon') && BerichtService::find($ubVorher)['status'] === 'entwurf',
+        'Striche eines Inbetriebnahmeprotokolls unter einem Übergabebericht: 422 „gibt es schon“, bleibt Entwurf – ' . ($ubDoppelt['message'] ?? ''));
     $ru = BerichtService::prueferUnterschreiben($ubVorher, $version($ubVorher), ['striche' => unterschriftStriche(), 'name' => 'Tom Technik', 'ort' => 'Musterstadt',
         'anfrage' => $anfrage(), 'warnungen' => $warnUb]);
     pruefe($ru['ok'] && BerichtService::find($ubVorher)['nummer'] === sprintf('UB-%d-%04d', $jahr, $vorherMax + 2), 'Übergabebericht danach: UB-…-' . sprintf('%04d', $vorherMax + 2)
@@ -657,15 +708,21 @@ try {
     Database::execute("UPDATE berichte SET art = 'uebergabe' WHERE id = ?", [$ubVorher]);
 
     // ================================================== Korrektur
+    // Die Spalte art des Vorgängers per SQL verfälscht (dort nur ein Befund): die Korrektur nimmt die Art aus dem eingefrorenen Inhalt.
+    Database::execute("UPDATE berichte SET art = 'uebergabe' WHERE id = ?", [$ib]);
     $r = BerichtService::korrektur($ib, 'Seriennummer nachgetragen');
+    Database::execute("UPDATE berichte SET art = 'inbetriebnahme' WHERE id = ?", [$ib]);
     $k1 = (int) ($r['id'] ?? 0);
     $kb = BerichtService::find($k1);
-    pruefe($r['ok'] && $kb['art'] === 'inbetriebnahme' && $kb['inhalt']['art'] === 'inbetriebnahme' && $kb['fassung'] === 2 && !isset($kb['inhalt']['labels'], $kb['inhalt']['kopf']['pruefer']),
-        'Korrektur behält die Art, Inhalt ohne feste Kopien');
+    pruefe($r['ok'] && $kb['art'] === 'inbetriebnahme' && BerichtService::art($kb) === 'inbetriebnahme' && $kb['inhalt']['art'] === 'inbetriebnahme' && $kb['fassung'] === 2
+        && !isset($kb['inhalt']['labels'], $kb['inhalt']['kopf']['pruefer']), 'Korrektur behält die Art – aus dem Inhalt, auch bei verfälschter Spalte des Vorgängers –, Inhalt ohne feste Kopien');
     genau(array_column($zeilen($k1), 'z'), array_column($zeilen($ib), 'z'), 'Korrektur: bericht_aggregate kopiert');
     $korr = $kb['inhalt'];
     $korr['aggregate'][0]['daten']['seriennummer'] = 'SN-NEU';
     $speichern($k1, $korr);
+    $nachKorr = BerichtService::find($k1)['inhalt']['aggregate'] ?? [];
+    genau([count($nachKorr), $nachKorr[0]['daten']['seriennummer'] ?? null], [count($kb['inhalt']['aggregate']), 'SN-NEU'], 'Korrektur gespeichert: die Aggregate bleiben (Schema der Art)');
+    pruefe(count($nachKorr) > 0, '… und es sind welche da');
     $r = BerichtService::prueferUnterschreiben($k1, $version($k1), ['striche' => unterschriftStriche(), 'name' => 'Tom Technik', 'ort' => 'Musterstadt', 'anfrage' => $anfrage(),
         'warnungen' => array_column(BerichtService::abschlussPruefen(BerichtService::find($k1))['warnungen'], 'code')]);
     pruefe($r['ok'] && BerichtService::find($k1)['nummer'] === $nummer . '-K1', 'Korrektur unterschrieben: ' . $nummer . '-K1 – ' . $r['message']);
@@ -683,6 +740,13 @@ try {
         'daten' => ['seriennummer' => 'SN']]);
     $speichern($zid, $zi);
     $warnZ = array_column(BerichtService::abschlussPruefen(BerichtService::find($zid))['warnungen'], 'code');
+    // Umgekehrt: die Striche des eben unterschriebenen Übergabeberichts unter einem Inbetriebnahmeprotokoll – abgelehnt; mit neuen geht es (die Zeile danach).
+    $ubStriche = (string) Database::scalar("SELECT striche FROM bericht_unterschriften WHERE bericht_id = ? AND rolle = 'pruefer'", [$ubVorher]);
+    $zDoppelt = BerichtService::prueferUnterschreiben($zid, $version($zid), ['striche' => $ubStriche, 'name' => 'Tom Technik', 'ort' => 'Musterstadt', 'anfrage' => $anfrage(),
+        'warnungen' => $warnZ]);
+    pruefe($ubStriche !== '' && !$zDoppelt['ok'] && $zDoppelt['status'] === 422 && str_contains((string) $zDoppelt['message'], 'gibt es schon')
+        && BerichtService::find($zid)['status'] === 'entwurf', 'Striche eines Übergabeberichts unter einem Inbetriebnahmeprotokoll: 422 „gibt es schon“, bleibt Entwurf – '
+        . ($zDoppelt['message'] ?? ''));
     $rz = BerichtService::prueferUnterschreiben($zid, $version($zid), ['striche' => unterschriftStriche(), 'name' => 'Tom Technik', 'ort' => 'Musterstadt', 'anfrage' => $anfrage(),
         'warnungen' => $warnZ]);
     pruefe($rz['ok'], 'zweites Protokoll unterschrieben: ' . $rz['message'] . ' ' . json_encode($rz['fehler'] ?? [], JSON_UNESCAPED_UNICODE));

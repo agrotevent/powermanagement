@@ -277,6 +277,12 @@ try {
     gleich($bew($muster(['w' => ['ta' => ['w' => '320']]]))['auto'], 'mangel', 't_A 320 ms → Mangel');
     gleich($bew($muster(['rcd' => ['s' => '1'], 'w' => ['ta' => ['w' => '200']]]))['auto'], 'ok', 'Typ S: t_A 200 ms → ok');
     gleich($bew($muster(['rcd' => ['s' => '1'], 'w' => ['ta' => ['w' => '100']]]))['auto'], 'mangel', 'Typ S: t_A 100 ms → Mangel');
+    // „< x“ ohne Untergrenze liegt sicher unter der Grenze, wenn x ≤ 300 ms; „> x“ nie (Grenzwerte::bereich). Eingefrorene Berichte bringen ihre Bewertung mit.
+    gleich([$bew($muster(['w' => ['ta' => ['op' => '<', 'w' => '40']]]))['auto'], $bew($muster(['w' => ['ta' => ['op' => '<', 'w' => '300']]]))['auto'],
+        $codes($bew($muster(['w' => ['ta' => ['op' => '<', 'w' => '301']]]))), $codes($bew($muster(['w' => ['ta' => ['op' => '>', 'w' => '40']]]))),
+        $bew($muster(['rcd' => ['s' => '1'], 'w' => ['ta' => ['op' => '<', 'w' => '100']]]))['auto'], $codes($bew($muster(['rcd' => ['s' => '1'], 'w' => ['ta' => ['op' => '<', 'w' => '200']]])))],
+        ['ok', 'ok', ['ta_unklar'], ['ta_unklar'], 'mangel', ['ta_unklar']],
+        't_A „< 40“ und „< 300“ → ok; „< 301“ und „> 40“ → selbst bewerten; Typ S „< 100“ → Mangel, „< 200“ → selbst bewerten');
     gleich($bew($muster(['w' => ['ub' => ['w' => '51']]]))['auto'], 'mangel', 'U_B 51 V → Mangel');
     $e = $bew($muster(['rcd' => ['idn' => '300']]));
     pruefe($e['auto'] === 'mangel' && in_array('rcd_pflicht', $codes($e), true), 'Endstromkreis 16 A ohne 30-mA-RCD → Mangel');
@@ -1335,8 +1341,16 @@ try {
     pruefe($alt['inhalt_hash'] === $hashVorher && Database::select('SELECT * FROM bericht_pdf WHERE bericht_id = ?', [$u1]) === $pdfVorher
         && BerichtService::integritaet($u1)['ok'], 'ersetzter Bericht unverändert (Inhalt, PDF, Integrität)');
     gleich(BerichtService::korrektur($u1, 'am alten')['status'], 409, 'ersetzter Bericht: Korrektur nur an der neuesten Fassung');
+    // Die Spalte art per SQL verfälscht (am Vorgänger nur ein Befund): die Korrektur nimmt die Art aus dem eingefrorenen Inhalt.
+    Database::execute("UPDATE berichte SET art = 'inbetriebnahme' WHERE id = ?", [$k1]);
     $r = BerichtService::korrektur($k1, 'zweite Korrektur');
-    pruefe($r['ok'] && BerichtService::find((int) $r['id'])['fassung'] === 3, 'Korrektur der Korrektur: Fassung 3');
+    Database::execute("UPDATE berichte SET art = 'uebergabe' WHERE id = ?", [$k1]);
+    $k3 = BerichtService::find((int) ($r['id'] ?? 0));
+    pruefe($r['ok'] && $k3['fassung'] === 3, 'Korrektur der Korrektur: Fassung 3');
+    $kreiseK3 = count($k3['inhalt']['kreise'] ?? []);
+    gleich([$k3['art'], BerichtService::art($k3), $k3['inhalt']['art'] ?? null], ['uebergabe', 'uebergabe', null], 'Spalte des Vorgängers per SQL auf inbetriebnahme: die Korrektur bleibt Übergabebericht (Art aus dem Inhalt)');
+    pruefe($kreiseK3 > 0 && $speichern((int) $r['id'], $k3['inhalt'])['ok'] && count(BerichtService::find((int) $r['id'])['inhalt']['kreise'] ?? []) === $kreiseK3
+        && BerichtService::abschlussPruefen(BerichtService::find((int) $r['id']))['fehler'] === [], 'unverändert gespeichert: die Kreise bleiben (' . $kreiseK3 . '), keine Fehler der anderen Art');
     pruefe(BerichtService::loeschen((int) $r['id'])['ok'], 'offene Korrektur ohne Nummer lässt sich verwerfen (löschen)');
     pruefe(in_array('ersetzt', array_column(BerichtService::ereignisse($u1), 'ereignis'), true)
         && in_array('korrektur_angelegt', array_column(BerichtService::ereignisse($u1), 'ereignis'), true), 'Ereignisse am Vorgänger: Korrektur angelegt, ersetzt');
