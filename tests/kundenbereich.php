@@ -1104,6 +1104,13 @@ try {
         pruefe(!str_contains($r['text'], 'nav-backdrop') && !str_contains($r['text'], 'href="/profil"')
             && !str_contains($r['text'], '/system/benutzer') && !str_contains($r['text'], 'Datenquellen'), $pfad . ': keine Personal-Navigation');
         pruefe(str_contains($r['text'], 'action="/logout"'), $pfad . ': Abmelden als Formular');
+        // Setnetz-CI: Schriften und Favicon wie überall, im Kopf aber der Firmenname als Text – kein
+        // Setnetz-Logo, keine Symbole aus der Navigation des Personals, nichts von außen.
+        pruefe(str_contains($r['text'], 'rel="icon" href="/assets/img/favicon.svg') && str_contains($r['text'], '/assets/css/app.css'),
+            $pfad . ': Favicon und app.css der CI');
+        pruefe(preg_match('#<div class="kb-absender">\s*<strong>[^<]+</strong>#', $r['text']) === 1 && !str_contains($r['text'], 'setnetz-logo')
+            && !str_contains($r['text'], 'nav-symbol') && !str_contains($r['text'], 'class="brand'), $pfad . ': Firmenname als Text, kein Logo und keine Symbole des Personals');
+        pruefe(preg_match('#<(?:link|script|img)\b[^>]*\b(?:href|src)="(?:https?:)?//#i', $r['text']) !== 1, $pfad . ': nichts von außen (Schriften, Bilder, Skripte)');
     }
     gleich(meldungenDesServers($serverFehler), [], 'Kundenbereich ohne PHP-Meldung');
 

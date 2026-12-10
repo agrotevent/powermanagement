@@ -50,7 +50,6 @@ $aktiv = static fn (string $ziel): bool => !$fehlerseite
 <link rel="stylesheet" href="<?= View::asset('/assets/css/app.css') ?>">
 <link rel="stylesheet" href="<?= View::asset('/assets/css/strom.css') ?>">
 <link rel="stylesheet" href="<?= View::asset('/assets/css/kundenbereich.css') ?>">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23b45309'/><path d='M18 3 7 18h7l-2 11 11-15h-7z' fill='white'/></svg>">
 </head>
 <body class="kundenbereich">
 <a class="kb-sprung" href="#inhalt">Zum Inhalt</a>

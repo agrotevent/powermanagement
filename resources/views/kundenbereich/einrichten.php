@@ -20,25 +20,18 @@ $title = 'Kennwort festlegen';
 ?>
 <div class="login-wrap">
     <div class="login-card">
-        <div class="brand">
-            <div class="logo"><?= View::e($appShort ?? 'PM') ?></div>
-            <div>
-                <strong><?= View::e($absender) ?></strong>
-                <div class="small muted">Kundenbereich</div>
-            </div>
-        </div>
+        <img class="login-logo" src="<?= View::asset('/assets/img/setnetz-logo.svg') ?>" alt="Setnetz – Network &amp; Power" width="170" height="68">
+        <p class="label"><?= View::e($absender) ?> · Kundenbereich</p>
+        <h1><?= $zustand === 'angemeldet' ? 'Sie sind angemeldet' : ($zustand === 'ungueltig' ? 'Link nicht gültig' : 'Willkommen') ?></h1>
 
         <?= View::partial('partials/flash', ['flashes' => $flashes ?? []]) ?>
 
         <?php if ($zustand === 'angemeldet'): ?>
-            <h2>Sie sind angemeldet</h2>
             <p>Sie sind angemeldet – bitte zuerst abmelden, dann den Link noch einmal öffnen.</p>
         <?php elseif ($zustand === 'ungueltig'): ?>
-            <h2>Link nicht gültig</h2>
             <p><?= View::e(Einrichtung::UNGUELTIG) ?> Bitte wenden Sie sich an Ihren Ansprechpartner – er kann Ihnen einen neuen Link geben.</p>
             <p><a href="/login">Zur Anmeldung</a></p>
         <?php else: ?>
-            <h2>Willkommen</h2>
             <p>Legen Sie hier das Kennwort für Ihren Zugang zum Kundenbereich fest. Danach melden Sie sich damit an.</p>
             <form method="post" action="<?= View::e($aktion) ?>">
                 <?= Csrf::field() ?>
@@ -55,4 +48,5 @@ $title = 'Kennwort festlegen';
             <p class="small muted"><?= nl2br(View::e($datenschutz)) ?></p>
         <?php endif; ?>
     </div>
+    <footer class="login-fuss">Setnetz GmbH · Network &amp; Power</footer>
 </div>
