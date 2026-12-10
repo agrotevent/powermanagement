@@ -25,9 +25,9 @@ final class Permissions
             'inventar.manage'    => 'Inventar pflegen: Verteiler und Zwischenstecker mit ihren Shellys (ansehen: „Datenquellen ansehen“)',
         ],
         'Übergabeberichte' => [
-            'berichte.view'      => 'Übergabeberichte ansehen und als PDF laden (ohne „ausfüllen“ nur abgeschlossene, nur mit Freigabe für den Standort und im freigegebenen Datenzeitraum)',
-            'berichte.manage'    => 'Übergabeberichte anlegen, ausfüllen und vom Kunden unterschreiben lassen; Prüfgeräte pflegen (nur Standorte mit „bearbeiten“)',
-            'berichte.pruefen'   => 'Als Prüfer unterschreiben, ohne Kunde abschließen, zurückziehen, Korrektur anlegen (nur mit hinterlegter Qualifikation)',
+            'berichte.view'      => 'Übergabeberichte und Inbetriebnahmeprotokolle ansehen und als PDF laden (ohne „ausfüllen“ nur abgeschlossene, nur mit Freigabe für den Standort und im freigegebenen Datenzeitraum)',
+            'berichte.manage'    => 'Übergabeberichte und Inbetriebnahmeprotokolle anlegen, ausfüllen und vom Kunden unterschreiben lassen; Prüfgeräte pflegen (nur Standorte mit „bearbeiten“)',
+            'berichte.pruefen'   => 'Übergabeberichte und Inbetriebnahmeprotokolle als Prüfer unterschreiben, ohne Kunde abschließen, zurückziehen, Korrektur anlegen (nur mit hinterlegter Qualifikation)',
             'berichte.rental'    => 'Kundendaten aus Rentalmanagement suchen und übernehmen (die Suche zeigt alle Projekte und Firmen der Merkliste)',
         ],
         // Für Kundenzugänge selbst gibt es kein Recht: sie haben keine Rolle

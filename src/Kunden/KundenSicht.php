@@ -5,9 +5,7 @@ namespace App\Kunden;
 
 use App\Auth\Zugriff;
 use App\Berichte\BerichtPdf;
-use App\Berichte\BerichtSchema;
 use App\Berichte\BerichtService;
-use App\Berichte\Grenzwerte;
 use App\Services\AnlagenService;
 use App\Services\PlanTileService;
 use App\Services\SiteService;
@@ -241,17 +239,17 @@ final class KundenSicht
             return $n !== null && BerichtService::sichtbarFuerKunde($n, $kundeId)
                 ? ['id' => (int) $n['id'], 'nummer' => (string) $n['nummer'], 'fassung' => (int) $n['fassung']] : null;
         };
-        $inhalt = BerichtSchema::vollstaendig($b['inhalt']);
+        $inhalt = BerichtService::vollstaendig($b);
         // Die Verweise nach Rentalmanagement bzw. Eventworx (Adresse, Kennungen) zeigt die Ansicht nicht – sie gehen gar nicht erst hin.
         unset($inhalt['kopf']['rental'], $inhalt['kopf']['eventworx']);
         $sha = BerichtService::pdfHash((int) $b['id']);
         return [
             // Nur, was die Ansicht braucht – nie Ersteller, Bearbeiter, Verweise nach Rentalmanagement oder Eventworx.
-            'bericht'        => ['id' => (int) $b['id'], 'nummer' => (string) $b['nummer'], 'fassung' => (int) $b['fassung'], 'status' => (string) $b['status'],
+            'bericht'        => ['id' => (int) $b['id'], 'art' => BerichtService::art($b), 'nummer' => (string) $b['nummer'], 'fassung' => (int) $b['fassung'], 'status' => (string) $b['status'],
                 'titel' => (string) $b['titel'], 'veranstaltung' => (string) $b['veranstaltung'], 'standort' => (string) $b['standort_name'],
                 'pruefdatum' => (string) $b['pruefdatum'], 'abgeschlossen_am' => $b['abgeschlossen_am'], 'korrektur_grund' => (string) $b['korrektur_grund']],
             'inhalt'         => $inhalt,
-            'bewertung'      => is_array($inhalt['bewertung'] ?? null) ? $inhalt['bewertung'] : Grenzwerte::alle($inhalt),
+            'bewertung'      => BerichtService::bewertung($b, $inhalt),
             'unterschriften' => BerichtService::unterschriften((int) $b['id']),
             'pdf'            => $sha !== null ? ['name' => BerichtPdf::dateiname($b), 'sha256' => $sha] : null,
             'vorgaenger'     => $nachbar($b['vorgaenger_id']),
@@ -371,6 +369,7 @@ final class KundenSicht
         $nachfolger = $b['ersetzt_durch_id'] !== null ? ($nachId[(int) $b['ersetzt_durch_id']] ?? null) : null;
         return [
             'id'               => (int) $b['id'],
+            'art'              => isset(BerichtService::ARTEN[(string) ($b['art'] ?? '')]) ? (string) $b['art'] : 'uebergabe',
             'nummer'           => (string) $b['nummer'],
             'fassung'          => (int) $b['fassung'],
             'status'           => (string) $b['status'],

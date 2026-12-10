@@ -9,6 +9,12 @@ Errichterbestätigung nach DGUV Vorschrift 3 § 5 Abs. 4.
 
 ![Liste der Übergabeberichte: Entwurf, vom Prüfer unterschrieben, abgeschlossen](bilder/berichte-liste.png)
 
+Vor dem Betrieb eines Stromerzeugers gibt es außerdem das
+**Inbetriebnahmeprotokoll „Stromerzeuger“** – eine zweite Art mit
+denselben Wegen (Unterschrift, Kundenmodus, Korrektur, Kundenbereich):
+[inbetriebnahme.md](inbetriebnahme.md). Beide stehen in derselben Liste
+(Filter „Art“, Abzeichen je Zeile).
+
 Was die App vorschlägt, kommt aus dem Plan: Anlagen, Abgänge, Sicherungen
 und RCDs, Kabel, Inventar. **Messwerte trägt immer der Prüfer ein** – die
 App belegt nie einen Messwert vor, auch nicht aus einem früheren Bericht.
@@ -113,7 +119,8 @@ noch zum Server).
 
 Ein Messwert hat einen **Operator**: `=`, `>` (über dem Messbereich, etwa
 „> 550 MΩ“) oder `<`. Geräte zeigen oft nur „> 550“; das ist ein gültiger
-Wert, kein Tippfehler.
+Wert, kein Tippfehler. Klärt der Operator die Grenze nicht, heißt es
+„selbst bewerten“; „t_A < 40 ms“ bei höchstens 300 ms ist i.O.
 
 Wurden die RCD-Werte an einem anderen Kreis desselben RCD gemessen, steht
 in der Zeile „RCD-Werte gemessen an Kreis …“ statt einer Kopie der Werte –
@@ -240,6 +247,9 @@ Mit der Prüfer-Unterschrift wird der Bericht **eingefroren**:
   ist einstellbar (Vorgabe `UB`), die Nummer zählt je Jahr des Prüfdatums.
   Eine vergebene Nummer kommt nie wieder – auch nicht, nachdem ein Bericht
   nach Ablauf der Frist gelöscht wurde (Zähler `bericht_nummern`).
+  **Inbetriebnahmeprotokolle zählen mit** (Kürzel `IB`): Fehlt in der Folge
+  `UB-2026-0002`, `UB-2026-0004` die 3, ist das `IB-2026-0003` – keine
+  Lücke. Die beiden Kürzel müssen sich unterscheiden.
 - Der Inhalt wird mit allem, was später anders sein könnte, festgehalten:
   Firmendaten, Abbild der Prüfgeräte, Texte der Prüfpunkte, Kunden- und
   Einweisungstexte, die Bewertung. Ein alter Bericht sieht auch nach einem
@@ -437,7 +447,10 @@ sudo -u www-data php /opt/powermanagement/bin/power berichte:aufbewahrung --ausf
    Geschäftsführer). Das Repository bringt keine Firmendaten mit.
 2. **Texte und Werte** in derselben Karte: Kürzel der Nummer, Normen,
    Messspannung, Grenzwerte, Bereitschaft, Kunden-, Einweisungs- und
-   Errichtertext, Datenschutzhinweis, Aufbewahrung.
+   Errichtertext, Datenschutzhinweis, Aufbewahrung. Im Block
+   „Inbetriebnahmeprotokolle“ Kürzel, Normen und Texte der
+   [Inbetriebnahme](inbetriebnahme.md); Firmendaten, Grenzwerte,
+   Bereitschaft und Aufbewahrung gelten für beide.
 3. **Prüfgeräte** (*Übergabeberichte → Prüfgeräte*): Fabrikat, Typ,
    Seriennummer, kalibriert bis. Ein abgelaufenes Gerät gibt eine Warnung,
    die der Prüfer abhaken muss. Geräte werden nicht gelöscht, nur
@@ -466,7 +479,9 @@ sudo -u www-data php /opt/powermanagement/bin/power berichte:aufbewahrung --ausf
   Kunde (Suche in Rentalmanagement nach `P-1042` oder `AU-260122` zum
   Ausprobieren).
 
-Dazu die Firma „Muster Eventstrom GmbH“ (nur, wenn noch keine Firmendaten
+Danach zwei [Inbetriebnahmeprotokolle](inbetriebnahme.md#demo) (IB-…-0003
+abgeschlossen, ein Entwurf mit einem Generator aus dem Inventar). Dazu die
+Firma „Muster Eventstrom GmbH“ (nur, wenn noch keine Firmendaten
 eingetragen sind), zwei Prüfgeräte (eines mit abgelaufener Kalibrierung) und
 das Konto `technik` mit Prüfer-Qualifikation. Unter *Prüfgeräte* stehen
 außerdem der Gerätetester und ein Messadapter der
@@ -481,3 +496,4 @@ außerdem der Gerätetester und ein Messadapter der
 | `tests/web.php` | Seiten, Autosave, Kundenmodus, Rechte |
 | `tests/rentalmanagement.php` | Rentalmanagement nur lesend: Schlüssel, Merkliste, Projekt laden, Verweis, PDF mit Verweisen |
 | `tests/kundenbereich.php` | Protokolle im Kundenbereich: nur über die Zuordnung, gleiche 404 für Fremdes, PDF und Abrufe |
+| `tests/inbetriebnahme.php`, `tests/inbetriebnahme-pdf.php` | die Inbetriebnahmeprotokolle – siehe [inbetriebnahme.md](inbetriebnahme.md#prüfen) |

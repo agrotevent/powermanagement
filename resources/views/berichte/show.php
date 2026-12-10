@@ -7,7 +7,10 @@ use App\Support\Zeit;
 $b = $bericht;
 $id = (int) $b['id'];
 $title = $b['nummer'] ?? ('Entwurf #' . $id);
-$subtitle = 'Übergabebericht · ' . ($b['site_name'] ?? ($b['standort_name'] !== '' ? $b['standort_name'] : 'ohne Standort'));
+// Die Art heißt hier $berichtArt – $art ist weiter unten die Laufvariable von „ohne Kunde“.
+$berichtArt = (string) ($art ?? BerichtService::art($b));
+$artName = BerichtService::ARTEN[$berichtArt] ?? BerichtService::ARTEN['uebergabe'];
+$subtitle = $artName . ' · ' . ($b['site_name'] ?? ($b['standort_name'] !== '' ? $b['standort_name'] : 'ohne Standort'));
 $klasse = ['entwurf' => 'warn', 'geprueft' => 'info', 'abgeschlossen' => 'ok', 'ersetzt' => '', 'verworfen' => ''];
 $pruefsumme = static fn (string $h): string => trim(implode(' ', str_split(substr($h, 0, 16), 4)));
 $ereignisNamen = [
@@ -19,6 +22,7 @@ $ereignisNamen = [
     'eventworx_uebernommen' => 'aus Eventworx übernommen', 'eventworx_entfernt' => 'Eventworx-Verweis entfernt',
     'pdf_abgerufen' => 'PDF abgerufen', 'kunde_zugeordnet' => 'einem Kunden des Kundenbereichs zugeordnet',
     'kunde_entfernt' => 'aus dem Kundenbereich genommen', 'pdf_kunde' => 'PDF im Kundenbereich geladen', 'ansicht_kunde' => 'im Kundenbereich angesehen',
+    'aggregat_hinzugefuegt' => 'Generator hinzugefügt', 'aggregat_entfernt' => 'Generator entfernt',
 ];
 ?>
 <div class="toolbar-zeile">
@@ -35,7 +39,7 @@ $ereignisNamen = [
         <span class="small">Eventworx (früher) <?= View::e(trim((['order' => 'Auftrag', 'offer' => 'Angebot', 'deliverynote' => 'Lieferschein'][(string) $b['ewx_art']] ?? '') . ' ' . $b['ewx_nummer'])) ?></span>
     <?php endif; ?>
     <div class="spacer"></div>
-    <a class="btn btn-sm btn-ghost" href="/berichte">Alle Berichte</a>
+    <a class="btn btn-sm btn-ghost" href="/berichte<?= $berichtArt === 'inbetriebnahme' ? '?art=inbetriebnahme' : '' ?>"><?= $berichtArt === 'inbetriebnahme' ? 'Alle Protokolle' : 'Alle Berichte' ?></a>
 </div>
 
 <?php if ((int) $b['fassung'] > 1): ?>
@@ -117,7 +121,7 @@ $ereignisNamen = [
             <?php if ($gespeichert): ?>
                 <a class="btn" href="/berichte/<?= $id ?>/pdf" download="<?= View::e($pdfName) ?>">Herunterladen</a>
                 <button class="btn" type="button" data-teilen="/berichte/<?= $id ?>/pdf" data-name="<?= View::e($pdfName) ?>"
-                        data-titel="Übergabebericht <?= View::e((string) $b['nummer']) ?>" hidden>Teilen</button>
+                        data-titel="<?= View::e($artName . ' ' . (string) $b['nummer']) ?>" hidden>Teilen</button>
             <?php endif; ?>
         </div>
         <?php if ($pdfHash !== null): ?>
@@ -135,7 +139,8 @@ $ereignisNamen = [
     <?= View::partial('berichte/_kundenbereich', ['bericht' => $b, 'karte' => $kundenbereich]) ?>
 <?php endif; ?>
 
-<?= View::partial('berichte/_ansicht', ['bericht' => $b, 'inhalt' => $inhalt, 'bewertung' => $bewertung, 'unterschriften' => $unterschriften]) ?>
+<?= View::partial($berichtArt === 'inbetriebnahme' ? 'inbetriebnahme/_ansicht' : 'berichte/_ansicht', ['bericht' => $b, 'inhalt' => $inhalt, 'bewertung' => $bewertung,
+    'unterschriften' => $unterschriften]) ?>
 
 <?php if ($integritaet['eingefroren']): ?>
     <div class="card">

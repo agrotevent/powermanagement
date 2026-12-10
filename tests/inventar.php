@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Inventar: Verteiler und Zwischenstecker mit Shellys, Einsatz in Anlagen,
+ * Inventar: Verteiler, Zwischenstecker und Generatoren mit Shellys, Einsatz in Anlagen,
  * Gültigkeit der Messpunkte, Bereiche über wechselnde Geräte, Schalten.
  */
 
@@ -321,8 +321,63 @@ try {
         Database::execute('DELETE FROM users WHERE id = ?', [$techniker]);
     }
 
+    // ------------------------------------------------ Generatoren aus dem Inventar
+    $genTyp = (int) AnlagenService::speichern(null, ['art' => 'generator', 'name' => $kennung . ' SG 60', 'modell' => $kennung . ' SG 60', 'hersteller' => 'Muster',
+        'ist_vorlage' => 1, 'ohne_anschluesse' => true])['id'];
+    $angelegt[] = $genTyp;
+    AnlagenService::anzahlSetzen($genTyp, ['abgang' => [$typ['cee63'] => 1, $typ['schuko'] => 2]]);
+    pruefe(!InventarService::speichern(null, ['art' => 'generator', 'kennung' => $gr('G-x'), 'vorlage_id' => $pd63])['ok'], 'Generator mit Verteiler-Typ abgelehnt');
+    $g1 = InventarService::speichern(null, ['art' => 'generator', 'kennung' => $gr('G-60-03'), 'vorlage_id' => $genTyp, 'seriennummer' => 'SN-G1',
+        'steckertyp_id' => $typ['cee16'], 'messgeraete' => [['geraet' => $gr('gen-3em'), 'kanal' => 'em:0', 'stelle' => 'erzeugung'],
+            ['geraet' => $gr('gen-1pm'), 'kanal' => 'switch:0', 'stelle' => 'abgang:2', 'bezeichnung' => 'Schuko 1'], ['geraet' => $gr('gen-x'), 'kanal' => 'em:1', 'stelle' => 'irgendwo']]]);
+    pruefe($g1['ok'], 'Generator mit Katalog-Typ gespeichert: ' . $g1['message']);
+    $gStueck = InventarService::find((int) ($g1['id'] ?? 0));
+    gleich([$gStueck['art_name'], $gStueck['typ'], $gStueck['steckertyp_id'], $gStueck['eigenschaften']], ['Generator', $kennung . ' SG 60', null, []],
+        'Generator: Typ aus dem Katalog, kein Stecker, keine Eigenschaften');
+    $gStellen = InventarService::stellen($gStueck);
+    pruefe(array_key_first($gStellen) === 'erzeugung' && count($gStellen) === 4 && !isset($gStellen['einspeisung']), 'Stellen: Ausgang (Erzeugung) und die drei Abgänge des Typs');
+    gleich(array_column(InventarService::messgeraete((int) $gStueck['id']), 'stelle'), ['erzeugung', 'abgang:2', 'erzeugung'], 'unbekannte Stelle → Ausgang');
+    pruefe(in_array($gr('G-60-03'), array_column(InventarService::liste(['art' => 'generator', 'suche' => $kennung]), 'kennung'), true), 'Liste nach Art „Generator“');
+    $wechsel = InventarService::speichern((int) $gStueck['id'], ['art' => 'verteilung', 'kennung' => $gr('G-60-03')]);
+    pruefe(!$wechsel['ok'] && str_contains($wechsel['message'], 'neu anlegen'), 'aus einem Generator wird kein Verteiler');
+    pruefe(!InventarService::speichern($v2, ['art' => 'generator', 'kennung' => $gr('PD63-02')])['ok'], 'aus einem Verteiler wird kein Generator');
+    gleich(MesspunktService::inventarstueck($gr('gen-3em')), $gr('G-60-03'), 'Shelly des Generators gehört zum Stück (misst nur über den Einsatz)');
+
+    $zielVerteilung = $neu(['art' => 'verteilung', 'name' => $kennung . ' Ziel V', 'ohne_anschluesse' => true]);
+    $nein = InventarService::einsetzen((int) $gStueck['id'], $zielVerteilung);
+    pruefe(!$nein['ok'] && str_contains($nein['message'], 'gehört in einen Generator'), 'Generator nicht in eine Verteilung');
+    pruefe(!InventarService::einsetzen($v2, $gen)['ok'], 'Verteiler nicht in einen Generator');
+    $aggregat = $neu(['art' => 'generator', 'name' => $kennung . ' Aggregat 2', 'ohne_anschluesse' => true, 'status' => 'geplant']);
+    AnlagenService::anzahlSetzen($aggregat, ['abgang' => [$typ['cee63'] => 1, $typ['schuko'] => 2]]);
+    $schukoAgg = $abgang($aggregat, 'schuko');
+    $e = InventarService::einsetzen((int) $gStueck['id'], $aggregat, $schukoAgg, false);
+    pruefe($e['ok'], 'Generator in den Generator eingesetzt: ' . $e['message']);
+    $einsatzG = InventarService::aktuellerEinsatz((int) $gStueck['id']);
+    $agg = AnlagenService::find($aggregat);
+    pruefe($einsatzG !== null && $einsatzG['anschluss_id'] === null && $agg['kennung'] === $gr('G-60-03') && $agg['seriennummer'] === 'SN-G1' && $agg['status'] === 'aufgebaut',
+        'ohne Anschluss eingesetzt, Anlage trägt Kennung und Seriennummer, ist aufgebaut');
+    $mpG = MesspunktService::fuerObjekt($aggregat);
+    $erzeugung = array_values(array_filter($mpG, static fn ($m) => $m['rolle'] === 'erzeugung'));
+    $abgangG = array_values(array_filter($mpG, static fn ($m) => $m['rolle'] === 'abgang'));
+    pruefe(count($erzeugung) === 2 && $erzeugung[0]['anschluss_id'] === null && count($abgangG) === 1 && (int) $abgangG[0]['anschluss_id'] === $abgang($aggregat, 'schuko', 0)
+        && (int) $erzeugung[0]['einsatz_id'] === (int) $einsatzG['id'], 'Messpunkte: Erzeugung ohne Anschluss, Abgang am Abgang gleicher Nummer, über den Einsatz');
+    $zsAgg = (int) InventarService::speichern(null, ['art' => 'zwischenstecker', 'kennung' => $gr('ZS-G'), 'steckertyp_id' => $typ['schuko']])['id'];
+    pruefe(InventarService::einsetzen($zsAgg, $aggregat, $schukoAgg)['ok'] && InventarService::aktuellerEinsatz((int) $gStueck['id']) !== null,
+        'Zwischenstecker an einem Abgang des Generators – der Generator bleibt');
+    gleich((int) (\App\Berichte\Vorbelegung::einsatz($aggregat)['inventar_id'] ?? 0), (int) $gStueck['id'], 'Vorbelegung::einsatz bevorzugt den Generator vor dem Zwischenstecker');
+    $g2 = (int) InventarService::speichern(null, ['art' => 'generator', 'kennung' => $gr('G-60-04'), 'seriennummer' => 'SN-G2'])['id'];
+    $e = InventarService::einsetzen($g2, $aggregat);
+    pruefe($e['ok'] && str_contains($e['message'], $gr('G-60-03') . ' ersetzt') && InventarService::aktuellerEinsatz((int) $gStueck['id']) === null
+        && InventarService::aktuellerEinsatz($zsAgg) !== null && AnlagenService::find($aggregat)['seriennummer'] === 'SN-G2', 'ein zweiter Generator ersetzt den ersten, der Zwischenstecker bleibt');
+    gleich(array_values(array_filter(MesspunktService::fuerObjekt($aggregat), static fn ($m) => $m['rolle'] === 'erzeugung')), [], 'Messpunkte des ersten Generators beendet');
+    $arten = new ReflectionMethod(\App\Controllers\AnlagenController::class, 'inventarArten');
+    gleich([$arten->invoke(null, 'generator'), $arten->invoke(null, 'verteilung'), $arten->invoke(null, 'anschluss'), $arten->invoke(null, 'tank')],
+        [['generator', 'zwischenstecker'], ['verteilung', 'zwischenstecker'], ['zwischenstecker'], []], 'Anlagenseite: zur Wahl steht nur, was in die Anlage passt');
+    InventarService::beenden((int) InventarService::aktuellerEinsatz($g2)['id']);
+    InventarService::beenden((int) InventarService::aktuellerEinsatz($zsAgg)['id']);
+
     // Defekt: nicht einsetzbar
-    InventarService::speichern($v1, ['art' => 'verteilung', 'kennung' => $gr('PD63-01'), 'vorlage_id' => $pd63, 'defekt' => 1]);
+    InventarService::speichern($v1,['art' => 'verteilung', 'kennung' => $gr('PD63-01'), 'vorlage_id' => $pd63, 'defekt' => 1]);
     pruefe(!InventarService::einsetzen($v1, $planB)['ok'], 'defektes Stück nicht einsetzbar');
     gleich(InventarService::liste(['frei' => true, 'suche' => $kennung]) !== [] && !in_array($gr('PD63-01'), array_column(InventarService::liste(['frei' => true, 'suche' => $kennung]), 'kennung'), true), true,
         'Liste „frei“ ohne defekte und eingesetzte');

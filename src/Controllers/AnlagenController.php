@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Auth\Auth;
 use App\Auth\Zugriff;
 use App\Berichte\BerichtService;
+use App\Berichte\InbetriebnahmeService;
 use App\Messung\Messdaten;
 use App\Services\AnlagenService;
 use App\Services\InventarService;
@@ -238,15 +239,21 @@ final class AnlagenController extends Controller
             'kennzahlen'   => $kennzahlen,
             'einsaetze'    => (int) $objekt['ist_vorlage'] === 1 ? [] : InventarService::einsaetzeAnObjekt($id, true),
             'inventar'     => (int) $objekt['ist_vorlage'] === 0 && Zugriff::darfBearbeiten($objekt) && Auth::can('datenquellen.view')
-                // Ein Tanksensor gehört in einen Tank – hier stehen nur Verteiler und Zwischenstecker zur Wahl.
+                // Nur, was hineinpasst: in einen Generator ein Generator, in eine Verteilung ein Verteiler, dazu
+                // überall Zwischenstecker – ein Tanksensor gehört in einen Tank (eigene Seite).
                 ? array_values(array_filter(InventarService::fuerBetrachter(InventarService::liste()), static fn ($i) => $i['zustand'] !== 'defekt'
-                    && $i['art'] !== 'tanksensor' && (int) ($i['einsatz']['objekt_id'] ?? 0) !== $id))
+                    && in_array($i['art'], self::inventarArten((string) $objekt['art']), true) && (int) ($i['einsatz']['objekt_id'] ?? 0) !== $id))
                 : [],
             'auswertung'   => MesspunktService::auswertung(),
             'reiter'       => $request->str('reiter', 'uebersicht'),
             'letztePruefung' => (int) $objekt['ist_vorlage'] === 0 && Auth::can('berichte.view') ? BerichtService::letzteAnObjekt($id) : null,
             'berichtNeu'   => (int) $objekt['ist_vorlage'] === 0 && $objekt['site_id'] !== null && Auth::can('berichte.manage')
                 && Zugriff::darfStandortAendern((int) $objekt['site_id']),
+            // Generatoren: Inbetriebnahmeprotokoll „Stromerzeuger“ (anlegen nur mit „bearbeiten“ am Standort).
+            'inbetriebnahmeNeu' => $objekt['art'] === 'generator' && (int) $objekt['ist_vorlage'] === 0 && $objekt['site_id'] !== null && Auth::can('berichte.manage')
+                && Zugriff::darfStandortAendern((int) $objekt['site_id']),
+            'letzteInbetriebnahme' => $objekt['art'] === 'generator' && (int) $objekt['ist_vorlage'] === 0 && Auth::can('berichte.view')
+                ? InbetriebnahmeService::letzteAnObjekt($id) : null,
             'scripts'      => ['/assets/js/live.js'],
         ]);
     }
@@ -408,5 +415,23 @@ final class AnlagenController extends Controller
         }
         $ergebnis = MesspunktService::loeschen((int) $objekt['id'], $request->int('messpunkt_id'));
         $this->antwort($request, $ergebnis, '/anlagen/' . (int) $objekt['id'] . '?reiter=messung');
+    }
+
+    /**
+     * Welche Inventarstücke in eine Anlage dieser Art passen: in einen
+     * Generator ein Generator, in eine Verteilung ein Verteiler, dazu in jede
+     * elektrische Anlage Zwischenstecker. Ein Tanksensor geht über die
+     * Tankseite.
+     *
+     * @return list<string>
+     */
+    private static function inventarArten(string $art): array
+    {
+        return match (true) {
+            $art === 'generator'               => ['generator', 'zwischenstecker'],
+            $art === 'verteilung'              => ['verteilung', 'zwischenstecker'],
+            AnlagenService::elektrisch($art)   => ['zwischenstecker'],
+            default                            => [],
+        };
     }
 }

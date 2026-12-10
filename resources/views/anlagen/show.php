@@ -84,6 +84,7 @@ $messgeraet = static function (array $m) use ($objekt, $auswertung, $live): stri
         <?php if (!$vorlage && View::can('statistik.view') && $messpunkte !== []): ?><a class="btn btn-sm" href="/statistik?anlage=<?= $id ?>">Statistik</a><?php endif; ?>
         <a class="btn btn-sm" href="/anlagen/<?= $id ?>/druck" target="_blank" rel="noopener">Dokumentation drucken</a>
         <?php if (!empty($berichtNeu)): ?><a class="btn btn-sm" href="/berichte/neu?anlage=<?= $id ?>">Übergabebericht</a><?php endif; ?>
+        <?php if (!empty($inbetriebnahmeNeu)): ?><a class="btn btn-sm" href="/berichte/inbetriebnahme/neu?anlage=<?= $id ?>">Inbetriebnahme</a><?php endif; ?>
         <?php if ($darfAendern): ?>
             <a class="btn btn-sm btn-primary" href="/anlagen/<?= $id ?>/bearbeiten">Bearbeiten</a>
         <?php endif; ?>
@@ -152,6 +153,10 @@ $messgeraet = static function (array $m) use ($objekt, $auswertung, $live): stri
                     <?php if (!$vorlage && View::can('berichte.view')): ?>
                         <dt>Letzte Prüfung</dt><dd><?php if (!empty($letztePruefung)): ?><a href="/berichte/<?= (int) $letztePruefung['id'] ?>"><?= View::e((string) ($letztePruefung['nummer'] ?? ('#' . $letztePruefung['id']))) ?></a>
                             am <?= View::e(preg_replace('/^(\d{4})-(\d{2})-(\d{2})$/', '$3.$2.$1', (string) $letztePruefung['pruefdatum'])) ?><?php else: ?><span class="muted">kein abgeschlossener Übergabebericht</span><?php endif; ?></dd>
+                    <?php endif; ?>
+                    <?php if (!$vorlage && $objekt['art'] === 'generator' && View::can('berichte.view')): ?>
+                        <dt>Letzte Inbetriebnahme</dt><dd><?php if (!empty($letzteInbetriebnahme)): ?><a href="/berichte/<?= (int) $letzteInbetriebnahme['id'] ?>"><?= View::e((string) ($letzteInbetriebnahme['nummer'] ?: ('#' . $letzteInbetriebnahme['id']))) ?></a>
+                            am <?= View::e(preg_replace('/^(\d{4})-(\d{2})-(\d{2})$/', '$3.$2.$1', (string) $letzteInbetriebnahme['pruefdatum'])) ?><?php else: ?><span class="muted">kein abgeschlossenes Inbetriebnahmeprotokoll</span><?php endif; ?></dd>
                     <?php endif; ?>
                     <?php foreach (AnlagenService::FELDER[$objekt['art']] as $k => [$beschriftung, $typ, $zusatz]): ?>
                         <?php if (isset($objekt['eigenschaften'][$k])): ?>
@@ -377,7 +382,7 @@ $messgeraet = static function (array $m) use ($objekt, $auswertung, $live): stri
     <?php if (!$vorlage && ($einsaetze !== [] || $inventar !== [])): ?>
     <?php $laufend = array_values(array_filter($einsaetze, static fn ($e) => $e['bis'] === null)); $frueher = array_values(array_filter($einsaetze, static fn ($e) => $e['bis'] !== null)); ?>
     <div class="card">
-        <div class="card-head"><h2>Aus dem Inventar</h2><span class="hint">Verteiler und Zwischenstecker mit ihren Shellys</span></div>
+        <div class="card-head"><h2>Aus dem Inventar</h2><span class="hint"><?= $objekt['art'] === 'generator' ? 'Generator und Zwischenstecker' : 'Verteiler und Zwischenstecker' ?> mit ihren Shellys</span></div>
         <div class="card-body">
             <?php if ($laufend === []): ?><p class="small muted">Hier steckt nichts aus dem Inventar.</p><?php endif; ?>
             <ul class="liste-schlicht einsatz-liste">
@@ -397,8 +402,8 @@ $messgeraet = static function (array $m) use ($objekt, $auswertung, $live): stri
                 $passend = []; $andere = []; $stecker = [];
                 foreach ($inventar as $i) {
                     if ($i['art'] === 'zwischenstecker') { $stecker[] = $i; }
-                    elseif ($objekt['art'] === 'verteilung' && trim((string) $i['vorlage_modell']) === trim((string) $objekt['modell'])) { $passend[] = $i; }
-                    elseif ($objekt['art'] === 'verteilung') { $andere[] = $i; }
+                    elseif (in_array($objekt['art'], ['verteilung', 'generator'], true) && trim((string) $i['vorlage_modell']) === trim((string) $objekt['modell'])) { $passend[] = $i; }
+                    elseif (in_array($objekt['art'], ['verteilung', 'generator'], true)) { $andere[] = $i; }
                 }
                 $option = static fn ($i) => '<option value="' . (int) $i['id'] . '">' . View::e($i['kennung'] . ' – ' . $i['typ']
                     . ($i['einsatz'] !== null ? ' (jetzt: ' . ($i['einsatz']['anlage_name'] ?? $i['einsatz']['objekt_name']) . ')' : '')) . '</option>';
@@ -408,8 +413,9 @@ $messgeraet = static function (array $m) use ($objekt, $auswertung, $live): stri
                     <div class="field"><label for="inventar_id">Einsetzen</label>
                         <select id="inventar_id" name="inventar_id" required>
                             <option value="">– Stück wählen –</option>
-                            <?php if ($passend !== []): ?><optgroup label="Verteiler, gleicher Typ"><?= implode('', array_map($option, $passend)) ?></optgroup><?php endif; ?>
-                            <?php if ($andere !== []): ?><optgroup label="andere Verteiler (Typ wird umgestellt)"><?= implode('', array_map($option, $andere)) ?></optgroup><?php endif; ?>
+                            <?php $stueckName = $objekt['art'] === 'generator' ? 'Generatoren' : 'Verteiler'; ?>
+                            <?php if ($passend !== []): ?><optgroup label="<?= $stueckName ?>, gleicher Typ"><?= implode('', array_map($option, $passend)) ?></optgroup><?php endif; ?>
+                            <?php if ($andere !== []): ?><optgroup label="andere <?= $stueckName ?> (Typ wird umgestellt)"><?= implode('', array_map($option, $andere)) ?></optgroup><?php endif; ?>
                             <?php if ($stecker !== []): ?><optgroup label="Zwischenstecker"><?= implode('', array_map($option, $stecker)) ?></optgroup><?php endif; ?>
                         </select></div>
                     <?php if ($stecker !== []): ?>
@@ -422,7 +428,7 @@ $messgeraet = static function (array $m) use ($objekt, $auswertung, $live): stri
                             </select></div>
                     <?php endif; ?>
                     <input type="hidden" name="typ_uebernehmen" value="0">
-                    <?php if ($andere !== []): ?><label class="check"><input type="checkbox" name="typ_uebernehmen" value="1" checked> <span>Typ der Anlage an den Verteiler anpassen, wenn er abweicht</span></label><?php else: ?><input type="hidden" name="typ_uebernehmen" value="1"><?php endif; ?>
+                    <?php if ($andere !== []): ?><label class="check"><input type="checkbox" name="typ_uebernehmen" value="1" checked> <span>Typ der Anlage an das Stück anpassen, wenn er abweicht</span></label><?php else: ?><input type="hidden" name="typ_uebernehmen" value="1"><?php endif; ?>
                     <button class="btn btn-primary btn-sm" type="submit">Einsetzen</button>
                     <p class="help">Ab jetzt messen die Shellys des Stücks hier. Steckt es noch woanders, wird es dort abgezogen.</p>
                 </form>

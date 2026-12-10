@@ -1,6 +1,6 @@
 <?php
 /**
- * Liste der Protokolle (Übergabeberichte) des Kunden – je Nummer die
+ * Liste der Protokolle (Übergabeberichte und Inbetriebnahmeprotokolle) des Kunden – je Nummer die
  * gültige Fassung; frühere (ersetzte) Fassungen aufklappbar darunter.
  * Zustand immer als Wort, nicht nur als Farbe. Das PDF nur, wenn es beim
  * Abschluss gespeichert wurde.
@@ -18,11 +18,11 @@ $name = static fn (array $p): string => (string) $p['nummer'] . ((int) $p['fassu
 ?>
 <ul class="kb-protokolle">
     <?php foreach ($berichte as $p): ?>
-        <li>
+        <li data-art="<?= View::e((string) ($p['art'] ?? 'uebergabe')) ?>">
             <a class="kb-ort" href="<?= View::e($basis . (int) $p['id']) ?>">
                 <span class="kb-ort-text">
-                    <span class="kb-ort-name"><?= View::e($p['titel'] !== '' ? (string) $p['titel'] : 'Übergabebericht') ?></span>
-                    <span class="kb-meta"><?= View::e(implode(' · ', array_filter([$name($p), 'Prüfung am ' . $datum((string) $p['pruefdatum']),
+                    <span class="kb-ort-name"><?= View::e($p['titel'] !== '' ? (string) $p['titel'] : (($p['art'] ?? '') === 'inbetriebnahme' ? 'Inbetriebnahmeprotokoll' : 'Übergabebericht')) ?></span>
+                    <span class="kb-meta"><?= View::e(implode(' · ', array_filter([(($p['art'] ?? '') === 'inbetriebnahme' ? 'Inbetriebnahme ' : '') . $name($p), 'Prüfung am ' . $datum((string) $p['pruefdatum']),
                         (string) $p['veranstaltung'], $mitLocation ? (string) $p['standort'] : '']))) ?></span>
                     <?php if ($p['status'] === 'ersetzt'): ?>
                         <span class="kb-zustand kb-zustand-alt">ersetzt<?= $p['ersetzt_durch'] !== null ? ' durch ' . View::e((string) $p['ersetzt_durch']) : '' ?></span>

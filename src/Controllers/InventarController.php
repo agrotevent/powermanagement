@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Auth\Auth;
 use App\Auth\Zugriff;
 use App\Berichte\BerichtService;
+use App\Berichte\InbetriebnahmeService;
 use App\Geraetepruefung\Prueflinge;
 use App\Messung\Messdaten;
 use App\Services\AnlagenService;
@@ -18,7 +19,7 @@ use App\Tanks\TankRechnung;
 use App\Tanks\TankService;
 
 /**
- * Inventar: Verteiler, Zwischenstecker und Tanksensoren mit ihren Shellys –
+ * Inventar: Verteiler, Zwischenstecker, Generatoren und Tanksensoren mit ihren Shellys –
  * anlegen im Vorfeld, einsetzen beim Aufbau, abbauen danach.
  *
  * Ansehen darf, wer Datenquellen sehen darf (Planung, Technik); pflegen,
@@ -63,6 +64,9 @@ final class InventarController extends Controller
             'geschichte'  => $geschichte,
             'darf'        => Auth::can('inventar.manage'),
             'letztePruefung' => Auth::can('berichte.view') ? BerichtService::letzteAnInventar((int) $item['id']) : null,
+            // Generatoren: Inbetriebnahmeprotokoll „Stromerzeuger“ – nur mit „Datenquellen ansehen“ (wie die Auswahl).
+            'inbetriebnahmeNeu' => $item['art'] === 'generator' && Auth::can('berichte.manage') && Auth::can('datenquellen.view'),
+            'letzteInbetriebnahme' => $item['art'] === 'generator' && Auth::can('berichte.view') ? InbetriebnahmeService::letzteAnInventar((int) $item['id']) : null,
             // Geräteprüfung (DGUV V3): der verknüpfte Prüfling – nur mit „geraetepruefung.view“, nie an einem Tanksensor.
             'geraetepruefung' => Auth::can('geraetepruefung.view') && $item['art'] !== 'tanksensor'
                 ? ['pruefling' => Prueflinge::fuerInventar((int) $item['id']), 'pflegen' => Auth::can('geraetepruefung.manage')] : null,
@@ -91,11 +95,13 @@ final class InventarController extends Controller
 
     private function formular(array $item, array $messgeraete): void
     {
-        $vorlagen = array_values(array_filter(AnlagenService::liste(['vorlagen' => true]), static fn ($v) => $v['art'] === 'verteilung'));
+        // Katalog-Typen der Art des Stücks: Verteiler bzw. Generatoren.
+        $typArt = $item['art'] === 'generator' ? 'generator' : 'verteilung';
+        $vorlagen = array_values(array_filter(AnlagenService::liste(['vorlagen' => true]), static fn ($v) => $v['art'] === $typArt));
         // Stellen je Typ – das Formular baut die Auswahl um, wenn der Typ wechselt.
-        $stellenJeTyp = ['' => InventarService::stellen(['art' => 'verteilung', 'vorlage_id' => null])];
+        $stellenJeTyp = ['' => InventarService::stellen(['art' => $typArt, 'vorlage_id' => null])];
         foreach ($vorlagen as $v) {
-            $stellenJeTyp[(string) $v['id']] = InventarService::stellen(['art' => 'verteilung', 'vorlage_id' => (int) $v['id']]);
+            $stellenJeTyp[(string) $v['id']] = InventarService::stellen(['art' => $typArt, 'vorlage_id' => (int) $v['id']]);
         }
         $fehler = null;
         $this->view('inventar/form', [

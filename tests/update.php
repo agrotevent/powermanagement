@@ -1444,6 +1444,39 @@ stream_wrapper_register("langsam", LangsamAttrappe::class);
     $r = $aufruf($port, $leer, 'POST', '/login', ['username' => $kennung . '-kunde', 'password' => $kennwort, '_token' => $token($seite['text'])]);
     pruefe($r['status'] === 302 && $r['ziel'] !== '/login', 'Schreibsperre: Anmelden geht');
 
+    // Inbetriebnahmeprotokolle während der Schreibsperre: anlegen, Generatoren hinzufügen und entfernen – 503 (JSON) bzw.
+    // Meldung und Rücksprung (Formular), nichts angelegt, nichts geändert.
+    $ibInhalt = \App\Berichte\InbetriebnahmeSchema::leer();
+    $ibInhalt['aggregate'] = [\App\Berichte\InbetriebnahmeSchema::aggregatLeer()];
+    $ibZ = (string) $ibInhalt['aggregate'][0]['z'];
+    $ibSperre = Database::insert('berichte', ['art' => 'inbetriebnahme', 'titel' => $kennung . ' IB', 'pruefdatum' => date('Y-m-d'),
+        'inhalt' => \App\Berichte\Kanon::json($ibInhalt), 'erstellt_von' => $admin, 'created_at' => gmdate('c')]);
+    Database::insert('bericht_aggregate', ['bericht_id' => $ibSperre, 'z' => $ibZ, 'objekt_id' => null, 'inventar_id' => null]);
+    $ibStand = static fn (): array => [(int) Database::scalar("SELECT COUNT(*) FROM berichte WHERE art = 'inbetriebnahme' AND erstellt_von = ?", [$admin]),
+        (int) Database::scalar('SELECT COUNT(*) FROM bericht_aggregate WHERE bericht_id = ?', [$ibSperre]),
+        (int) Database::scalar('SELECT version FROM berichte WHERE id = ?', [$ibSperre])];
+    $ibVorher = $ibStand();
+    $hier = 'http://127.0.0.1:' . $port;
+    foreach (['/berichte/inbetriebnahme/anlegen' => [['von_hand' => '1'], '/berichte/inbetriebnahme/neu?site=ohne'],
+        '/berichte/' . $ibSperre . '/aggregate' => [['version' => '1', 'von_hand' => '1'], '/berichte/inbetriebnahme/neu?zu=' . $ibSperre],
+        '/berichte/' . $ibSperre . '/aggregate/entfernen' => [['version' => '1', 'z' => $ibZ], '/berichte/' . $ibSperre]] as $pfad => [$felder, $von]) {
+        $r = $aufruf($port, $a['dose'], 'POST', $pfad, ['_token' => $a['token']] + $felder, ['Accept: application/json']);
+        pruefe($r['status'] === 503 && (json_decode($r['text'], true)['wartung'] ?? false) === true && preg_match('/^Retry-After: 30\r?$/mi', $r['kopf']) === 1,
+            'Inbetriebnahme + Schreibsperre: ' . $pfad . ' (JSON) → 503 mit wartung und Retry-After (' . $r['status'] . ')');
+        $r = $aufruf($port, $a['dose'], 'POST', $pfad, ['_token' => $a['token']] + $felder, ['Referer: ' . $hier . $von]);
+        pruefe($r['status'] === 302 && $r['ziel'] === $von && str_contains($aufruf($port, $a['dose'], 'GET', (string) $r['ziel'])['text'], 'Gerade läuft ein Update'),
+            'Inbetriebnahme + Schreibsperre: ' . $pfad . ' (Formular) → Meldung und zurück auf ' . (string) $r['ziel']);
+    }
+    // Ohne Referer zur nächsten Seite darüber: /berichte/inbetriebnahme (die Liste) – nicht als Protokoll „inbetriebnahme“.
+    $r = $aufruf($port, $a['dose'], 'POST', '/berichte/inbetriebnahme/anlegen', ['_token' => $a['token'], 'von_hand' => '1']);
+    $weiter = $aufruf($port, $a['dose'], 'GET', (string) $r['ziel']);
+    pruefe($r['ziel'] === '/berichte/inbetriebnahme' && $weiter['status'] === 302 && $weiter['ziel'] === '/berichte?art=inbetriebnahme'
+        && str_contains($aufruf($port, $a['dose'], 'GET', '/berichte?art=inbetriebnahme')['text'], 'Gerade läuft ein Update'),
+        'Inbetriebnahme + Schreibsperre ohne Referer: zur Liste der Inbetriebnahmeprotokolle mit Meldung');
+    gleich($ibStand(), $ibVorher, 'Inbetriebnahme + Schreibsperre: kein Protokoll angelegt, kein Generator hinzugefügt oder entfernt');
+    Database::execute('DELETE FROM bericht_aggregate WHERE bericht_id = ?', [$ibSperre]);
+    Database::execute('DELETE FROM berichte WHERE id = ?', [$ibSperre]);
+
     // Kundenmodus während der Schreibsperre: Was er sperrt, beantwortet weiter
     // der Router (423 bzw. zur Kundenseite) – nur seine offenen Wege bekommen 503.
     $km = $ordner . '/dose-kundenmodus';
@@ -2497,6 +2530,20 @@ foreach (['bericht.js' => $bericht, 'bericht-kunde.js' => $kundeJs] as $datei =>
 pruefe(preg_match('/if \(r\.status === 503 && erg\.wartung\) \{(?:(?!\n        if \(r\.status).)*?planen\(WARTUNG_PAUSE\)/s', $bericht) === 1
     && preg_match('/if \(r\.status === 503 && erg\.wartung\) \{(?:(?!\n        if \(r\.status).)*?gestoppt = true/s', $bericht) === 0,
     'bericht.js: Autosave hält bei 503 nicht an (kein gestoppt), plant neu');
+// Das Inbetriebnahmeprotokoll speichert genauso; „Aggregat entfernen“ versucht es nie von selbst noch einmal.
+$ibJs = (string) file_get_contents($wurzel . '/public/assets/js/bericht-inbetriebnahme.js');
+pruefe(str_contains($ibJs, 'var WARTUNG_PAUSE = 30000;')
+    && preg_match('/if \(r\.status === 503 && erg\.wartung\) \{(?:(?!\n        if \(r\.status).)*?planen\(WARTUNG_PAUSE\)/s', $ibJs) === 1
+    && preg_match('/if \(r\.status === 503 && erg\.wartung\) \{(?:(?!\n        if \(r\.status).)*?gestoppt = true/s', $ibJs) === 0,
+    'bericht-inbetriebnahme.js: Autosave hält bei 503 nicht an (kein gestoppt), plant nach 30 s neu');
+$entfernen = preg_match('/\n    function aggregatEntfernen\(knopf\) \{\n(.*?)\n    \}\n/s', $ibJs, $m) === 1 ? $m[1] : '';
+pruefe($entfernen !== '' && str_contains($entfernen, "'/aggregate/entfernen'") && str_contains($entfernen, 'r.status === 503')
+    && preg_match('/setTimeout|setInterval|planen\(|aggregatEntfernen\(/', $entfernen) === 0,
+    'bericht-inbetriebnahme.js: „Aggregat entfernen“ meldet 503, 409 und 423 – ohne automatischen Neuversuch');
+// Scheitert schon das Speichern davor, bleibt dessen Meldung stehen (mit „Neu laden“, „Neu anmelden“ bzw. „Erneut senden“) – wie bei „+ Generator hinzufügen“.
+pruefe(preg_match('/speichern\(\)\.then\(function \(ok\) \{\s*if \(!ok\) \{ return null; \}/', $entfernen) === 1
+    && preg_match('/\.then\(function \(r\) \{\s*if \(!r\) \{\s*knopf\.disabled = false;\s*if \(meldung\.hidden\) \{ meldungZeigen\([^;]*\); \}\s*return;\s*\}/', $entfernen) === 1,
+    'bericht-inbetriebnahme.js: „Aggregat entfernen“ überschreibt die Meldung eines gescheiterten Speicherns nicht');
 
 // Tankseite: Der Verbrauch je Tag (tank.js, GET) nimmt 502–504 während eines
 // Updates als „gleich noch einmal“ – ohne Browser (Node) durchgespielt.

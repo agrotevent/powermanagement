@@ -179,6 +179,24 @@ try {
     pruefe(strlen(Crypto::ableiten('bericht-siegel-1')) === 32 && Crypto::ableiten('bericht-siegel-1') === Crypto::ableiten('bericht-siegel-1')
         && Crypto::ableiten('bericht-siegel-1') !== Crypto::ableiten('anderer-zweck'), 'Crypto::ableiten: 32 Byte, fest je Zweck, verschieden je Zweck');
 
+    // ================================================== Festwerte: Kette und PDF-Siegel bleiben, wie sie sind
+    // Jede eingefrorene Unterschrift und jedes gespeicherte PDF wird mit genau dieser Rechnung geprüft –
+    // ändert sie sich, ist jeder alte Bericht ein Befund.
+    $ketteFn = new ReflectionMethod(BerichtService::class, 'kette');
+    $festeZeile = ['rolle' => 'pruefer', 'art' => 'gezeichnet', 'bericht_id' => '42', 'inhalt_hash' => hash('sha256', 'inhalt'), 'vorher_hash' => null,
+        'striche_hash' => hash('sha256', 'striche'), 'name' => 'Tom Technik', 'funktion' => 'Elektrofachkraft', 'ort' => 'Musterstadt',
+        'angaben' => '{"bestaetigungen":["erhalten"],"vorbehalte":""}', 'unterschrieben_am' => '2026-08-14T10:02:00+00:00', 'user_id' => '3'];
+    gleich($ketteFn->invoke(null, $festeZeile, 'UB-2026-0042', 1), 'c46fa7db363385d9a3aa271000f1fcab2e05de8c24f7ee20d86197409e1cbafc', 'Festwert: Kette einer festen Unterschriftszeile (Tag PM-UB-1)');
+    gleich($ketteFn->invoke(null, ['rolle' => 'kunde', 'vorher_hash' => hash('sha256', 'vorher'), 'angaben' => null, 'user_id' => null] + $festeZeile, 'UB-2026-0042-K1', 2),
+        'f7b138728f171275ad6108854f503ac5fb2d3a30ae3466b5405bb247f0dd0b4d', 'Festwert: Kette einer Kundenzeile mit Vorgänger, ohne Angaben und Konto');
+    $siegelFn = new ReflectionMethod(BerichtService::class, 'pdfSiegel');
+    gleich($siegelFn->invoke(null, 42, 'UB-2026-0042', 1, hash('sha256', 'kette'), hash('sha256', 'pdf'), 'pm-pdf-2'),
+        hash_hmac('sha256', implode("\n", ['PM-UB-PDF-1', '42', 'UB-2026-0042', '1', hash('sha256', 'kette'), hash('sha256', 'pdf'), 'pm-pdf-2']), Crypto::ableiten('bericht-siegel-1')),
+        'Festwert: PDF-Siegel (Tag PM-UB-PDF-1, Schlüssel bericht-siegel-1)');
+    gleich($siegelFn->invoke(null, 42, 'UB-2026-0042', 1, '', hash('sha256', 'pdf'), 'pm-pdf-2'),
+        hash_hmac('sha256', implode("\n", ['PM-UB-PDF-1', '42', 'UB-2026-0042', '1', '-', hash('sha256', 'pdf'), 'pm-pdf-2']), Crypto::ableiten('bericht-siegel-1')),
+        'Festwert: PDF-Siegel ohne Kundenkette mit „-“');
+
     // ================================================== Überstromschutz in der Kette
     $schutz = SchutzService::nachId($vt);
     $abgangX1 = (int) Database::scalar("SELECT schutzorgan_id FROM anschluesse WHERE objekt_id = ? AND bezeichnung = 'X1'", [$vt]);
@@ -259,6 +277,12 @@ try {
     gleich($bew($muster(['w' => ['ta' => ['w' => '320']]]))['auto'], 'mangel', 't_A 320 ms → Mangel');
     gleich($bew($muster(['rcd' => ['s' => '1'], 'w' => ['ta' => ['w' => '200']]]))['auto'], 'ok', 'Typ S: t_A 200 ms → ok');
     gleich($bew($muster(['rcd' => ['s' => '1'], 'w' => ['ta' => ['w' => '100']]]))['auto'], 'mangel', 'Typ S: t_A 100 ms → Mangel');
+    // „< x“ ohne Untergrenze liegt sicher unter der Grenze, wenn x ≤ 300 ms; „> x“ nie (Grenzwerte::bereich). Eingefrorene Berichte bringen ihre Bewertung mit.
+    gleich([$bew($muster(['w' => ['ta' => ['op' => '<', 'w' => '40']]]))['auto'], $bew($muster(['w' => ['ta' => ['op' => '<', 'w' => '300']]]))['auto'],
+        $codes($bew($muster(['w' => ['ta' => ['op' => '<', 'w' => '301']]]))), $codes($bew($muster(['w' => ['ta' => ['op' => '>', 'w' => '40']]]))),
+        $bew($muster(['rcd' => ['s' => '1'], 'w' => ['ta' => ['op' => '<', 'w' => '100']]]))['auto'], $codes($bew($muster(['rcd' => ['s' => '1'], 'w' => ['ta' => ['op' => '<', 'w' => '200']]])))],
+        ['ok', 'ok', ['ta_unklar'], ['ta_unklar'], 'mangel', ['ta_unklar']],
+        't_A „< 40“ und „< 300“ → ok; „< 301“ und „> 40“ → selbst bewerten; Typ S „< 100“ → Mangel, „< 200“ → selbst bewerten');
     gleich($bew($muster(['w' => ['ub' => ['w' => '51']]]))['auto'], 'mangel', 'U_B 51 V → Mangel');
     $e = $bew($muster(['rcd' => ['idn' => '300']]));
     pruefe($e['auto'] === 'mangel' && in_array('rcd_pflicht', $codes($e), true), 'Endstromkreis 16 A ohne 30-mA-RCD → Mangel');
@@ -687,6 +711,19 @@ try {
     gleich(Vorbelegung::netzVorschlag([$vt])['form'] ?? null, 'TN-S', 'Netzform des letzten Berichts als Vorschlag');
     gleich(BerichtService::letzteAnObjekt($vt)['id'] ?? null, $id, 'letzte Prüfung an der Anlage');
     gleich(BerichtService::letzteAnInventar($stueck)['id'] ?? null, $id, 'letzte Prüfung am Inventarstück');
+    // Ein abgeschlossenes Inbetriebnahmeprotokoll am selben Generator ändert daran nichts (es steht nur in bericht_aggregate).
+    $ibAmGen = BerichtService::inbetriebnahmeAnlegen($siteId, null, [$gen], [], 0);
+    pruefe($ibAmGen['ok'], 'Inbetriebnahmeprotokoll am Generator angelegt: ' . $ibAmGen['message']);
+    $ibInhalt = BerichtService::find((int) $ibAmGen['id'])['inhalt'];
+    $ibInhalt['aggregate'][0]['netz']['form'] = 'IT';
+    Database::update('berichte', (int) $ibAmGen['id'], ['inhalt' => Kanon::json($ibInhalt), 'status' => 'abgeschlossen', 'nummer' => $kennung . '-IB',
+        'abgeschlossen_am' => gmdate('c', time() + 3600)]);
+    gleich([BerichtService::letzteAnObjekt($gen)['id'] ?? null, Vorbelegung::netzVorschlag([$gen])['form'] ?? null, Vorbelegung::zuletzt($stueck, 0, 'X1')],
+        [$id, 'TN-S', ['leiter' => '4', 'querschnitt' => '4']], 'letzteAnObjekt, netzVorschlag und zuletzt übergehen ein Inbetriebnahmeprotokoll am selben Generator');
+    foreach (['bericht_aggregate', 'bericht_ereignisse'] as $tabelle) {
+        Database::execute("DELETE FROM {$tabelle} WHERE bericht_id = ?", [(int) $ibAmGen['id']]);
+    }
+    Database::delete('berichte', (int) $ibAmGen['id']);
 
     // ================================================== eingefroren: 423
     gleich(BerichtService::speichern($id, (int) BerichtService::find($id)['version'], json_encode($roh))['status'], 423, 'abgeschlossener Bericht: speichern → 423');
@@ -1185,6 +1222,13 @@ try {
     pruefe(str_contains(implode(' ', $i['befunde']), 'anderem Schlüssel') && !str_contains(implode(' ', $i['befunde']), 'Siegel ungültig'), 'anderer Schlüssel: nicht prüfbar statt verfälscht');
     Database::execute("UPDATE bericht_unterschriften SET schluessel_id = ? WHERE bericht_id = ? AND rolle = 'kunde'", [$schluesselVorher, $u1]);
     gleich(BerichtService::integritaet($u1)['ok'], true, 'wiederhergestellt: Integrität ok');
+    // Die Spalte art ist nicht maßgeblich – der Inhalt (inhalt.art, vom Hash gedeckt) ist es.
+    Database::execute("UPDATE berichte SET art = 'inbetriebnahme' WHERE id = ?", [$u1]);
+    $i = BerichtService::integritaet($u1);
+    pruefe(!$i['ok'] && str_contains(implode(' ', $i['befunde']), 'Art des Protokolls passt nicht zum Inhalt')
+        && BerichtService::art(BerichtService::find($u1)) === 'uebergabe', 'Übergabebericht per SQL zur Inbetriebnahme gemacht → Befund, angezeigt bleibt er Übergabebericht');
+    Database::execute("UPDATE berichte SET art = 'uebergabe' WHERE id = ?", [$u1]);
+    gleich(BerichtService::integritaet($u1)['ok'], true, 'Art zurück: Integrität ok');
     $rohPdf = (string) Database::scalar('SELECT daten FROM bericht_pdf WHERE bericht_id = ?', [$u1]);
     $anderesPdf = (string) base64_decode($rohPdf, true);
     $anderesPdf[300] = $anderesPdf[300] === 'x' ? 'y' : 'x';
@@ -1271,6 +1315,7 @@ try {
         && $kb['inhalt']['abschluss']['warnungen_bestaetigt'] === [], 'Korrektur: Inhalt ohne feste Kopien, Warnungen neu zu bestätigen');
     gleich((int) Database::scalar('SELECT COUNT(*) FROM bericht_objekte WHERE bericht_id = ?', [$k1]), (int) Database::scalar('SELECT COUNT(*) FROM bericht_objekte WHERE bericht_id = ?', [$u1]),
         'Korrektur: dieselben Anlagen');
+    gleich([Database::scalar('SELECT art FROM berichte WHERE id = ?', [$k1]), BerichtService::art($kb)], ['uebergabe', 'uebergabe'], 'Korrektur eines Übergabeberichts bleibt Übergabebericht');
     gleich(BerichtService::find($u1)['status'], 'abgeschlossen', 'Vorgänger bleibt abgeschlossen, solange die Korrektur offen ist');
     gleich(BerichtService::korrektur($u1, 'noch eine')['status'], 409, 'zweite offene Korrektur → abgelehnt');
     $korr = $kb['inhalt'];
@@ -1296,8 +1341,16 @@ try {
     pruefe($alt['inhalt_hash'] === $hashVorher && Database::select('SELECT * FROM bericht_pdf WHERE bericht_id = ?', [$u1]) === $pdfVorher
         && BerichtService::integritaet($u1)['ok'], 'ersetzter Bericht unverändert (Inhalt, PDF, Integrität)');
     gleich(BerichtService::korrektur($u1, 'am alten')['status'], 409, 'ersetzter Bericht: Korrektur nur an der neuesten Fassung');
+    // Die Spalte art per SQL verfälscht (am Vorgänger nur ein Befund): die Korrektur nimmt die Art aus dem eingefrorenen Inhalt.
+    Database::execute("UPDATE berichte SET art = 'inbetriebnahme' WHERE id = ?", [$k1]);
     $r = BerichtService::korrektur($k1, 'zweite Korrektur');
-    pruefe($r['ok'] && BerichtService::find((int) $r['id'])['fassung'] === 3, 'Korrektur der Korrektur: Fassung 3');
+    Database::execute("UPDATE berichte SET art = 'uebergabe' WHERE id = ?", [$k1]);
+    $k3 = BerichtService::find((int) ($r['id'] ?? 0));
+    pruefe($r['ok'] && $k3['fassung'] === 3, 'Korrektur der Korrektur: Fassung 3');
+    $kreiseK3 = count($k3['inhalt']['kreise'] ?? []);
+    gleich([$k3['art'], BerichtService::art($k3), $k3['inhalt']['art'] ?? null], ['uebergabe', 'uebergabe', null], 'Spalte des Vorgängers per SQL auf inbetriebnahme: die Korrektur bleibt Übergabebericht (Art aus dem Inhalt)');
+    pruefe($kreiseK3 > 0 && $speichern((int) $r['id'], $k3['inhalt'])['ok'] && count(BerichtService::find((int) $r['id'])['inhalt']['kreise'] ?? []) === $kreiseK3
+        && BerichtService::abschlussPruefen(BerichtService::find((int) $r['id']))['fehler'] === [], 'unverändert gespeichert: die Kreise bleiben (' . $kreiseK3 . '), keine Fehler der anderen Art');
     pruefe(BerichtService::loeschen((int) $r['id'])['ok'], 'offene Korrektur ohne Nummer lässt sich verwerfen (löschen)');
     pruefe(in_array('ersetzt', array_column(BerichtService::ereignisse($u1), 'ereignis'), true)
         && in_array('korrektur_angelegt', array_column(BerichtService::ereignisse($u1), 'ereignis'), true), 'Ereignisse am Vorgänger: Korrektur angelegt, ersetzt');
@@ -1503,9 +1556,14 @@ try {
     // Ganze Nummer: Fassung 1 (ersetzt) und die Korrektur K1.
     Database::update('berichte', $u1, ['aufbewahren_bis' => '2000-12-31']);
     Database::update('berichte', $k1, ['aufbewahren_bis' => '2000-12-31']);
-    $meldungen = implode(' ', BerichtService::wartungHinweise());
+    $zeilenWartung = BerichtService::wartungHinweise();
+    $meldungen = implode(' ', $zeilenWartung);
     pruefe(preg_match('/\d+ Übergabeberichte? über der Aufbewahrungsfrist \(bin\/power berichte:aufbewahrung\)/u', $meldungen) === 1
         && preg_match('/\d+ Entw(urf|ürfe) eines Übergabeberichts seit 180 Tagen unverändert/u', $meldungen) === 1, 'Wartung meldet fällige Berichte und liegende Entwürfe: ' . $meldungen);
+    // Wörtlich wie bisher – Betreiber und Überwachung lesen diese Zeilen.
+    pruefe(count(preg_grep('/^\d+ (Übergabebericht|Übergabeberichte) über der Aufbewahrungsfrist \(bin\/power berichte:aufbewahrung\)\.$/u', $zeilenWartung)) === 1
+        && count(preg_grep('/^\d+ (Entwurf|Entwürfe) eines Übergabeberichts seit 180 Tagen unverändert\.$/u', $zeilenWartung)) === 1,
+        'Wartungstext der Übergabeberichte wörtlich unverändert');
     pruefe(BerichtService::find($u1) !== null && BerichtService::find($entwurfAlt) !== null, 'Wartung löscht keine Berichte');
     [$code, $aus] = $cli('berichte:aufbewahrung');
     pruefe($code === 0 && str_contains($aus, $nummer1) && str_contains($aus, '--ausfuehren') && BerichtService::find($u1) !== null && $ohneKundendaten($aus),
@@ -1562,7 +1620,7 @@ try {
         'SELECT id FROM berichte WHERE erstellt_von IN (' . implode(',', array_map('intval', $benutzer)) . ')'
     ), 'id'));
     foreach ($ids as $bid) {
-        foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
+        foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_aggregate', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
             Database::execute("DELETE FROM {$tabelle} WHERE bericht_id = ?", [$bid]);
         }
         Database::delete('berichte', $bid);

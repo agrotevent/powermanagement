@@ -90,9 +90,16 @@ Mehr Bilder in der [Bedienungsanleitung](docs/bedienung.md).
   Server, Unterschrift von Prüfer und Kunde am Gerät (nur als Linienzug),
   eingefroren mit Prüfsumme und Siegel, PDF aus eigenem Schreiber.
   Kundendaten als Freitext oder **nur lesend aus Rentalmanagement**.
+- **Inbetriebnahmeprotokolle** „Stromerzeuger“: einer oder mehrere
+  Generatoren – aus der Planung, aus dem Inventar oder von Hand – vor dem
+  Betrieb prüfen (Aufstellung, Abgas, Kraftstoff, Schutzleiter und
+  Sternpunkt, Not-Aus, RCD/Isolationsüberwachung, U und f, Probelauf),
+  Stammdaten vorbelegt, Messwerte und Netzform nie; dieselben Unterschriften,
+  Siegel, Kundenmodus und Kundenbereich wie die Übergabeberichte, Nummern
+  gemeinsam (`UB-…`/`IB-…`).
 - **Kundenbereich**: Kunden melden sich selbst an und sehen nur ihre
   Locations im Zeitraum ihrer Veranstaltung (Pläne, feste Stromanschlüsse),
-  ihre Protokolle (zugeordnete Übergabeberichte als PDF) und ihre
+  ihre Protokolle (zugeordnete Übergabeberichte und Inbetriebnahmeprotokolle als PDF) und ihre
   **Prüfnachweise nach DGUV V3** – von Hand hinterlegt oder aus der
   Geräteprüfung, immer durch eine Person freigegeben. Mehrere
   Veranstalter auf einem Gelände sehen nie etwas voneinander; jeder
@@ -162,8 +169,9 @@ Update: **[docs/installation-debian-lxc.md](docs/installation-debian-lxc.md)**.
 | Datei | Inhalt |
 |-------|--------|
 | [docs/installation-debian-lxc.md](docs/installation-debian-lxc.md) | Installation, Update, Sicherung, Fehlersuche |
-| [docs/bedienung.md](docs/bedienung.md) | Übersicht, Karte, Anlagen, Verteilerplan, Aufbau und Abgleich, Übergabeberichte, Kunden, Geräteprüfung, Inventar, Tanks und Kraftstoff, Auswertung, Bereiche, Materialliste, Schalten, Location- und Verteiler-Abgleich, andere Instanzen |
+| [docs/bedienung.md](docs/bedienung.md) | Übersicht, Karte, Anlagen, Verteilerplan, Aufbau und Abgleich, Übergabeberichte und Inbetriebnahmen, Kunden, Geräteprüfung, Inventar, Tanks und Kraftstoff, Auswertung, Bereiche, Materialliste, Schalten, Location- und Verteiler-Abgleich, andere Instanzen |
 | [docs/berichte.md](docs/berichte.md) | Übergabeberichte: Ablauf vor Ort, Felder, Vorbelegung, Grenzwerte, Unterschrift und Beweiswert, Kundenmodus, Korrektur, Integrität, Datenschutz, Aufbewahrung |
+| [docs/inbetriebnahme.md](docs/inbetriebnahme.md) | Inbetriebnahmeprotokolle „Stromerzeuger“: Generatoren wählen, Felder, Vorbelegung und „nie“, Grenzwerte mit Quellen, Nummern, Kundenmodus, Kundenbereich, Generatoren im Inventar |
 | [docs/geraetepruefung.md](docs/geraetepruefung.md) | Geräteprüfung (DGUV V3) mit dem BENNING ST 755+: Datenbank des Geräts, Import mit Vorschau und Zuordnung, Prüflinge, Export und der erste Versuch am Gerät, Prüfabläufe und Zubehör, Prüfberichte (Unterschrift, Korrektur, Integrität), Prüfnachweise, Rechte, Datenschutz |
 | [docs/kundenbereich.md](docs/kundenbereich.md) | Kundenbereich: Kunden und Zugänge, was Kunden sehen, mehrere Veranstalter je Gelände, Protokolle zuordnen, Prüfnachweise (DGUV V3), Abrufe, Datenschutz |
 | [docs/rechte.md](docs/rechte.md) | Rollen, Freigaben, Zeitfenster, Schaltrechte je Gerät, Kundenzugänge, Rollen aus Authentik-Gruppen |
@@ -235,7 +243,7 @@ resources/hilfe/          Hilfe-Seite des Kundenbereichs (Markdown)
 resources/benning/        Aufbau und Werksdaten der Datenbank des BENNING ST 755+ (ohne Kundendaten) für die erfundene Muster-Datenbank
 src/Auth/                 Anmeldung, Rechte, Freigaben/Zeitfenster (Zugriff), Tokens der Schnittstelle (ApiZugang)
 src/Auth/Sso/             Anmeldung über SSO: Einstellungen, Anbieter (Discovery, JWKS, Token), ID-Token-Prüfung, Konten, Schutz, Authentik (Einrichten über die API)
-src/Berichte/             Übergabeberichte: Schema, Vorbelegung, Grenzwerte, Unterschrift, Kundenmodus, PDF-Layout
+src/Berichte/             Übergabeberichte und Inbetriebnahmeprotokolle: Schema, Vorbelegung, Grenzwerte, Unterschrift, Kundenmodus, PDF-Layout
 src/Controllers/          Seiten, Schnittstelle /api/v1 (ApiController)
 src/Geraetepruefung/      Geräteprüfung: Datenbank des Prüfgeräts lesen (BenningDatei), Vorlage und Export (BenningVorlage), Import, Prüflinge, Prüfungen, Prüfberichte und ihr PDF
 src/Kunden/               Kundenbereich: Kunden, Zugänge, Einrichtungslink, was Kunden sehen (KundenSicht), Prüfnachweise, Abrufe

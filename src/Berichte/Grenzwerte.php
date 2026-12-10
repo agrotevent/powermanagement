@@ -527,7 +527,7 @@ final class Grenzwerte
      *
      * @return array{op:string,w:float}|null|false  null = leer, false = keine Zahl
      */
-    private static function lesen(mixed $feld): array|null|false
+    public static function lesen(mixed $feld): array|null|false
     {
         if (!is_array($feld)) {
             return null;
@@ -554,7 +554,7 @@ final class Grenzwerte
      * Mindestwert (R_iso ≥ min). Rückgabe ok | ueber (verletzt) | unklar
      * (der Operator lässt es offen, etwa „> 0,3“ bei einem Mindestwert 1,0).
      */
-    private static function vergleich(array $wert, float $grenze, bool $hoechstens): string
+    public static function vergleich(array $wert, float $grenze, bool $hoechstens): string
     {
         $w = $wert['w'];
         $op = $wert['op'];
@@ -575,20 +575,25 @@ final class Grenzwerte
     /**
      * Liegt der Wert im Bereich (min, max]? $minEinschliesslich für
      * [min, max]. min null = ohne Untergrenze. Rückgabe ok | aussen | unklar.
+     *
+     * „< x“ ohne Untergrenze liegt sicher in (−∞, max], wenn x ≤ max (etwa
+     * t_A „< 40“ bei höchstens 300 ms). „> x“ ist nie sicher ok – der Wert hat
+     * keine Obergrenze. Eingefrorene Berichte bringen ihre Bewertung mit; das
+     * ändert nur, wie ein Entwurf bewertet wird.
      */
-    private static function bereich(array $wert, ?float $min, bool $minEinschliesslich, float $max): string
+    public static function bereich(array $wert, ?float $min, bool $minEinschliesslich, float $max): string
     {
         $w = $wert['w'];
         $ueberMin = static fn (float $x): bool => $min === null || ($minEinschliesslich ? $x >= $min : $x > $min);
         return match ($wert['op']) {
             '>'     => $w >= $max ? 'aussen' : 'unklar',
-            '<'     => ($min !== null && $w <= $min) ? 'aussen' : 'unklar',
+            '<'     => $min !== null ? ($w <= $min ? 'aussen' : 'unklar') : ($w <= $max ? 'ok' : 'unklar'),
             default => ($ueberMin($w) && $w <= $max) ? 'ok' : 'aussen',
         };
     }
 
     /** Die schlechteste Stufe der Meldungen – oder $sonst, wenn keine schlechter als ok ist. */
-    private static function stufe(array $meldungen, string $sonst): string
+    public static function stufe(array $meldungen, string $sonst): string
     {
         $rang = 0;
         $stufe = $sonst;

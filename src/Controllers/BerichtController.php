@@ -8,10 +8,9 @@ use App\Auth\Sso\Anmeldung;
 use App\Auth\Sso\Einstellungen as SsoEinstellungen;
 use App\Auth\Sso\Schutz;
 use App\Auth\Zugriff;
-use App\Berichte\BerichtSchema;
 use App\Berichte\BerichtService;
 use App\Berichte\Einstellungen;
-use App\Berichte\Grenzwerte;
+use App\Berichte\InbetriebnahmeVorbelegung;
 use App\Berichte\Kundenmodus;
 use App\Berichte\Pruefgeraete;
 use App\Berichte\Vorbelegung;
@@ -105,6 +104,7 @@ final class BerichtController extends Controller
     {
         $filter = [
             'status'  => $request->str('status'),
+            'art'     => isset(BerichtService::ARTEN[$request->str('art')]) ? $request->str('art') : '',
             'site_id' => $request->int('site'),
             'jahr'    => $request->str('jahr'),
             'suche'   => $request->str('suche'),
@@ -206,14 +206,16 @@ final class BerichtController extends Controller
         if ($b === null) {
             return;
         }
-        $inhalt = BerichtSchema::vollstaendig($b['inhalt']);
-        $bewertung = Grenzwerte::alle($inhalt);
+        $ib = BerichtService::istInbetriebnahme($b);
+        $inhalt = BerichtService::vollstaendig($b);
+        $bewertung = BerichtService::bewertung($b, $inhalt);
         if ($b['status'] !== 'entwurf' || !BerichtService::darfBearbeiten($b)) {
             $pruefer = BerichtService::darfPruefen($b);
             $this->view('berichte/show', [
                 'bericht'       => $b,
+                'art'           => BerichtService::art($b),
                 'inhalt'        => $inhalt,
-                'bewertung'     => $inhalt['bewertung'] ?? $bewertung,
+                'bewertung'     => $bewertung,
                 'unterschriften' => BerichtService::unterschriften((int) $b['id']),
                 'integritaet'   => BerichtService::integritaet((int) $b['id']),
                 'ereignisse'    => Auth::can('berichte.manage') ? BerichtService::ereignisse((int) $b['id']) : [],
@@ -233,14 +235,44 @@ final class BerichtController extends Controller
             return;
         }
 
-        $objektIds = array_map('intval', array_column(
-            Database::select('SELECT objekt_id FROM bericht_objekte WHERE bericht_id = ? AND objekt_id IS NOT NULL', [(int) $b['id']]), 'objekt_id'));
         $geraete = [];
         foreach (Pruefgeraete::liste() as $g) {
             if ((int) $g['aktiv'] === 1 || in_array((string) $g['id'], $inhalt['messung']['geraete'], true)) {
                 $geraete[] = $g;
             }
         }
+        $user = Auth::user() ?? [];
+        $pruefer = [
+            'name'          => trim((string) (($user['full_name'] ?? '') !== '' ? $user['full_name'] : ($user['username'] ?? ''))),
+            'qualifikation' => trim((string) ($user['pruefer_qualifikation'] ?? '')),
+            'recht'         => Auth::can('berichte.pruefen'),
+        ];
+        if ($ib) {
+            // Inbetriebnahmeprotokoll: eigenes Formular, je Aggregat ein Block; Generatoren kommen über /berichte/inbetriebnahme/neu?zu=…
+            $vorschlaege = [];
+            foreach ($inhalt['aggregate'] as $a) {
+                $vorschlaege[(string) $a['z']] = InbetriebnahmeVorbelegung::netzVorschlag($a);
+            }
+            $this->view('inbetriebnahme/formular', [
+                'bericht'       => $b,
+                'inhalt'        => $inhalt,
+                'bewertung'     => $bewertung,
+                'abschnitte'    => BerichtService::abschnitte($inhalt, $bewertung),
+                'hinweise'      => InbetriebnahmeVorbelegung::hinweise($inhalt),
+                'netzVorschlaege' => $vorschlaege,
+                'geraete'       => $geraete,
+                'quellen'       => BerichtService::kundenQuellen($b),
+                'pruefer'       => $pruefer,
+                'firmaFehlt'    => Einstellungen::wert('firma.name') === '',
+                'darfVerwerfen' => $b['nummer'] !== null && BerichtService::darfPruefen($b),
+                'darfUnterschreiben' => BerichtService::darfPruefen($b),
+                'vorgaenger'    => $b['vorgaenger_id'] !== null ? BerichtService::find((int) $b['vorgaenger_id']) : null,
+                'scripts'       => ['/assets/js/unterschrift.js', '/assets/js/bericht-inbetriebnahme.js'],
+            ]);
+            return;
+        }
+        $objektIds = array_map('intval', array_column(
+            Database::select('SELECT objekt_id FROM bericht_objekte WHERE bericht_id = ? AND objekt_id IS NOT NULL', [(int) $b['id']]), 'objekt_id'));
         $anlagen = [];
         if ($b['site_id'] !== null) {
             foreach (AnlagenService::liste(['site_id' => (int) $b['site_id']]) as $o) {
@@ -250,7 +282,6 @@ final class BerichtController extends Controller
                 }
             }
         }
-        $user = Auth::user() ?? [];
         $this->view('berichte/formular', [
             'bericht'       => $b,
             'inhalt'        => $inhalt,
@@ -265,11 +296,7 @@ final class BerichtController extends Controller
                 'recht'        => Auth::can('berichte.rental'),
                 'eingerichtet' => Rentalmanagement::eingerichtet(),
             ],
-            'pruefer'       => [
-                'name'          => trim((string) (($user['full_name'] ?? '') !== '' ? $user['full_name'] : ($user['username'] ?? ''))),
-                'qualifikation' => trim((string) ($user['pruefer_qualifikation'] ?? '')),
-                'recht'         => Auth::can('berichte.pruefen'),
-            ],
+            'pruefer'       => $pruefer,
             'texte'         => ['errichter' => Einstellungen::wert('berichte.text_errichter')],
             'firmaFehlt'    => Einstellungen::wert('firma.name') === '',
             'darfVerwerfen' => $b['nummer'] !== null && BerichtService::darfPruefen($b),
@@ -498,11 +525,12 @@ final class BerichtController extends Controller
             $this->redirect('/berichte/' . (int) $b['id']);
             return;
         }
-        $inhalt = BerichtSchema::vollstaendig($b['inhalt']);
+        $inhalt = BerichtService::vollstaendig($b);
         $this->view('berichte/kunde', [
             'bericht'        => $b,
+            'art'            => BerichtService::art($b),
             'inhalt'         => $inhalt,
-            'bewertung'      => $inhalt['bewertung'] ?? Grenzwerte::alle($inhalt),
+            'bewertung'      => BerichtService::bewertung($b, $inhalt),
             'unterschriften' => BerichtService::unterschriften((int) $b['id']),
             'modus'          => $modus,
             // Wer den Kundenmodus gestartet hat – nur mit dessen Kennwort geht es weiter.

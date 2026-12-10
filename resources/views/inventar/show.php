@@ -55,7 +55,14 @@ if ($ts && $item['eigenschaften'] !== []) {
         <span class="small">Letzte Prüfung: <?php if (!empty($letztePruefung)): ?><a href="/berichte/<?= (int) $letztePruefung['id'] ?>"><?= View::e((string) ($letztePruefung['nummer'] ?? ('#' . $letztePruefung['id']))) ?></a>
             am <?= View::e(preg_replace('/^(\d{4})-(\d{2})-(\d{2})$/', '$3.$2.$1', (string) $letztePruefung['pruefdatum'])) ?><?php else: ?><span class="muted">keine</span><?php endif; ?></span>
     <?php endif; ?>
+    <?php if ($item['art'] === 'generator' && View::can('berichte.view')): ?>
+        <span class="small">Letzte Inbetriebnahme: <?php if (!empty($letzteInbetriebnahme)): ?><a href="/berichte/<?= (int) $letzteInbetriebnahme['id'] ?>"><?= View::e((string) ($letzteInbetriebnahme['nummer'] ?: ('#' . $letzteInbetriebnahme['id']))) ?></a>
+            am <?= View::e(preg_replace('/^(\d{4})-(\d{2})-(\d{2})$/', '$3.$2.$1', (string) $letzteInbetriebnahme['pruefdatum'])) ?><?php else: ?><span class="muted">keine</span><?php endif; ?></span>
+    <?php endif; ?>
     <div class="spacer"></div>
+    <?php if (!empty($inbetriebnahmeNeu)): ?>
+        <a class="btn btn-sm" href="/berichte/inbetriebnahme/neu?inventar=<?= (int) $item['id'] ?>">Inbetriebnahme</a>
+    <?php endif; ?>
     <?php if ($darf): ?>
         <div class="btn-row">
             <a class="btn btn-sm btn-primary" href="/inventar/<?= (int) $item['id'] ?>/bearbeiten">Bearbeiten</a>

@@ -627,7 +627,7 @@ try {
     $liste = KundenSicht::berichte($kunden['k1']);
     gleich([$liste[1]['nummer'], $liste[1]['status'], $liste[1]['pdf'], $liste[1]['fruehere'][0]['ersetzt_durch'] ?? null, $liste[0]['pdf']],
         [$nummer(1, 2), 'abgeschlossen', true, $nummer(1, 2), false], 'Liste: gültige Fassung mit PDF, frühere „ersetzt durch“, b5 ohne PDF');
-    gleich(array_keys($liste[1]), ['id', 'nummer', 'fassung', 'status', 'titel', 'veranstaltung', 'standort', 'pruefdatum', 'abgeschlossen_am', 'pdf', 'ersetzt_durch', 'fruehere'],
+    gleich(array_keys($liste[1]), ['id', 'art', 'nummer', 'fassung', 'status', 'titel', 'veranstaltung', 'standort', 'pruefdatum', 'abgeschlossen_am', 'pdf', 'ersetzt_durch', 'fruehere'],
         'Liste nur mit Listenfeldern (kein Inhalt, keine Eventworx-Verweise)');
     foreach (['b2 (anderer Kunde)' => $ub2, 'b3 (Entwurf)' => $ub3, 'b4 (ohne Kunde)' => $ub4, 'unbekannt' => 999999999] as $fall => $bid) {
         gleich(KundenSicht::bericht($kunden['k1'], $bid), null, 'bericht(K1, …) === null – ' . $fall);
@@ -1351,6 +1351,63 @@ try {
     gleich([anfrage($basis, $z2['dose'], 'GET', '/kundenbereich/protokolle/' . $ub2)['status'], anfrage($basis, $z2['dose'], 'GET', '/kundenbereich/protokolle/' . $ub2 . '/pdf')['status'],
         anfrage($basis, $z2['dose'], 'GET', '/kundenbereich/protokolle/' . $ub1k)['status']], [200, 200, 404],
         'K2 (anderer Veranstalter am Gelände A): sein Protokoll b2 – das von K1 nicht');
+
+    // Inbetriebnahmeprotokoll (per SQL, K1, Gelände A – dort stehen auch die Tanks): Liste, Leseansicht und PDF nur über die
+    // Zuordnung, dieselbe 404 für andere, kein Tank. Danach nimmt die Zuordnung es wieder heraus – die übrigen Prüfungen zählen ohne.
+    $ibInhalt = \App\Berichte\InbetriebnahmeSchema::leer();
+    $ibAgg = \App\Berichte\InbetriebnahmeSchema::aggregatLeer();
+    $ibAgg['daten']['bezeichnung'] = 'Aggregat ' . $kennung;
+    $ibAgg['daten']['hersteller'] = 'Musterwerk';
+    $ibAgg['daten']['typ'] = 'SG 100';
+    $ibAgg['netz']['form'] = 'TN-S';
+    $ibAgg['w']['u12'] = ['op' => '', 'w' => '401'];
+    $ibInhalt['aggregate'] = [$ibAgg];
+    $ibInhalt['kopf']['veranstaltung'] = $kennung . ' Veranstaltung ib';
+    $ibInhalt['kopf']['kunde']['firma'] = $kundeK1;
+    $ibInhalt['kopf']['pruefdatum'] = $vorTagen(3);
+    $ibInhalt['ergebnis']['betriebsbereit'] = 'ja';
+    $ibNummer = sprintf('IB-%d-%04d', $jahrB, 7);
+    $ibPdf = "%PDF-1.4\n% Inbetriebnahme " . $kennung . "\n%%EOF\n";
+    $ib = (int) Database::insert('berichte', ['art' => 'inbetriebnahme', 'nummer' => $ibNummer, 'jahr' => $jahrB, 'laufnr' => 7, 'fassung' => 1, 'site_id' => $sites['a'],
+        'standort_name' => $kennung . ' Gelände A (geteilt)', 'titel' => $kennung, 'veranstaltung' => $kennung . ' Veranstaltung ib', 'kunde_id' => $kunden['k1'],
+        'kunde_name' => $kundeK1, 'inhalt' => Kanon::json($ibInhalt), 'erstellt_von' => $personal['admin'], 'created_at' => gmdate('c'), 'pdf_hash' => hash('sha256', $ibPdf)]
+        + $abgeschlossen($vorTagen(3)));
+    Database::insert('bericht_pdf', ['bericht_id' => $ib, 'sha256' => hash('sha256', $ibPdf), 'groesse' => strlen($ibPdf), 'daten' => base64_encode($ibPdf),
+        'erzeuger' => 'pruefung', 'erzeugt_am' => gmdate('c'), 'siegel' => str_repeat('0', 64), 'schluessel_id' => 'pruefung']);
+    $ibZeile = array_values(array_filter(KundenSicht::berichte($kunden['k1']), static fn (array $p): bool => $p['id'] === $ib))[0] ?? [];
+    $ibSicht = KundenSicht::bericht($kunden['k1'], $ib) ?? [];
+    gleich([$ibZeile['art'] ?? null, $ibZeile['nummer'] ?? null, $ibSicht['bericht']['art'] ?? null, count($ibSicht['inhalt']['aggregate'] ?? []),
+        ($ibSicht['bewertung']['aggregate'][$ibAgg['z']]['auto'] ?? '') !== '', KundenSicht::bericht($kunden['k2'], $ib)],
+        ['inbetriebnahme', $ibNummer, 'inbetriebnahme', 1, true, null], 'KundenSicht: IB in Liste und Ansicht mit Art und Bewertung je Aggregat, für K2 nicht');
+    $ibJson = (string) json_encode([$ibZeile, $ibSicht], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    // „tank_l“ ist der Tank des Aggregats selbst – ein Tank der Anlage (Name, ID) steht nirgends.
+    gleich(array_values(array_filter(array_merge($tankMarken, ['"objekt_id":"' . $tankFest . '"', '"objekt_id":"' . $tankMobil . '"']),
+        static fn (string $m): bool => str_contains($ibJson, $m))), [], 'KundenSicht: IB ohne Tank der Anlage');
+    $r = anfrage($basis, $z1['dose'], 'GET', '/kundenbereich/protokolle');
+    pruefe($r['status'] === 200 && str_contains($r['text'], 'href="/kundenbereich/protokolle/' . $ib . '"') && str_contains($r['text'], 'Inbetriebnahme ' . $ibNummer)
+        && str_contains($r['text'], 'href="/kundenbereich/protokolle/' . $ib . '/pdf"'), 'Kundenbereich: das IB in der Liste der Protokolle, mit PDF');
+    $r = anfrage($basis, $z1['dose'], 'GET', '/kundenbereich/protokolle/' . $ib);
+    pruefe($r['status'] === 200 && str_contains($r['text'], 'Inbetriebnahmeprotokoll ' . $ibNummer) && str_contains($r['text'], 'Stromerzeugungsaggregate')
+        && str_contains($r['text'], 'Aggregat ' . $kennung) && !str_contains($r['text'], 'Messprotokoll') && kopfzeile($r, 'Cache-Control') === 'private, no-store',
+        'Kundenbereich: Leseansicht des IB (Aggregate, keine Kreise), no-store');
+    $durch = array_filter(array_merge($tankMarken, $marken, ['/berichte/', 'Verlauf', 'Integrität', 'Korrektur anlegen', 'kundenmodus']),
+        static fn (string $m): bool => str_contains($r['text'], $m));
+    gleich(array_values($durch), [], 'Kundenbereich: IB ohne Tank, ohne Lebenslauf, Links und Knöpfe des Personals');
+    $pdf = anfrage($basis, $z1['dose'], 'GET', '/kundenbereich/protokolle/' . $ib . '/pdf');
+    gleich([$pdf['status'], kopfzeile($pdf, 'Content-Type'), kopfzeile($pdf, 'Content-Disposition'), kopfzeile($pdf, 'Cache-Control'), $pdf['text']],
+        [200, 'application/pdf', 'inline; filename="' . $ibNummer . '.pdf"', 'private, no-store', $ibPdf], 'Kundenbereich: PDF des IB – die gespeicherten Bytes');
+    gleich((int) Database::scalar("SELECT COUNT(*) FROM kunden_abrufe WHERE art = 'bericht' AND ziel_id = ? AND user_id = ?", [$ib, $zugaenge['z1']]), 1,
+        'Kundenbereich: PDF des IB als Abruf der Art „bericht“ festgehalten');
+    $abweichend = [];
+    foreach ([[$z2, $ib], [$z2, $ib . '/pdf']] as [$wer, $rest]) {
+        $r = anfrage($basis, $wer['dose'], 'GET', '/kundenbereich/protokolle/' . $rest);
+        if ($r['status'] !== 404 || $ohneMarken($r['text']) !== $ohneMarken(anfrage($basis, $wer['dose'], 'GET', '/kundenbereich/gibt-es-nicht')['text'])) {
+            $abweichend[] = $rest . ' → ' . $r['status'];
+        }
+    }
+    gleich($abweichend, [], 'IB eines anderen Kunden: dieselbe 404');
+    Database::execute('UPDATE berichte SET kunde_id = NULL WHERE id = ?', [$ib]);
+    gleich(anfrage($basis, $z1['dose'], 'GET', '/kundenbereich/protokolle/' . $ib)['status'], 404, 'IB ohne Zuordnung: 404 – nie aus dem Standort allein');
     gleich(meldungenDesServers($serverFehler), [], 'Protokolle des Kundenbereichs ohne PHP-Meldung');
     gleich(meldungenDesServers($serverFehler), [], 'Seiten und Pläne des Kundenbereichs ohne PHP-Meldung');
 
@@ -1797,7 +1854,7 @@ try {
         Database::delete('pruefnachweis_dateien', $id);
     }
     foreach (Database::select('SELECT id FROM berichte WHERE titel = ?', [$kennung]) as $zeile) {
-        foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
+        foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_aggregate', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
             Database::execute("DELETE FROM {$tabelle} WHERE bericht_id = ?", [(int) $zeile['id']]);
         }
         Database::execute("DELETE FROM kunden_abrufe WHERE art IN ('bericht', 'ansicht') AND ziel_id = ?", [(int) $zeile['id']]);

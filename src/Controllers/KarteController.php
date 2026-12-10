@@ -352,14 +352,17 @@ final class KarteController extends Controller
                 'id' => (int) $i['id'], 'kennung' => $i['kennung'], 'typ' => $i['typ'], 'art' => $i['art'],
                 // Tanksensor: das Messprinzip entscheidet, welches Einbaumaß gefragt ist.
                 'prinzip' => $i['art'] === 'tanksensor' ? (string) ($i['eigenschaften']['prinzip'] ?? '') : null,
-                'passend' => $i['art'] === 'verteilung' && trim((string) $i['vorlage_modell']) === trim((string) $objekt['modell']),
+                'passend' => in_array($i['art'], ['verteilung', 'generator'], true) && trim((string) $i['vorlage_modell']) === trim((string) $objekt['modell']),
                 'woanders' => $i['einsatz'] !== null ? (string) ($i['einsatz']['anlage_name'] ?? $i['einsatz']['objekt_name']) : null,
             ], array_filter(InventarService::fuerBetrachter(InventarService::liste()), static fn ($i) => $i['zustand'] !== 'defekt' && (int) ($i['einsatz']['objekt_id'] ?? 0) !== $id
-                // Zwischenstecker an jede elektrische Anlage, Verteiler nur in eine Verteilung, Tanksensoren nur in einen Tank.
+                // Zwischenstecker an jede elektrische Anlage, Verteiler nur in eine Verteilung, Generatoren nur in einen
+                // Generator, Tanksensoren nur in einen Tank (wie die Anlagenseite, AnlagenController::inventarArten()).
                 && match ($i['art']) {
                     'zwischenstecker' => AnlagenService::elektrisch((string) $objekt['art']),
                     'tanksensor'      => $objekt['art'] === 'tank',
-                    default           => $objekt['art'] === 'verteilung',
+                    'generator'       => $objekt['art'] === 'generator',
+                    'verteilung'      => $objekt['art'] === 'verteilung',
+                    default           => false,
                 }))) : [],
         ]);
     }
