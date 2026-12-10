@@ -17,6 +17,7 @@ require __DIR__ . '/hilfen/instanz.php';
 inEigenerInstanz(__FILE__, ['app' => ['timezone' => 'Europe/Berlin']]);
 require __DIR__ . '/hilfen/pruefung.php';
 
+use App\Berichte\BerichtPdf;
 use App\Berichte\BerichtSchema;
 use App\Berichte\BerichtService;
 use App\Berichte\Einstellungen;
@@ -602,6 +603,148 @@ try {
     pruefe($ru['ok'] && BerichtService::find($ubVorher)['nummer'] === sprintf('UB-%d-%04d', $jahr, $vorherMax + 2), 'Übergabebericht danach: UB-…-' . sprintf('%04d', $vorherMax + 2)
         . ' (gemeinsamer Zähler) – ' . ($ru['message'] ?? ''));
     genau((int) Database::scalar('SELECT laufnr FROM bericht_nummern WHERE jahr = ?', [$jahr]), $vorherMax + 2, 'bericht_nummern zählt für beide Arten');
+
+    // ================================================== Kundenmodus und Abschluss
+    $kundenmodus = \App\Berichte\Kundenmodus::class;
+    pruefe($kundenmodus::erlaubt('GET', '/berichte/' . $ib . '/kunde', $ib) && $kundenmodus::erlaubt('GET', '/berichte/' . $ib . '/pdf', $ib)
+        && !$kundenmodus::erlaubt('POST', '/berichte/' . $ib . '/aggregate', $ib) && !$kundenmodus::erlaubt('GET', '/berichte/inbetriebnahme/neu', $ib),
+        'Kundenmodus: nur Kundenseite und PDF offen, nicht Generatoren hinzufügen');
+    $vorschau = BerichtService::pdf(BerichtService::find($ib));
+    pruefe(!$vorschau['gespeichert'] && str_starts_with($vorschau['bytes'], '%PDF') && $vorschau['name'] === $nummer . '.pdf', 'Vorschau nach der Prüfer-Unterschrift: nicht gespeichert');
+    $r = BerichtService::kundenmodusStarten($ib);
+    pruefe($r['ok'], 'Kundenmodus gestartet');
+    $kunde = ['striche' => unterschriftStriche(), 'name' => 'Kim Kunde', 'funktion' => 'Produktion', 'ort' => 'Musterstadt', 'anfrage' => $anfrage(),
+        'inhalt_hash' => (string) BerichtService::find($ib)['inhalt_hash']];
+    $r = BerichtService::kundeUnterschreiben($ib, $kunde + ['bestaetigungen' => ['eingewiesen']]);
+    pruefe(!$r['ok'] && $r['status'] === 422 && str_contains($r['message'], 'Protokoll erhalten'), '„Protokoll erhalten“ ist Pflicht (Text aus dem eigenen Katalog)');
+    $r = BerichtService::kundeUnterschreiben($ib, $kunde + ['bestaetigungen' => ['erhalten', 'uebernommen', 'fremd']]);
+    pruefe($r['ok'], 'Kunde unterschreibt: ' . $r['message']);
+    $kundenmodus::beenden();
+    $b = BerichtService::find($ib);
+    $pdfZeile = Database::first('SELECT * FROM bericht_pdf WHERE bericht_id = ?', [$ib]);
+    genau([$b['status'], $pdfZeile['erzeuger'] ?? null], ['abgeschlossen', \App\Berichte\InbetriebnahmePdf::ERZEUGER], 'abgeschlossen, PDF mit Erzeuger pm-ib-pdf-1');
+    genau(json_decode((string) Database::scalar("SELECT angaben FROM bericht_unterschriften WHERE bericht_id = ? AND rolle = 'kunde'", [$ib]), true)['bestaetigungen'],
+        ['erhalten', 'uebernommen'], 'nur bekannte Bestätigungen');
+    $pdfBytes = BerichtService::pdf($b)['bytes'];
+    genau(BerichtService::integritaet($ib, true), ['ok' => true, 'eingefroren' => true, 'befunde' => [], 'hinweise' => []], 'Integrität mit Neuerzeugung: dieselben Bytes, Siegel stimmt');
+    pruefe(str_contains(BerichtPdf::dateiname($b), $nummer) && !str_contains(BerichtPdf::dateiname($b), 'Kunde'), 'Dateiname nur aus der Nummer');
+    genau(BerichtService::speichern($ib, $version($ib), json_encode($ok))['status'], 423, 'nach der Unterschrift: speichern 423');
+    genau(BerichtService::aggregateHinzufuegen($ib, $version($ib), [$gen2], [], 0)['status'], 423, 'nach der Unterschrift: Generatoren hinzufügen 423');
+    genau(BerichtService::aggregatEntfernen($ib, $version($ib), $z1)['status'], 423, 'nach der Unterschrift: entfernen 423');
+
+    // ================================================== Integrität: maßgeblich ist die Art im Inhalt
+    Database::execute("UPDATE berichte SET art = 'uebergabe' WHERE id = ?", [$ib]);
+    $i = BerichtService::integritaet($ib, true);
+    pruefe(!$i['ok'] && count($i['befunde']) === 1 && str_contains($i['befunde'][0], 'Art des Protokolls passt nicht') && $i['hinweise'] === [],
+        'Spalte per SQL auf uebergabe: Befund „Art passt nicht“, neu erzeugt trotzdem mit InbetriebnahmePdf (byte-gleich)');
+    pruefe(BerichtService::istInbetriebnahme(BerichtService::find($ib)), 'angezeigt bleibt es ein Inbetriebnahmeprotokoll (inhalt.art)');
+    Database::execute("UPDATE berichte SET art = 'inbetriebnahme' WHERE id = ?", [$ib]);
+    $rohInhalt = (string) Database::scalar('SELECT inhalt FROM berichte WHERE id = ?', [$ib]);
+    $anders = json_decode($rohInhalt, true);
+    $anders['aggregate'][0]['w']['f']['w'] = '50';
+    Database::execute('UPDATE berichte SET inhalt = ? WHERE id = ?', [Kanon::json($anders), $ib]);
+    pruefe(str_contains(implode(' ', BerichtService::integritaet($ib)['befunde']), 'Inhalt verändert'), 'Inhalt verändert: Befund');
+    Database::execute('UPDATE berichte SET inhalt = ? WHERE id = ?', [$rohInhalt, $ib]);
+    Database::execute("UPDATE bericht_pdf SET erzeuger = 'pm-ib-pdf-0' WHERE bericht_id = ?", [$ib]);
+    $i = BerichtService::integritaet($ib, true);
+    pruefe(str_contains(implode(' ', $i['befunde']), 'Siegel ungültig'), 'anderer Erzeuger ohne neues Siegel: Siegel ungültig');
+    Database::execute('UPDATE bericht_pdf SET erzeuger = ? WHERE bericht_id = ?', [\App\Berichte\InbetriebnahmePdf::ERZEUGER, $ib]);
+    genau(BerichtService::integritaet($ib, true)['ok'], true, 'wiederhergestellt');
+    $ubIntegritaet = BerichtService::integritaet($ubVorher);
+    Database::execute("UPDATE berichte SET art = 'inbetriebnahme' WHERE id = ?", [$ubVorher]);
+    pruefe(str_contains(implode(' ', BerichtService::integritaet($ubVorher)['befunde']), 'Art des Protokolls passt nicht') && $ubIntegritaet['ok'],
+        'Übergabebericht per SQL auf inbetriebnahme: Befund');
+    Database::execute("UPDATE berichte SET art = 'uebergabe' WHERE id = ?", [$ubVorher]);
+
+    // ================================================== Korrektur
+    $r = BerichtService::korrektur($ib, 'Seriennummer nachgetragen');
+    $k1 = (int) ($r['id'] ?? 0);
+    $kb = BerichtService::find($k1);
+    pruefe($r['ok'] && $kb['art'] === 'inbetriebnahme' && $kb['inhalt']['art'] === 'inbetriebnahme' && $kb['fassung'] === 2 && !isset($kb['inhalt']['labels'], $kb['inhalt']['kopf']['pruefer']),
+        'Korrektur behält die Art, Inhalt ohne feste Kopien');
+    genau(array_column($zeilen($k1), 'z'), array_column($zeilen($ib), 'z'), 'Korrektur: bericht_aggregate kopiert');
+    $korr = $kb['inhalt'];
+    $korr['aggregate'][0]['daten']['seriennummer'] = 'SN-NEU';
+    $speichern($k1, $korr);
+    $r = BerichtService::prueferUnterschreiben($k1, $version($k1), ['striche' => unterschriftStriche(), 'name' => 'Tom Technik', 'ort' => 'Musterstadt', 'anfrage' => $anfrage(),
+        'warnungen' => array_column(BerichtService::abschlussPruefen(BerichtService::find($k1))['warnungen'], 'code')]);
+    pruefe($r['ok'] && BerichtService::find($k1)['nummer'] === $nummer . '-K1', 'Korrektur unterschrieben: ' . $nummer . '-K1 – ' . $r['message']);
+    pruefe(BerichtService::ohneKunde($k1, 'abwesend', 'Kunde schon abgereist')['ok'] && BerichtService::find($ib)['status'] === 'ersetzt'
+        && BerichtService::integritaet($k1, true)['ok'], 'ohne Kunde abgeschlossen: Vorgänger ersetzt, Integrität ok');
+
+    // ================================================== Zurückziehen, Verwerfen, Löschen
+    $z = BerichtService::inbetriebnahmeAnlegen($site, null, [$gen], [], 0);
+    $zid = (int) $z['id'];
+    $zi = BerichtService::find($zid)['inhalt'];
+    $zi = array_replace_recursive($zi, ['kopf' => ['kunde' => ['firma' => 'K'], 'ort' => 'Musterstadt'], 'grundlage' => ['grund' => 'umsetzen'],
+        'ergebnis' => ['betriebsbereit' => 'nein', 'instand_bis' => $heute],
+        'messung' => ['geraete' => [(string) $geraet]]]);
+    $zi['aggregate'][0] = array_replace_recursive($zi['aggregate'][0], ['netz' => ['form' => 'IT', 'imd_ran' => '100'], 'w' => $werte, 'punkte' => ['erprobung' => ['imd' => 'io']],
+        'daten' => ['seriennummer' => 'SN']]);
+    $speichern($zid, $zi);
+    $warnZ = array_column(BerichtService::abschlussPruefen(BerichtService::find($zid))['warnungen'], 'code');
+    $rz = BerichtService::prueferUnterschreiben($zid, $version($zid), ['striche' => unterschriftStriche(), 'name' => 'Tom Technik', 'ort' => 'Musterstadt', 'anfrage' => $anfrage(),
+        'warnungen' => $warnZ]);
+    pruefe($rz['ok'], 'zweites Protokoll unterschrieben: ' . $rz['message'] . ' ' . json_encode($rz['fehler'] ?? [], JSON_UNESCAPED_UNICODE));
+    pruefe(BerichtService::zurueckziehen($zid, 'Netzform falsch')['ok'] && BerichtService::find($zid)['status'] === 'entwurf'
+        && BerichtService::find($zid)['inhalt']['art'] === 'inbetriebnahme' && !isset(BerichtService::find($zid)['inhalt']['labels']), 'zurückgezogen: Entwurf mit Art, ohne feste Kopien');
+    pruefe(BerichtService::verwerfen($zid, 'doppelt')['ok'] && count($zeilen($zid)) === 1, 'verworfen (Nummer bleibt erklärt), bericht_aggregate bleibt');
+    pruefe(BerichtService::loeschen($leerIb)['ok'] && $zeilen($leerIb) === [] && BerichtService::find($leerIb) === null, 'Entwurf ohne Nummer gelöscht – samt bericht_aggregate');
+
+    // ================================================== Sichtbarkeit
+    $ohneSite = (int) BerichtService::inbetriebnahmeAnlegen(null, null, [], [$stueck], 0)['id'];
+    alsBenutzer($benutzer['planer']);
+    pruefe(BerichtService::find($ohneSite) !== null && !BerichtService::sichtbar(BerichtService::find($ohneSite)), 'ohne Standort: nur der Ersteller (oder wer alles sieht)');
+    pruefe(BerichtService::sichtbar(BerichtService::find($k1)), 'am Standort mit „bearbeiten“ sichtbar');
+    alsBenutzer($benutzer['technik']);
+    pruefe(BerichtService::sichtbar(BerichtService::find($ohneSite)), 'der Ersteller sieht es');
+    $liste = BerichtService::liste(['art' => 'inbetriebnahme']);
+    pruefe($liste !== [] && array_filter($liste, static fn (array $x): bool => $x['art'] !== 'inbetriebnahme') === [] && in_array($k1, array_column($liste, 'id'), true),
+        'Liste filtert nach Art');
+    pruefe(!in_array($k1, array_column(BerichtService::liste(['art' => 'uebergabe']), 'id'), true), '… und ohne Inbetriebnahmen');
+
+    // ================================================== Aufbewahrung und Wartung
+    Database::update('berichte', $ib, ['aufbewahren_bis' => '2000-12-31']);
+    Database::update('berichte', $k1, ['aufbewahren_bis' => '2000-12-31']);
+    Database::update('berichte', $ohneSite, ['updated_at' => gmdate('c', time() - 200 * 86400)]);
+    $meld = BerichtService::wartungHinweise();
+    pruefe(count(preg_grep('/^2 Inbetriebnahmeprotokolle über der Aufbewahrungsfrist \(bin\/power berichte:aufbewahrung\)\.$/u', $meld)) === 1
+        && count(preg_grep('/^1 Entwurf eines Inbetriebnahmeprotokolls seit 180 Tagen unverändert\.$/u', $meld)) === 1
+        && preg_grep('/Übergabeberichte? über der Aufbewahrungsfrist/u', $meld) === [], 'Wartung: Inbetriebnahmeprotokolle getrennt gemeldet: ' . implode(' | ', $meld));
+    pruefe(in_array($ib, array_column(BerichtService::faellig(), 'id'), true) && in_array($k1, array_column(BerichtService::faellig(), 'id'), true), 'fällig: die ganze Familie');
+
+    // ================================================== Kommandozeile
+    $cli = static function (string ...$argumente) use ($wurzel): array {
+        $p = proc_open(array_merge([PHP_BINARY, $wurzel . '/bin/power'], $argumente), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $rohre);
+        $aus = stream_get_contents($rohre[1]) . stream_get_contents($rohre[2]);
+        fclose($rohre[1]);
+        fclose($rohre[2]);
+        return [proc_close($p), (string) $aus];
+    };
+    [$code, $aus] = $cli('berichte:pruefen', $nummer, '--pdf');
+    pruefe($code === 0 && str_contains($aus, 'OK') && str_contains($aus, $nummer . ' (Fassung 1, ersetzt)') && !str_contains($aus, 'Kim Kunde'), 'CLI berichte:pruefen IB-… --pdf: OK');
+    $ziel = sys_get_temp_dir() . '/' . $kennung . '-ib.pdf';
+    [$code] = $cli('berichte:pdf', $nummer, $ziel);
+    pruefe($code === 0 && is_file($ziel) && file_get_contents($ziel) === $pdfBytes, 'CLI berichte:pdf IB-…: die gespeicherten Bytes');
+    @unlink($ziel);
+    [$code, $aus] = $cli('berichte:aufbewahrung');
+    pruefe($code === 0 && str_contains($aus, $nummer) && BerichtService::find($ib) !== null, 'CLI berichte:aufbewahrung zeigt Inbetriebnahmeprotokolle, löscht nichts');
+    $vorher = count(BerichtService::faellig());
+    $geloescht = BerichtService::aufbewahrungLoeschen($ib);
+    pruefe(count($geloescht) === 2 && BerichtService::find($ib) === null && BerichtService::find($k1) === null && $zeilen($ib) === [] && $zeilen($k1) === []
+        && count(BerichtService::faellig()) === $vorher - 2, 'nach der Frist: die ganze Familie gelöscht, samt bericht_aggregate');
+
+    // ================================================== Lösch-Haken
+    $lh = (int) BerichtService::inbetriebnahmeAnlegen($site, null, [$gen2], [$stueck], 0)['id'];
+    genau(count($zeilen($lh)), 2, 'Protokoll mit Anlage (samt Stück) und Inventarstück');
+    InventarService::beenden((int) InventarService::aktuellerEinsatz($stueck2)['id']);
+    pruefe(InventarService::loeschen($stueck2)['ok'], 'Inventarstück gelöscht');
+    pruefe(AnlagenService::loeschen($gen2)['ok'] ?? true, 'Anlage gelöscht');
+    $nachher = $zeilen($lh);
+    genau([count($nachher), $nachher[0]['objekt_id'], $nachher[0]['inventar_id']], [2, null, null], 'Anlage und Stück gelöscht: objekt_id und inventar_id NULL, die Zeile bleibt');
+    BerichtService::inbetriebnahmeAnlegen($site, null, [], [], 1);
+    SiteService::deleteSite($site);
+    pruefe(BerichtService::find($lh) === null && $zeilen($lh) === [], 'Standort gelöscht: Entwurf ohne Nummer weg, samt bericht_aggregate');
 } finally {
     alsBenutzer(null);
 }

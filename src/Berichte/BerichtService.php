@@ -1855,18 +1855,20 @@ final class BerichtService
                     $befunde[] = 'PDF: die Prüfsumme weicht von der beim Abschluss festgehaltenen ab.';
                 }
                 if ($neuErzeugen) {
+                    // Neu erzeugt wird nach der Art im Inhalt (vom Hash gedeckt) – nie nach der Spalte, die sich per SQL umbiegen ließe.
+                    $klasse = $inhaltArt === 'inbetriebnahme' ? InbetriebnahmePdf::class : BerichtPdf::class;
                     try {
-                        $neu = BerichtPdf::erzeugen((array) self::find($id), self::unterschriften($id), false);
+                        $neu = $klasse::erzeugen((array) self::find($id), self::unterschriften($id), false);
                     } catch (\Throwable) {
                         $neu = '';
                     }
                     if (!hash_equals($bytes, $neu)) {
-                        if ($erzeuger === BerichtPdf::ERZEUGER) {
+                        if ($erzeuger === $klasse::ERZEUGER) {
                             $befunde[] = 'PDF: neu erzeugt weicht es vom gespeicherten ab, obwohl der Erzeuger derselbe ist (' . $erzeuger
                                 . ') – Inhalt, Unterschriften oder Datei verändert.';
                         } else {
                             $hinweise[] = 'Neu erzeugt weicht das PDF vom gespeicherten ab (erzeugt mit ' . preg_replace('/[^a-z0-9.-]/', '', $erzeuger)
-                                . ', jetzt ' . BerichtPdf::ERZEUGER . ')' . ($siegelOk ? ' – maßgeblich ist das gespeicherte, sein Siegel stimmt.' : '.');
+                                . ', jetzt ' . $klasse::ERZEUGER . ')' . ($siegelOk ? ' – maßgeblich ist das gespeicherte, sein Siegel stimmt.' : '.');
                         }
                     }
                 }
@@ -1904,20 +1906,32 @@ final class BerichtService
     {
         $id = (int) $b['id'];
         $name = BerichtPdf::dateiname($b);
+        $klasse = self::pdfKlasse($b);
         if (in_array((string) $b['status'], ['abgeschlossen', 'ersetzt'], true)) {
             $bytes = self::pdfGespeichert($id);
             if ($bytes !== null) {
                 return ['name' => $name, 'bytes' => $bytes, 'gespeichert' => true, 'sha256' => hash('sha256', $bytes)];
             }
             // Ohne gespeichertes PDF (Integritätsbefund): neu aus dem eingefrorenen Inhalt.
-            $bytes = BerichtPdf::erzeugen($b, self::unterschriften($id), false);
+            $bytes = $klasse::erzeugen($b, self::unterschriften($id), false);
             return ['name' => $name, 'bytes' => $bytes, 'gespeichert' => false, 'sha256' => hash('sha256', $bytes)];
         }
         if ((string) $b['status'] !== 'geprueft') {
             $b['inhalt'] = self::inhaltBauen($b, ['user_id' => '', 'name' => '', 'qualifikation' => '']);
         }
-        $bytes = BerichtPdf::erzeugen($b, self::unterschriften($id), true);
+        $bytes = $klasse::erzeugen($b, self::unterschriften($id), true);
         return ['name' => $name, 'bytes' => $bytes, 'gespeichert' => false, 'sha256' => hash('sha256', $bytes)];
+    }
+
+    /**
+     * Die Klasse, die das PDF dieses Protokolls erzeugt: BerichtPdf bzw.
+     * InbetriebnahmePdf (nach art(): eingefroren nach dem Inhalt).
+     *
+     * @return class-string<BerichtPdf>|class-string<InbetriebnahmePdf>
+     */
+    private static function pdfKlasse(array $b): string
+    {
+        return self::istInbetriebnahme($b) ? InbetriebnahmePdf::class : BerichtPdf::class;
     }
 
     /** Die gespeicherten Bytes des PDF (abgeschlossen oder ersetzt) – oder null. */
@@ -2713,17 +2727,18 @@ final class BerichtService
             throw new \LogicException('Bericht verschwunden.');
         }
         $unterschriften = self::unterschriften($id);
-        $bytes = BerichtPdf::erzeugen($b, $unterschriften, false);
+        $klasse = self::pdfKlasse($b);
+        $bytes = $klasse::erzeugen($b, $unterschriften, false);
         $sha = hash('sha256', $bytes);
         Database::insert('bericht_pdf', [
             'bericht_id'    => $id,
             'sha256'        => $sha,
             'groesse'       => strlen($bytes),
             'daten'         => base64_encode($bytes),
-            'erzeuger'      => BerichtPdf::ERZEUGER,
+            'erzeuger'      => $klasse::ERZEUGER,
             'erzeugt_am'    => $am,
             'siegel'        => self::pdfSiegel($id, (string) $b['nummer'], (int) $b['fassung'], (string) ($unterschriften['kunde']['kette_hash'] ?? ''),
-                $sha, BerichtPdf::ERZEUGER),
+                $sha, $klasse::ERZEUGER),
             'schluessel_id' => self::schluesselId(),
         ]);
         Database::execute('UPDATE berichte SET pdf_hash = ? WHERE id = ?', [$sha, $id]);
