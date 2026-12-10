@@ -340,11 +340,14 @@ Grenzwerte prüfen.
    **Prüfer-Qualifikation** eintragen.
 3. *Übergabeberichte → Prüfgeräte*: Installationstester mit Seriennummer
    und Kalibrierdatum.
-4. Optional **Eventworx** (*System → Einstellungen → Eventworx*): Mandant
-   und ein Token „REST API Lesen“, dann *Verbindung prüfen* – oder auf der
-   Kommandozeile `sudo -u www-data php /opt/powermanagement/bin/power
-   eventworx:pruefen`. Der Container braucht dafür ausgehend HTTPS zu
-   `<mandant>.eventworx.biz`. Details: [eventworx.md](eventworx.md).
+4. Optional **Rentalmanagement** (*System → Einstellungen →
+   Rentalmanagement*): Adresse und ein technischer Schlüssel (Scopes
+   `projects:read`, `firms:read`, `quotes:read`, dazu `firms:contacts`),
+   dann *Prüfen* und *Abgleichen* – oder auf der Kommandozeile
+   `sudo -u www-data php /opt/powermanagement/bin/power rental:pruefen`.
+   Der Container braucht dafür ausgehend HTTPS zu Rentalmanagement (ein
+   Reverse-Proxy davor lässt `/api/open/v1/` ohne Anmeldung durch).
+   Details: [rentalmanagement.md](rentalmanagement.md).
 
 **Für den Kundenbereich** ([kundenbereich.md](kundenbereich.md)):
 
@@ -820,7 +823,7 @@ Welche Ports offen sein müssen – und für wen:
 | 22 | SSH | Verwaltungsnetz |
 
 Ausgehend braucht der Container nur das Übliche (DNS, Updates, Git) und –
-wenn Eventworx angebunden ist – HTTPS (443) zu `<mandant>.eventworx.biz`,
+wenn Rentalmanagement angebunden ist – HTTPS zu dessen Adresse,
 mit Anmeldung über SSO HTTPS zum Host des Anmeldedienstes (etwa
 `auth.example.com`).
 
@@ -1371,9 +1374,9 @@ schreiben: Das Update wartet darauf („Warte auf laufende Änderungen“,
 höchstens 150 s; jede schreibende Anfrage hält dafür
 `storage/update/.anfragen` geteilt gesperrt). Eine Übernahme, die dann noch
 auf die andere Instanz wartet, übernimmt nichts und meldet „Gerade läuft
-ein Update – nichts übernommen“; ebenso Prüfnachweise aus Eventworx, die
-noch auf Eventworx warten (die Liste mit Auswahl und Angaben steht dann
-wieder da), und der Location- und Verteiler-Abgleich, solange er noch auf
+ein Update – nichts übernommen“; ebenso der Abgleich der Merkliste von
+Rentalmanagement (er schreibt danach nichts mehr und geht beim nächsten Mal
+weiter) und der Location- und Verteiler-Abgleich, solange er noch auf
 das Repository wartet (Holen und Hochladen dürfen zusammen bis zu 285 s
 dauern): Beginnt das Update beim Holen, übernimmt bzw. schiebt er nichts
 („… nichts hochgeladen …“); beginnt es während des Hochladens, ist der
@@ -1750,7 +1753,7 @@ ausschalten
 
 | Was | Wo | Warum |
 |-----|----|-------|
-| `config/config.php` | `/opt/powermanagement/config/` | enthält `app.key` – **ohne ihn sind alle hinterlegten Zugänge (Modbus, Cloud, InfluxDB-Token, Eventworx) verloren**, und die Siegel der Übergabeberichte lassen sich nicht mehr prüfen |
+| `config/config.php` | `/opt/powermanagement/config/` | enthält `app.key` – **ohne ihn sind alle hinterlegten Zugänge (Modbus, Cloud, InfluxDB-Token, Rentalmanagement) verloren**, und die Siegel der Übergabeberichte lassen sich nicht mehr prüfen |
 | Datenbank | `/opt/powermanagement/storage/database.sqlite` | Anlagen, Standorte, Benutzer, Einstellungen, Übergabeberichte samt Unterschriften und PDF |
 | Grundrisse | `/opt/powermanagement/storage/plans/` | hochgeladene Pläne (samt Kacheln) |
 | Zugänge | `/etc/powermanagement/` | Kennwörter, Tokens, Node-RED-Umgebung |

@@ -3,9 +3,10 @@ use App\Support\Config;
 use App\Support\Csrf;
 use App\Support\Settings;
 use App\Support\View;
+use App\Support\Zeit;
 
 $title = 'Einstellungen';
-$subtitle = 'InfluxDB, MQTT, Grenzwerte, Tanks, Location-Abgleich, Firma & Übergabeberichte, Eventworx, Kundenbereich';
+$subtitle = 'InfluxDB, MQTT, Grenzwerte, Tanks, Location-Abgleich, Firma & Übergabeberichte, Rentalmanagement, Kundenbereich';
 $feld = static function (string $schluessel, string $typ = 'text', string $platzhalter = '') use ($werte): string {
     $name = str_replace('.', '__', $schluessel);
     $wert = $werte[$schluessel] ?? '';
@@ -180,48 +181,83 @@ $gewaehlteNormen = array_filter(array_map('trim', explode(',', (string) ($bw['be
 </form>
 
 <?php
-$ewx = $eventworx;
-$ewxFremd = $ewx['token'] && $ewx['token_host'] !== $ewx['host'];
+$rm = $rental;
+$rmPruefung = $rm['pruefung'];
+$rmListe = $rm['merkliste'];
+$rmToken = match ($rm['token']) {
+    'hinterlegt'     => ['ok', 'hinterlegt' . ($rm['praefix'] !== '' ? ' (' . $rm['praefix'] . '_…)' : '')],
+    'andere_adresse' => ['bad', 'für eine andere Adresse'],
+    'unlesbar'       => ['bad', 'unlesbar (app.key?)'],
+    default          => ['', 'fehlt'],
+};
+$zahl = static fn (int $n): string => number_format($n, 0, ',', '.');
 ?>
-<div class="card mt" id="eventworx">
-    <div class="card-head"><h2>Eventworx</h2><span class="hint">Kundendaten für Übergabeberichte – nur lesend</span></div>
-    <form method="post" action="/system/einstellungen/eventworx">
+<div class="card mt" id="rental">
+    <div class="card-head"><h2>Rentalmanagement</h2><span class="hint">Projekte, Firmen und Aufträge für Übergabeberichte und Kunden – nur lesend</span></div>
+    <form method="post" action="/system/einstellungen/rental">
         <?= Csrf::field() ?>
         <div class="card-body grid grid-2">
             <div>
-                <div class="field"><label for="eventworx_adresse">Mandant</label>
-                    <input id="eventworx_adresse" name="eventworx_adresse" value="<?= View::e($ewx['adresse']) ?>" placeholder="firma oder firma.eventworx.biz"
-                        autocomplete="off" autocapitalize="off" spellcheck="false">
-                    <div class="help">Nur die eigene Adresse https://&lt;mandant&gt;.eventworx.biz – ein eingefügter Link aus Eventworx geht auch. Leer entfernt die Anbindung.</div></div>
+                <div class="field"><label for="rental_adresse">Adresse von Rentalmanagement</label>
+                    <input id="rental_adresse" name="rental_adresse" type="url" inputmode="url" maxlength="255" value="<?= View::e($rm['adresse']) ?>"
+                        placeholder="https://rental.example.com" autocomplete="off" autocapitalize="off" spellcheck="false">
+                    <div class="help">Nur https, ohne Benutzer und Kennwort – mit oder ohne <code>/api/open/v1</code>. Leer entfernt die Anbindung.</div></div>
+                <div class="field"><label for="rental_schluessel">Schlüssel <span class="badge <?= $rmToken[0] ?>"><?= View::e($rmToken[1]) ?></span></label>
+                    <input id="rental_schluessel" name="rental_schluessel" type="password" autocomplete="new-password" maxlength="200"
+                        placeholder="<?= $rm['token'] === 'hinterlegt' ? 'hinterlegt – leer lassen zum Behalten' : 'rm_…' ?>">
+                    <div class="help">Verschlüsselt abgelegt, nie wieder angezeigt (nur das Präfix), gilt nur für diese Adresse. „-“ entfernt ihn.</div></div>
                 <p class="btn-row">
-                    <?php if ($ewx['demo']): ?>
-                        <span class="badge info">Demo</span> <span class="help">Eventworx wird nicht gefragt, die Suche liefert Beispielvorgänge.</span>
-                    <?php elseif ($ewx['eingerichtet']): ?>
-                        <span class="badge ok">eingerichtet</span> <span class="help">Token hinterlegt für <?= View::e($ewx['host']) ?></span>
-                    <?php elseif ($ewxFremd): ?>
-                        <span class="badge bad">Token für andere Adresse</span> <span class="help">Bitte für <?= View::e($ewx['host']) ?> ein Token eintragen.</span>
-                    <?php elseif ($ewx['host'] !== ''): ?>
-                        <span class="badge warn">ohne Token</span> <span class="help">Ohne Token bleibt es bei Freitext.</span>
+                    <?php if ($rm['demo']): ?>
+                        <span class="badge info">Demo</span> <span class="help">Rentalmanagement wird nicht gefragt – Merkliste und Projekte kommen aus Beispieldaten.</span>
+                    <?php elseif ($rm['eingerichtet']): ?>
+                        <span class="badge ok">eingerichtet</span>
+                    <?php elseif ($rm['adresse'] !== ''): ?>
+                        <span class="badge warn">ohne Schlüssel</span> <span class="help">Ohne Schlüssel bleibt es bei Freitext.</span>
                     <?php else: ?>
                         <span class="badge">nicht eingerichtet</span> <span class="help">Kundendaten werden dann als Freitext eingetragen.</span>
                     <?php endif; ?>
                 </p>
             </div>
             <div>
-                <div class="field"><label for="eventworx_token">API-Token</label>
-                    <input id="eventworx_token" name="eventworx_token" type="password" autocomplete="new-password"
-                        placeholder="<?= $ewx['token'] && !$ewxFremd ? View::e('hinterlegt für ' . $ewx['token_host'] . ' – leer lassen zum Behalten') : '' ?>">
-                    <div class="help">Verschlüsselt abgelegt, nie wieder angezeigt, gilt nur für diese Adresse. „-“ entfernt es.</div></div>
-                <p class="help">Ein Token „REST API Lesen“ genügt – PowerManagement liest nur Aufträge und Angebote.
-                    Anlegen in Eventworx unter <em>Setup → Programmeinstellungen → API</em> (REST-Modul).</p>
+                <h3>Stand</h3>
+                <dl class="kv">
+                    <dt>Geprüft</dt><dd><?php if ($rmPruefung === null): ?><span class="muted">noch nicht – „Prüfen“</span><?php else: ?>
+                        <?= View::e(Zeit::anzeige((string) ($rmPruefung['am'] ?? ''))) ?>, Rentalmanagement <?= View::e((string) ($rmPruefung['version'] ?? '') !== '' ? (string) $rmPruefung['version'] : '?') ?>
+                        <?php if (!empty($rmPruefung['fehlt'])): ?><div class="small text-warn">Es fehlt: <?= View::e(implode(', ', (array) $rmPruefung['fehlt'])) ?></div><?php endif; ?>
+                        <?php if (empty($rmPruefung['ansprechpartner'])): ?><div class="small muted">ohne firms:contacts – keine Ansprechpartner</div><?php endif; ?>
+                        <?php if (!empty($rmPruefung['ohne_recht'])): ?><div class="small text-warn">im Schlüssel, aber ohne Recht: <?= View::e(implode(', ', (array) $rmPruefung['ohne_recht'])) ?></div><?php endif; ?>
+                        <?php endif; ?></dd>
+                    <dt>Merkliste</dt><dd><?= $zahl((int) $rmListe['firmen']) ?> Firmen, <?= $zahl((int) $rmListe['projekte']) ?> Projekte, <?= $zahl((int) $rmListe['auftraege']) ?> Aufträge
+                        <div class="small muted"><?= $rmListe['am'] !== null ? 'abgeglichen ' . View::e(Zeit::anzeige((string) $rmListe['am'])) : 'noch nicht abgeglichen' ?></div></dd>
+                </dl>
+                <p class="help">Rentalmanagement hat keine Suche – PowerManagement merkt sich Firmen, Projekte und Aufträge (nur Nummern, Namen,
+                    Zeiträume; keine Anschriften und Kontaktwege) und sucht dort. Vor einer Suche wird abgeglichen, wenn der letzte Abgleich älter als
+                    zehn Minuten ist, und nachts mit der Wartung.</p>
             </div>
+        </div>
+        <div class="card-body">
+            <details>
+                <summary>So wird es eingerichtet</summary>
+                <ol class="small">
+                    <li>In Rentalmanagement unter <em>Verwaltung → Schnittstelle</em> die Schnittstelle einschalten.</li>
+                    <li>Einen <strong>technischen Schlüssel</strong> „PowerManagement“ anlegen (nicht den einer Person) mit den Scopes
+                        <code>projects:read</code>, <code>firms:read</code> und <code>quotes:read</code>, für Ansprechpartner dazu <code>firms:contacts</code>.
+                        Keine Feldrechte „Preise“ und „Einkauf“; „Personal“ nur, wenn die Namen der Ansprechpartner mitkommen sollen.</li>
+                    <li>Den Schlüssel gleich kopieren (Rentalmanagement zeigt ihn nur einmal), hier mit der Adresse eintragen, speichern, „Prüfen“, dann „Abgleichen“.</li>
+                    <li>Steht ein Reverse-Proxy mit Anmeldung davor: <code>/api/open/v1/</code> ohne Anmeldung durchlassen – die Schnittstelle meldet sich mit dem Schlüssel an.</li>
+                </ol>
+            </details>
         </div>
         <div class="card-footer btn-row">
             <button class="btn btn-primary" type="submit">Speichern</button>
-            <button class="btn" type="submit" form="eventworx-pruefen">Verbindung prüfen</button>
+            <button class="btn" type="submit" form="rental-pruefen">Prüfen</button>
+            <button class="btn" type="submit" form="rental-abgleichen">Abgleichen</button>
         </div>
     </form>
-    <form method="post" action="/system/einstellungen/eventworx/pruefen" id="eventworx-pruefen"><?= Csrf::field() ?></form>
+    <form method="post" action="/system/einstellungen/rental/pruefen" id="rental-pruefen" data-laeuft="prüft …"
+          data-laeuft-hinweis="Fragt Rentalmanagement – das dauert höchstens eine Viertelminute."><?= Csrf::field() ?></form>
+    <form method="post" action="/system/einstellungen/rental/abgleichen" id="rental-abgleichen" data-laeuft="gleicht ab …"
+          data-laeuft-hinweis="Liest Firmen, Projekte und Aufträge aus Rentalmanagement – beim ersten Mal alles, das kann eine Weile dauern."><?= Csrf::field() ?></form>
 </div>
 <?php
 $kb = $kundenbereich;

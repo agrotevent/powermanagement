@@ -13,16 +13,16 @@
  *
  * Die Übergabeberichte kommen aus dem Demo-Gelände: der abgeschlossene für
  * das PDF (Seite 1 über `pdftoppm` aus poppler-utils), der Entwurf für
- * Formular und Eventworx-Suche (Demo-Vorgang, nichts wird übernommen), der
+ * Formular und Suche in Rentalmanagement (Demo-Projekt P-1042, ohne Netz;
+ * nichts wird übernommen), der
  * vom Prüfer unterschriebene für den Kundenmodus – der wird dabei nur
  * geöffnet und mit dem Kennwort wieder entsperrt (im Lebenslauf steht dann
  * „an den Kunden übergeben“).
  *
  * Den Kundenbereich nimmt das Skript als Demo-Kunde `muster-events` auf (am
- * Telefon und am Rechner), die Kundenverwaltung als Administrator. Die Seite
- * „Prüfnachweise aus Auftrag AU-1042“ liest nur die Dateiliste des
- * Demo-Vorgangs (Eventworx wird im Demo-Modus nie gefragt); übernommen wird
- * nichts, geladen auch nicht – im Kundenbereich gibt es danach keinen Abruf.
+ * Telefon und am Rechner), die Kundenverwaltung als Administrator – mit der
+ * Karte „Rentalmanagement“ des Demo-Kunden (verknüpfte Firma, Demo ohne
+ * Netz). Geladen wird nichts – im Kundenbereich gibt es danach keinen Abruf.
  *
  * Die Geräteprüfung nimmt das Skript als Administrator (Übersicht,
  * Prüflinge, Import-Vorschau einer erfundenen Datenbank des Prüfgeräts – nur
@@ -537,7 +537,7 @@ if (teil('berichte')) {
     const wurzel = resolve(ziel, '../..');
     const admin = await sitzung(DESKTOP);
     await oeffnen(admin.page, '/system/einstellungen');
-    await element(admin.page, admin.page.locator('.card', { has: admin.page.locator('h2', { hasText: /^Eventworx$/ }) }), 'einstellungen-eventworx');
+    await element(admin.page, admin.page.locator('#rental'), 'einstellungen-rental');
     await admin.ctx.close();
 
     const { ctx, page } = await sitzung(DESKTOP, {}, PRUEFER);
@@ -549,18 +549,18 @@ if (teil('berichte')) {
     const nummer = (await zeile(/^abgeschlossen$/).textContent()).trim();
     await ctx.close();
 
-    // Tablet quer: das Formular des Entwurfs, dann die Eventworx-Suche (Demo-Vorgang, nicht übernommen)
+    // Tablet quer: das Formular des Entwurfs, dann die Suche in Rentalmanagement (Demo-Projekt, nicht übernommen)
     const tab = await sitzung(TABLET_QUER, { hasTouch: true }, PRUEFER);
     tab.page.on('dialog', (d) => d.accept());
     await oeffnen(tab.page, entwurf, 800);
     await foto(tab.page, 'bericht-formular');
-    await tab.page.click('[data-reiter="eventworx"]');
-    await tab.page.fill('[data-ewx-q]', 'AU-1042');
-    await tab.page.click('[data-ewx-suchen]');
-    await tab.page.locator('[data-ewx-treffer] button').first().click();
-    await tab.page.waitForSelector('dialog[data-ewx-dialog][open]');
+    await tab.page.click('[data-reiter="rental"]');
+    await tab.page.fill('[data-rm-q]', 'P-1042');
+    await tab.page.click('[data-rm-suchen]');
+    await tab.page.locator('[data-rm-treffer] button').first().click();
+    await tab.page.waitForSelector('dialog[data-rm-dialog][open]');
     await tab.page.waitForTimeout(400);
-    await foto(tab.page, 'bericht-eventworx');
+    await foto(tab.page, 'bericht-rental');
     await tab.page.keyboard.press('Escape');
 
     // Kundenmodus: übergeben, Foto, mit dem Kennwort wieder entsperren
@@ -610,17 +610,14 @@ if (teil('kundenbereich')) {
     await foto(kunde.page, 'kundenbereich-pruefnachweise', { fullPage: true });
     await kunde.ctx.close();
 
-    // Das Personal: der Kunde in der Kundenverwaltung, die Dateien am Eventworx-Auftrag.
+    // Das Personal: der Kunde in der Kundenverwaltung, seine Karte „Rentalmanagement“ (verknüpfte Firma).
     const { ctx, page } = await sitzung(DESKTOP);
     await oeffnen(page, '/kunden');
     const seite = await link(page, 'Muster Events');
     await oeffnen(page, seite);
     await foto(page, 'kunden-kunde');
-    await oeffnen(page, seite + '?tab=vorgaenge');
-    await Promise.all([page.waitForNavigation(), page.locator('button', { hasText: 'PDF-Dateien ansehen' }).first().click()]);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(300);
-    await foto(page, 'kunden-nachweise-eventworx', { fullPage: true });
+    await oeffnen(page, seite + '?tab=stammdaten');
+    await element(page, page.locator('#rental'), 'kunden-rental');
     await ctx.close();
 }
 

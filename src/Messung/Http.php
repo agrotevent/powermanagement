@@ -5,13 +5,14 @@ namespace App\Messung;
 
 /**
  * Kleine HTTP-Anfragen – für InfluxDB, ComAp WebSupervisor, Victron VRM,
- * Eventworx und andere Instanzen (Schnittstelle).
+ * Rentalmanagement, Authentik, den Anmeldedienst (SSO) und andere Instanzen
+ * (Schnittstelle).
  *
  * curl, wenn vorhanden (Zeitgrenzen, TLS), sonst PHP-Streams. Kein
  * Rahmenwerk: ein paar Gegenstellen rechtfertigen keine Bibliothek.
  *
  * Umleitungen werden auf beiden Wegen **nie** verfolgt: Die Kopfzeilen
- * (Tokens wie `S-API-TOKEN`, `X-Authorization` oder `Authorization: Bearer`)
+ * (Tokens wie `X-Authorization` oder `Authorization: Bearer`)
  * gingen sonst an das neue Ziel, wer immer das ist. Ein 3xx kommt als
  * Antwort zurück, der Aufrufer entscheidet.
  */
@@ -38,6 +39,10 @@ final class Http
      *              ziel:zielport, Name, SNI und Zertifikatsprüfung bleiben bei
      *              host (curl CONNECT_TO; für SSO ohne Hairpin-NAT)
      *   ca_datei   eigene CA (PEM) statt der des Systems (curl CAINFO)
+     *   antwortkopf  Namen von Kopfzeilen der Antwort (klein), die mit
+     *              zurückkommen sollen (`kopfzeilen`: Name => Wert, je der
+     *              letzte; nur diese, höchstens 200 Zeichen) – etwa
+     *              retry-after
      *
      * verbinden_ueber und ca_datei gibt es nur mit php-curl – auf dem Weg über
      * PHP-Streams kommt `ok: false` zurück, statt still woandershin oder mit
@@ -48,10 +53,10 @@ final class Http
      * Aufrufer sagen kann, *was* nicht ging (Name unbekannt, abgewiesen …).
      *
      * $optionen ist #[\SensitiveParameter]: Kopfzeilen und Rumpf tragen Tokens
-     * und Secrets (Eventworx, SSO) – sie gehören in keinen Stack-Trace.
+     * und Secrets (Rentalmanagement, SSO) – sie gehören in keinen Stack-Trace.
      *
-     * @param array{kopf?:array<string,string>,rumpf?:string,zeit?:int,verbindung?:int,max?:int,verbinden_ueber?:string,ca_datei?:string} $optionen
-     * @return array{ok:bool,status:int,rumpf:string,fehler:string,nummer:int}
+     * @param array{kopf?:array<string,string>,rumpf?:string,zeit?:int,verbindung?:int,max?:int,verbinden_ueber?:string,ca_datei?:string,antwortkopf?:list<string>} $optionen
+     * @return array{ok:bool,status:int,rumpf:string,fehler:string,nummer:int,kopfzeilen?:array<string,string>}
      */
     public static function anfrage(string $methode, string $url, #[\SensitiveParameter] array $optionen = []): array
     {
@@ -113,6 +118,14 @@ final class Http
                 curl_close($ch);
                 return ['ok' => false, 'status' => 0, 'rumpf' => '', 'fehler' => 'Die CA-Datei lässt sich nicht verwenden (open_basedir?).', 'nummer' => 0];
             }
+            $gesucht = array_map('strtolower', array_map('strval', (array) ($optionen['antwortkopf'] ?? [])));
+            $kopfzeilen = [];
+            if ($gesucht !== []) {
+                curl_setopt($ch, CURLOPT_HEADERFUNCTION, static function ($_ch, string $zeile) use ($gesucht, &$kopfzeilen): int {
+                    self::kopfzeileMerken($zeile, $gesucht, $kopfzeilen);
+                    return strlen($zeile);
+                });
+            }
             $abgebrochen = false;
             if ($max !== null) {
                 // Mitzählen und abbrechen, sobald es mehr wird – eine
@@ -138,7 +151,8 @@ final class Http
             if ($rumpf === false) {
                 return ['ok' => false, 'status' => 0, 'rumpf' => '', 'fehler' => $fehler !== '' ? $fehler : 'keine Antwort', 'nummer' => $nummer];
             }
-            return ['ok' => true, 'status' => $status, 'rumpf' => (string) $rumpf, 'fehler' => '', 'nummer' => 0];
+            return ['ok' => true, 'status' => $status, 'rumpf' => (string) $rumpf, 'fehler' => '', 'nummer' => 0]
+                + ($gesucht !== [] ? ['kopfzeilen' => $kopfzeilen] : []);
         }
 
         if ($ueber !== '' || $ca !== '') {
@@ -161,15 +175,45 @@ final class Http
             return ['ok' => false, 'status' => 0, 'rumpf' => '', 'fehler' => (string) ($letzter['message'] ?? 'keine Antwort'), 'nummer' => 0];
         }
         $status = 0;
+        $gesucht = array_map('strtolower', array_map('strval', (array) ($optionen['antwortkopf'] ?? [])));
+        $kopfzeilen = [];
         foreach ($http_response_header ?? [] as $zeile) {
             if (preg_match('#^HTTP/\S+\s+(\d{3})#', $zeile, $m) === 1) {
                 $status = (int) $m[1];
+                $kopfzeilen = [];
+            } elseif ($gesucht !== []) {
+                self::kopfzeileMerken($zeile, $gesucht, $kopfzeilen);
             }
         }
         if ($max !== null && strlen($rumpf) > $max) {
             return $zuGross($status);
         }
-        return ['ok' => true, 'status' => $status, 'rumpf' => $rumpf, 'fehler' => '', 'nummer' => 0];
+        return ['ok' => true, 'status' => $status, 'rumpf' => $rumpf, 'fehler' => '', 'nummer' => 0]
+            + ($gesucht !== [] ? ['kopfzeilen' => $kopfzeilen] : []);
+    }
+
+    /**
+     * Eine Kopfzeile der Antwort merken, wenn sie gesucht ist – Name klein,
+     * Wert getrimmt und auf 200 Zeichen gekürzt. Eine Statuszeile (neue
+     * Antwort, etwa nach 100 Continue) beginnt von vorn.
+     *
+     * @param list<string> $gesucht
+     * @param array<string,string> $kopfzeilen
+     */
+    private static function kopfzeileMerken(string $zeile, array $gesucht, array &$kopfzeilen): void
+    {
+        if (preg_match('#^HTTP/\S+\s+\d{3}#', $zeile) === 1) {
+            $kopfzeilen = [];
+            return;
+        }
+        $teile = explode(':', $zeile, 2);
+        if (count($teile) !== 2) {
+            return;
+        }
+        $name = strtolower(trim($teile[0]));
+        if (in_array($name, $gesucht, true)) {
+            $kopfzeilen[$name] = substr(trim($teile[1]), 0, 200);
+        }
     }
 
     private static function groesse(int $bytes): string

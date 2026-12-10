@@ -562,7 +562,7 @@ Lesen, Listen und PDFs gehen weiter.
 - **Anschrift und Kontakt am Kunden sind freiwillig** – nur für den
   Auftraggeber im Prüfbericht und die Datei für das Prüfgerät; leeren geht
   jederzeit (der eingefrorene Bericht behält seine Kopie). Nie im
-  Kundenbereich, nie im Audit-Log; aus Eventworx kommen sie nicht.
+  Kundenbereich, nie im Audit-Log; aus Rentalmanagement kommen sie nicht.
 - **Prüfernamen** stehen in Prüfungen und Berichten als Pflichtangabe.
 - **Die Datei für das Prüfgerät** enthält Kundendaten und bleibt beim
   Betreiber (Download von Hand, nie zwischengespeichert).

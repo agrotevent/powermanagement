@@ -1,13 +1,18 @@
 <?php
 use App\Berichte\Felder;
-use App\Services\Eventworx;
 use App\Support\View;
 use App\Support\Zeit;
 
 $kopf = $inhalt['kopf'];
 $kunde = $kopf['kunde'];
-$ewxDa = $eventworx['recht'] && $eventworx['eingerichtet'];
-$verweis = (string) $bericht['ewx_id'] !== '';
+$rmDa = $rental['recht'] && $rental['eingerichtet'];
+// Verweis: auf ein Projekt in Rentalmanagement – oder, bei älteren Berichten, auf einen Eventworx-Vorgang (nur Text, ohne Netz).
+$rmVerweis = (string) $bericht['rm_projekt_id'] !== '';
+$ewxVerweis = !$rmVerweis && (string) $bericht['ewx_id'] !== '';
+$ewxArten = ['order' => 'Auftrag', 'offer' => 'Angebot', 'deliverynote' => 'Lieferschein'];
+$verweisText = $rmVerweis ? 'Projekt ' . (string) $bericht['rm_nummer']
+    : ($ewxVerweis ? trim(($ewxArten[(string) $bericht['ewx_art']] ?? 'Vorgang') . ' ' . (string) $bericht['ewx_nummer']) : '');
+$verweisAm = $rmVerweis ? $bericht['rm_am'] : ($ewxVerweis ? $bericht['ewx_am'] : null);
 ?>
 <section class="card bericht-abschnitt" id="abschnitt-kopf" data-abschnitt="kopf">
     <div class="card-head"><h2>Kopf &amp; Kunde</h2></div>
@@ -34,7 +39,7 @@ $verweis = (string) $bericht['ewx_id'] !== '';
         <h3 class="mt">Kunde</h3>
         <div class="reiter" role="tablist" aria-label="Woher kommen die Kundendaten?">
             <button type="button" role="tab" class="reiter-knopf" aria-selected="true" data-reiter="freitext">Freitext</button>
-            <button type="button" role="tab" class="reiter-knopf<?= $ewxDa ? '' : ' grau' ?>" aria-selected="false" data-reiter="eventworx">Eventworx</button>
+            <button type="button" role="tab" class="reiter-knopf<?= $rmDa ? '' : ' grau' ?>" aria-selected="false" data-reiter="rental">Rentalmanagement</button>
             <button type="button" role="tab" class="reiter-knopf<?= $quellen !== [] ? '' : ' grau' ?>" aria-selected="false" data-reiter="bericht">Aus früherem Bericht</button>
         </div>
         <div class="reiter-feld" data-reiter-feld="freitext" role="tabpanel">
@@ -47,31 +52,37 @@ $verweis = (string) $bericht['ewx_id'] !== '';
                 <?= Felder::text('kopf.kunde.telefon', $kunde['telefon'], 'Telefon', ['typ' => 'tel', 'max' => 64]) ?>
                 <?= Felder::text('kopf.kunde.email', $kunde['email'], 'E-Mail', ['typ' => 'email', 'max' => 190]) ?>
             </div>
-            <p class="help mb0" data-quelle-text><?= $kunde['quelle'] === 'eventworx' ? 'Übernommen aus Eventworx – änderbar.' : ($kunde['quelle'] === 'bericht' ? 'Übernommen aus einem früheren Bericht – änderbar.' : '') ?></p>
+            <p class="help mb0" data-quelle-text><?= match ((string) $kunde['quelle']) {
+                'rental'    => 'Übernommen aus Rentalmanagement – änderbar.',
+                'eventworx' => 'Übernommen aus Eventworx – änderbar.',
+                'bericht'   => 'Übernommen aus einem früheren Bericht – änderbar.',
+                default     => '',
+            } ?></p>
         </div>
-        <div class="reiter-feld" data-reiter-feld="eventworx" role="tabpanel" hidden>
-            <?php if (!$eventworx['recht']): ?>
-                <p class="notice mb0">Für Eventworx fehlt dir das Recht „Kundendaten aus Eventworx“ – bitte die Kundendaten als Freitext eintragen.</p>
-            <?php elseif (!$eventworx['eingerichtet']): ?>
-                <p class="notice mb0">Eventworx ist nicht eingerichtet (Systemeinstellungen) – bitte die Kundendaten als Freitext eintragen.</p>
+        <div class="reiter-feld" data-reiter-feld="rental" role="tabpanel" hidden>
+            <?php if (!$rental['recht']): ?>
+                <p class="notice mb0">Für Rentalmanagement fehlt dir das Recht „Kundendaten aus Rentalmanagement“ – bitte die Kundendaten als Freitext eintragen.</p>
+            <?php elseif (!$rental['eingerichtet']): ?>
+                <p class="notice mb0">Rentalmanagement ist nicht eingerichtet (Systemeinstellungen) – bitte die Kundendaten als Freitext eintragen.</p>
             <?php else: ?>
-                <p class="small muted">Die Kundendaten kommen aus dem Vorgang in Eventworx – PowerManagement liest dort nur. Am sichersten findet die
-                    Auftrags- oder Angebotsnummer. Übernommen wird, was du anhakst; danach bleibt alles hier als Text änderbar.</p>
-                <div class="ewx-suche">
-                    <input type="search" data-ewx-q aria-label="Auftrags- oder Angebotsnummer" placeholder="z. B. AU-1042" maxlength="64" autocomplete="off" enterkeyhint="search">
-                    <button class="btn btn-primary" type="button" data-ewx-suchen>Suchen</button>
+                <p class="small muted">Die Kundendaten kommen aus dem Projekt in Rentalmanagement – PowerManagement liest dort nur. Gesucht wird nach
+                    Projekt- oder Auftragsnummer, Titel oder Kunde. Übernommen wird, was du anhakst; danach bleibt alles hier als Text änderbar.</p>
+                <div class="quelle-suche">
+                    <input type="search" data-rm-q aria-label="Projekt- oder Auftragsnummer, Titel oder Kunde" placeholder="z. B. P-1042 oder AU-260122" maxlength="64" autocomplete="off" enterkeyhint="search">
+                    <button class="btn btn-primary" type="button" data-rm-suchen>Suchen</button>
                 </div>
-                <p class="small" data-ewx-meldung role="status"></p>
-                <ul class="ewx-treffer" data-ewx-treffer></ul>
+                <label class="check small"><input type="checkbox" data-rm-archiv> <span>auch archivierte Projekte</span></label>
+                <p class="small" data-rm-meldung role="status"></p>
+                <ul class="quelle-treffer" data-rm-treffer></ul>
             <?php endif; ?>
         </div>
         <div class="reiter-feld" data-reiter-feld="bericht" role="tabpanel" hidden>
             <?php if ($quellen === []): ?>
                 <p class="notice mb0">Für <?= $bericht['site_id'] !== null ? 'diesen Standort' : 'einen Bericht ohne Standort' ?> gibt es keinen abgeschlossenen Bericht mit Kundendaten.</p>
             <?php else: ?>
-                <p class="small muted">Übernimmt Kunde, Ansprechpartner und Projektleiter des Kunden – und den Eventworx-Verweis, falls der Bericht einen hat.
-                    Das geht auch ohne Verbindung zu Eventworx.</p>
-                <div class="ewx-suche">
+                <p class="small muted">Übernimmt Kunde, Ansprechpartner und Projektleiter des Kunden – und den Verweis auf das Projekt in Rentalmanagement,
+                    falls der Bericht einen hat. Das geht auch ohne Verbindung zu Rentalmanagement.</p>
+                <div class="quelle-suche">
                     <select data-quelle-wahl aria-label="Früherer Bericht">
                         <?php foreach ($quellen as $q): ?>
                             <option value="<?= (int) $q['id'] ?>"><?= View::e(($q['nummer'] ?? ('#' . $q['id'])) . ' · ' . $q['kunde_name'] . ($q['veranstaltung'] !== '' ? ' · ' . $q['veranstaltung'] : '')) ?></option>
@@ -82,13 +93,13 @@ $verweis = (string) $bericht['ewx_id'] !== '';
                 <p class="small" data-quelle-meldung role="status"></p>
             <?php endif; ?>
         </div>
-        <div class="ewx-verweis" data-ewx-verweis data-ewx-id="<?= View::e((string) $bericht['ewx_id']) ?>"<?= $verweis ? '' : ' hidden' ?>>
-            <span>Verknüpft mit Eventworx: <strong data-ewx-nummer><?= View::e(trim((Eventworx::ART_NAMEN[(string) $bericht['ewx_art']] ?? '') . ' ' . $bericht['ewx_nummer'])) ?></strong>
-                <span class="small muted" data-ewx-am><?= $bericht['ewx_am'] ? 'geladen ' . View::e(Zeit::anzeige((string) $bericht['ewx_am'])) : '' ?></span></span>
+        <div class="quelle-verweis" data-rm-verweis data-rm-id="<?= View::e((string) $bericht['rm_projekt_id']) ?>"<?= $rmVerweis || $ewxVerweis ? '' : ' hidden' ?>>
+            <span><span data-rm-quelle><?= $ewxVerweis ? 'Verknüpft mit Eventworx (früher):' : 'Verknüpft mit Rentalmanagement:' ?></span>
+                <strong data-rm-nummer><?= View::e($verweisText) ?></strong>
+                <span class="small muted" data-rm-am><?= $verweisAm ? 'geladen ' . View::e(Zeit::anzeige((string) $verweisAm)) : '' ?></span></span>
             <span class="btn-row">
-                <?php if ($ewxDa): ?><button class="btn btn-sm" type="button" data-ewx-neu-laden>Neu laden</button><?php endif; ?>
-                <a class="btn btn-sm btn-ghost" data-ewx-link href="<?= View::e($eventworx['link']) ?>" target="_blank" rel="noopener noreferrer"<?= $eventworx['link'] === '' ? ' hidden' : '' ?>>In Eventworx öffnen ↗</a>
-                <button class="btn btn-sm btn-ghost" type="button" data-ewx-entfernen>Verweis entfernen</button>
+                <?php if ($rmDa): ?><button class="btn btn-sm" type="button" data-rm-neu-laden<?= $rmVerweis ? '' : ' hidden' ?>>Neu laden</button><?php endif; ?>
+                <button class="btn btn-sm btn-ghost" type="button" data-rm-entfernen>Verweis entfernen</button>
             </span>
         </div>
 

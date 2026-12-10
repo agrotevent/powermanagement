@@ -26,7 +26,7 @@ final class KundenEinstellungen
         . 'E-Mail-Adresse, letzte Anmeldung) sowie Prüfprotokolle und Prüfnachweise zu unseren Leistungen für Ihr '
         . 'Unternehmen, um sie Ihnen nach Vertrag und den Nachweispflichten (BetrSichV, DGUV Vorschrift 3) '
         . 'bereitzustellen (Art. 6 Abs. 1 lit. b und c DSGVO). Wann Sie ein Dokument ansehen oder herunterladen, speichern wir mit Zeitpunkt. '
-        . 'Prüfnachweise können aus unserer Auftragsverwaltung (Eventworx) stammen. Verantwortlich: {firma.name}, '
+        . 'Verantwortlich: {firma.name}, '
         . '{firma.anschrift}. Sie haben das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung, Widerspruch '
         . 'und Beschwerde bei einer Aufsichtsbehörde.';
 

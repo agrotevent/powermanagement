@@ -7,7 +7,6 @@ use App\Auth\Auth;
 use App\Auth\Zugriff;
 use App\Kunden\Kundenbereich;
 use App\Kunden\KundenService;
-use App\Services\Eventworx;
 use App\Services\AnlagenService;
 use App\Services\AufbauService;
 use App\Services\SiteService;
@@ -49,9 +48,9 @@ final class BerichtService
 
     public const EINGEFROREN = 'Der Bericht ist unterschrieben – Änderungen nur als Korrektur.';
 
-    /** Sitzung: welche Eventworx-Vorgänge zu welchem Bericht geladen wurden (ohne Kundendaten). */
-    public const EWX_SITZUNG = 'ewx_geladen';
-    private const EWX_HOECHSTENS = 5;
+    /** Sitzung: welche Projekte aus Rentalmanagement zu welchem Bericht geladen wurden (ohne Kundendaten). */
+    public const RM_SITZUNG = 'rm_geladen';
+    private const RM_HOECHSTENS = 5;
 
     /** Höchstens ein Ereignis „gespeichert“ je Benutzer und zehn Minuten. */
     private const GESPEICHERT_TAKT = 600;
@@ -61,7 +60,10 @@ final class BerichtService
 
     private const QUELLEN = ['anschluss', 'generator', 'wechselrichter'];
 
-    /** Was beim Einfrieren dazukommt – und beim Zurückziehen und in der Korrektur wieder geht (dazu kopf.pruefer, kopf.eventworx). */
+    /**
+     * Was beim Einfrieren dazukommt – und beim Zurückziehen und in der Korrektur wieder geht (dazu kopf.pruefer,
+     * kopf.rental und kopf.eventworx, der Verweis älterer Berichte).
+     */
     private const FESTE_KOPIEN = ['nummer', 'fassung', 'vorgaenger', 'auftragnehmer', 'messgeraete', 'labels', 'texte', 'bewertung'];
 
     /** Idempotenzschlüssel des Geräts (crypto.randomUUID oder 32 Hexzeichen). */
@@ -101,7 +103,7 @@ final class BerichtService
     public static function liste(array $filter = []): array
     {
         $sql = 'SELECT b.id, b.nummer, b.jahr, b.laufnr, b.fassung, b.vorgaenger_id, b.status, b.version, b.site_id, b.aufbau_id, b.standort_entfernt,
-                       b.standort_name, b.titel, b.veranstaltung, b.kunde_name, b.pruefdatum, b.ewx_nummer, b.erstellt_von,
+                       b.standort_name, b.titel, b.veranstaltung, b.kunde_name, b.pruefdatum, b.ewx_nummer, b.rm_nummer, b.erstellt_von,
                        b.eingefroren_am, b.abgeschlossen_am, b.created_at, b.updated_at, s.name AS site_name
                 FROM berichte b LEFT JOIN sites s ON s.id = b.site_id WHERE 1 = 1';
         $werte = [];
@@ -348,13 +350,15 @@ final class BerichtService
      * Eingaben eines anderen Tablets. Ausnahme: derselbe Benutzer schickt
      * genau den Inhalt noch einmal, der schon gespeichert ist (die Antwort
      * auf sein Speichern ging unterwegs verloren) – das ist kein Konflikt,
-     * sondern gespeichert (200 mit dem aktuellen Stand). $ewxVorgang:
-     * Kennung eines in dieser Sitzung geladenen Eventworx-Vorgangs, „-“
-     * entfernt den Verweis.
+     * sondern gespeichert (200 mit dem aktuellen Stand). $rmProjekt:
+     * Kennung eines in dieser Sitzung geladenen Projekts aus
+     * Rentalmanagement (ersetzt auch einen alten Eventworx-Verweis), „-“
+     * entfernt den Verweis – den auf Rentalmanagement wie einen alten auf
+     * Eventworx.
      *
      * @return array{ok:bool,message:string,status:int,version?:int,gespeichert_am?:string,bewertung?:array,hinweise?:list<string>,abschnitte?:array,konflikt?:bool}
      */
-    public static function speichern(int $id, int $version, string $json, string $ewxVorgang = ''): array
+    public static function speichern(int $id, int $version, string $json, string $rmProjekt = ''): array
     {
         $b = self::find($id);
         if (($fehler = self::zugang($b, 'bearbeiten')) !== null) {
@@ -373,7 +377,7 @@ final class BerichtService
         }
         [$inhalt, $hinweise] = self::aufbereiten($roh, $b);
         if ($version !== (int) $b['version']) {
-            return self::schonGespeichert($b, $version, $inhalt, $hinweise, trim($ewxVorgang)) ?? self::konflikt($b);
+            return self::schonGespeichert($b, $version, $inhalt, $hinweise, trim($rmProjekt)) ?? self::konflikt($b);
         }
 
         $felder = BerichtSchema::listenfelder($inhalt);
@@ -381,25 +385,27 @@ final class BerichtService
             $felder['standort_name'] = mb_substr((string) $b['site_name'], 0, 190);
         }
 
-        // Eventworx-Verweis nur aus dem, was in dieser Sitzung zu diesem Bericht geladen wurde.
-        $ewx = trim($ewxVorgang);
-        $ewxNeu = null;
-        if ($ewx === '-') {
-            $felder += ['ewx_host' => '', 'ewx_id' => '', 'ewx_art' => '', 'ewx_nummer' => '', 'ewx_am' => null, 'ewx_kunde_ref' => ''];
-        } elseif ($ewx !== '') {
-            $geladen = self::eventworxGeladen($id)[$ewx] ?? null;
+        // Verweis auf Rentalmanagement nur aus dem, was in dieser Sitzung zu diesem Bericht geladen wurde.
+        $rm = trim($rmProjekt);
+        $rmNeu = null;
+        $ohneEwx = ['ewx_host' => '', 'ewx_id' => '', 'ewx_art' => '', 'ewx_nummer' => '', 'ewx_am' => null, 'ewx_kunde_ref' => ''];
+        if ($rm === '-') {
+            $felder += ['rm_host' => '', 'rm_projekt_id' => '', 'rm_nummer' => '', 'rm_am' => null, 'rm_firma_id' => ''] + $ohneEwx;
+        } elseif ($rm !== '') {
+            $geladen = self::rentalGeladen($id)[$rm] ?? null;
             if ($geladen === null) {
-                $hinweise[] = 'Der Eventworx-Vorgang wurde in dieser Sitzung nicht geladen – Verweis nicht übernommen.';
+                $hinweise[] = 'Das Projekt aus Rentalmanagement wurde in dieser Sitzung nicht geladen – Verweis nicht übernommen.';
             } else {
-                $ewxNeu = $geladen;
-                // Die Kunden-Kennung (nur zum Vorschlag im Kundenbereich) kommt mit dem Verweis – nie für sich.
-                $felder += ['ewx_host' => $geladen['host'], 'ewx_id' => $ewx, 'ewx_art' => $geladen['art'], 'ewx_nummer' => $geladen['nummer'], 'ewx_am' => $geladen['am'],
-                    'ewx_kunde_ref' => $geladen['kunde_ref']];
+                $rmNeu = $geladen;
+                // Die Firma (nur zum Vorschlag im Kundenbereich) kommt mit dem Verweis – nie für sich. Ein alter
+                // Eventworx-Verweis weicht dem neuen.
+                $felder += ['rm_host' => $geladen['host'], 'rm_projekt_id' => $rm, 'rm_nummer' => $geladen['nummer'], 'rm_am' => $geladen['am'],
+                    'rm_firma_id' => $geladen['firma_id']] + $ohneEwx;
             }
         }
 
         $jetzt = gmdate('c');
-        $ergebnis = self::transaktion(static function () use ($id, $version, $inhalt, $felder, $jetzt, $ewx, $ewxNeu, $b): ?int {
+        $ergebnis = self::transaktion(static function () use ($id, $version, $inhalt, $felder, $jetzt, $rm, $rmNeu, $b): ?int {
             $sets = [];
             $werte = [];
             foreach ($felder + ['inhalt' => Kanon::json($inhalt), 'geaendert_von' => Auth::id(), 'updated_at' => $jetzt] as $spalte => $wert) {
@@ -413,9 +419,12 @@ final class BerichtService
                 return null;
             }
             self::objekteAbgleichen($id, $inhalt);
-            if ($ewxNeu !== null && $ewx !== (string) $b['ewx_id']) {
-                self::ereignis($id, 'eventworx_uebernommen', ['nummer' => $ewxNeu['nummer']]);
-            } elseif ($ewx === '-' && (string) $b['ewx_id'] !== '') {
+            if ($rmNeu !== null && ($rm !== (string) $b['rm_projekt_id'] || $rmNeu['host'] !== (string) $b['rm_host'])) {
+                self::ereignis($id, 'rental_uebernommen', ['nummer' => $rmNeu['nummer']]);
+            } elseif ($rm === '-' && (string) $b['rm_projekt_id'] !== '') {
+                self::ereignis($id, 'rental_entfernt', ['nummer' => (string) $b['rm_nummer']]);
+            }
+            if (($rm === '-' || $rmNeu !== null) && (string) $b['ewx_id'] !== '') {
                 self::ereignis($id, 'eventworx_entfernt', ['nummer' => (string) $b['ewx_nummer']]);
             }
             $letztes = Database::scalar(
@@ -472,18 +481,18 @@ final class BerichtService
 
     /**
      * Ein Speichern mit altem Stand, das in Wahrheit schon angekommen ist:
-     * derselbe Benutzer, genau der gespeicherte Inhalt, kein neuer
-     * Eventworx-Verweis. Dann 200 mit dem aktuellen Stand – sonst null
+     * derselbe Benutzer, genau der gespeicherte Inhalt, kein neuer Verweis
+     * auf Rentalmanagement. Dann 200 mit dem aktuellen Stand – sonst null
      * (Konflikt).
      */
-    private static function schonGespeichert(array $b, int $version, array $inhalt, array $hinweise, string $ewx): ?array
+    private static function schonGespeichert(array $b, int $version, array $inhalt, array $hinweise, string $rm): ?array
     {
         if ($version >= (int) $b['version'] || (int) ($b['geaendert_von'] ?? 0) !== (int) Auth::id()) {
             return null;
         }
-        $ewxGleich = $ewx === '' || ($ewx === '-' && (string) $b['ewx_id'] === '') || $ewx === (string) $b['ewx_id'];
+        $rmGleich = $rm === '' || ($rm === '-' && (string) $b['rm_projekt_id'] === '' && (string) $b['ewx_id'] === '') || $rm === (string) $b['rm_projekt_id'];
         $gespeichert = (string) Database::scalar('SELECT inhalt FROM berichte WHERE id = ?', [(int) $b['id']]);
-        if (!$ewxGleich || !hash_equals($gespeichert, Kanon::json($inhalt))) {
+        if (!$rmGleich || !hash_equals($gespeichert, Kanon::json($inhalt))) {
             return null;
         }
         $bewertung = Grenzwerte::alle($inhalt);
@@ -562,11 +571,12 @@ final class BerichtService
 
     /**
      * Kundendaten aus einem früheren Bericht desselben Standorts – nur Kunde,
-     * Projektleiter des Kunden und der Eventworx-Verweis. Geschrieben wird
-     * nichts: der Browser trägt die Felder ein, das nächste Autosave speichert
-     * sie (und mit `ewx` den Verweis, der dafür in der Sitzung vorgemerkt wird).
+     * Projektleiter des Kunden und der Verweis auf Rentalmanagement (ein
+     * alter auf Eventworx kommt nicht mit). Geschrieben wird nichts: der
+     * Browser trägt die Felder ein, das nächste Autosave speichert sie (und
+     * mit `rm` den Verweis, der dafür in der Sitzung vorgemerkt wird).
      *
-     * @return array{ok:bool,message:string,status:int,kunde?:array,projektleiter_kunde?:string,eventworx?:?array}
+     * @return array{ok:bool,message:string,status:int,kunde?:array,projektleiter_kunde?:string,rental?:?array}
      */
     public static function kundeAusBericht(int $id, int $quelleId): array
     {
@@ -581,10 +591,10 @@ final class BerichtService
         $kunde = array_replace(BerichtSchema::leer()['kopf']['kunde'], is_array($q['inhalt']['kopf']['kunde'] ?? null) ? $q['inhalt']['kopf']['kunde'] : []);
         $kunde['quelle'] = 'bericht';
         $verweis = null;
-        if ((string) $q['ewx_id'] !== '') {
-            $verweis = ['id' => (string) $q['ewx_id'], 'art' => (string) $q['ewx_art'], 'nummer' => (string) $q['ewx_nummer'], 'host' => (string) $q['ewx_host'],
-                'kunde_ref' => (string) $q['ewx_kunde_ref']];
-            self::eventworxMerken($id, $verweis, $q['ewx_am'] !== null ? (string) $q['ewx_am'] : null);
+        if ((string) $q['rm_projekt_id'] !== '') {
+            $verweis = ['projekt_id' => (string) $q['rm_projekt_id'], 'nummer' => (string) $q['rm_nummer'], 'host' => (string) $q['rm_host'],
+                'firma_id' => (string) $q['rm_firma_id']];
+            self::rentalMerken($id, $verweis, $q['rm_am'] !== null ? (string) $q['rm_am'] : null);
         }
         return [
             'ok'                  => true,
@@ -592,7 +602,7 @@ final class BerichtService
             'message'             => 'Kundendaten aus ' . ($q['nummer'] ?? ('Bericht #' . $q['id'])) . ' – bitte prüfen.',
             'kunde'               => $kunde,
             'projektleiter_kunde' => (string) ($q['inhalt']['kopf']['projektleiter_kunde'] ?? ''),
-            'eventworx'           => $verweis,
+            'rental'              => $verweis === null ? null : ['projekt_id' => $verweis['projekt_id'], 'nummer' => $verweis['nummer']],
         ];
     }
 
@@ -614,47 +624,48 @@ final class BerichtService
         return array_slice($liste, 0, 20);
     }
 
-    // ------------------------------------------------------------ Eventworx (Sitzung)
+    // ------------------------------------------------------------ Rentalmanagement (Sitzung)
 
     /**
-     * Einen in dieser Sitzung geladenen Eventworx-Vorgang zu einem Bericht
-     * vormerken – nur Kennung, Nummer, Art, Host, Zeit und die Kennung des
-     * Kunden in Eventworx (nur als ObjectId), keine Kundendaten. Das Autosave
-     * übernimmt den Verweis nur, wenn er hier steht.
+     * Ein in dieser Sitzung geladenes Projekt aus Rentalmanagement zu einem
+     * Bericht vormerken – nur Kennung, Nummer, Adresse, Zeit und die Firma
+     * des Projekts (nur ihre Kennung), keine Kundendaten. Je Bericht höchstens
+     * RM_HOECHSTENS. Das Autosave übernimmt den Verweis nur, wenn er hier steht.
      *
-     * @param array{id?:string,nummer?:string,art?:string,host?:string,kunde_ref?:string} $verweis
+     * @param array{projekt_id?:string,nummer?:string,host?:string,firma_id?:string} $verweis
      */
-    public static function eventworxMerken(int $berichtId, array $verweis, ?string $am = null): void
+    public static function rentalMerken(int $berichtId, array $verweis, ?string $am = null): void
     {
-        $jobId = (string) ($verweis['id'] ?? '');
-        if (preg_match('/^[A-Za-z0-9]{8,40}$/', $jobId) !== 1) {
+        $projektId = (string) ($verweis['projekt_id'] ?? '');
+        if (preg_match('/^[1-9][0-9]{0,9}$/', $projektId) !== 1) {
             return;
         }
-        $alle = Session::get(self::EWX_SITZUNG, []);
+        $alle = Session::get(self::RM_SITZUNG, []);
         $alle = is_array($alle) ? $alle : [];
         $je = is_array($alle[$berichtId] ?? null) ? $alle[$berichtId] : [];
-        unset($je[$jobId]);
-        $je[$jobId] = [
-            'nummer' => mb_substr((string) ($verweis['nummer'] ?? ''), 0, 64),
-            'art'    => mb_substr((string) ($verweis['art'] ?? ''), 0, 24),
-            'host'   => mb_substr((string) ($verweis['host'] ?? ''), 0, 190),
-            'am'     => $am ?? gmdate('c'),
-            'kunde_ref' => self::kundeRef($verweis['kunde_ref'] ?? ''),
+        unset($je[$projektId]);
+        $firma = (string) ($verweis['firma_id'] ?? '');
+        $je[$projektId] = [
+            'nummer'   => mb_substr((string) ($verweis['nummer'] ?? ''), 0, 64),
+            'host'     => mb_substr((string) ($verweis['host'] ?? ''), 0, 190),
+            'am'       => $am ?? gmdate('c'),
+            'firma_id' => preg_match('/^[1-9][0-9]{0,9}$/', $firma) === 1 ? $firma : '',
         ];
-        $alle[$berichtId] = array_slice($je, -self::EWX_HOECHSTENS, self::EWX_HOECHSTENS, true);
-        Session::put(self::EWX_SITZUNG, $alle);
+        $alle[$berichtId] = array_slice($je, -self::RM_HOECHSTENS, self::RM_HOECHSTENS, true);
+        Session::put(self::RM_SITZUNG, $alle);
     }
 
-    /** @return array<string,array{nummer:string,art:string,host:string,am:string,kunde_ref:string}> */
-    public static function eventworxGeladen(int $berichtId): array
+    /** @return array<string,array{nummer:string,host:string,am:string,firma_id:string}> */
+    public static function rentalGeladen(int $berichtId): array
     {
-        $alle = Session::get(self::EWX_SITZUNG, []);
+        $alle = Session::get(self::RM_SITZUNG, []);
         $je = is_array($alle) && is_array($alle[$berichtId] ?? null) ? $alle[$berichtId] : [];
         $out = [];
-        foreach ($je as $jobId => $v) {
-            if (is_array($v)) {
-                $out[(string) $jobId] = ['nummer' => (string) ($v['nummer'] ?? ''), 'art' => (string) ($v['art'] ?? ''),
-                    'host' => (string) ($v['host'] ?? ''), 'am' => (string) ($v['am'] ?? ''), 'kunde_ref' => self::kundeRef($v['kunde_ref'] ?? '')];
+        foreach ($je as $projektId => $v) {
+            if (is_array($v) && preg_match('/^[1-9][0-9]{0,9}$/', (string) $projektId) === 1) {
+                $firma = (string) ($v['firma_id'] ?? '');
+                $out[(string) $projektId] = ['nummer' => (string) ($v['nummer'] ?? ''), 'host' => (string) ($v['host'] ?? ''), 'am' => (string) ($v['am'] ?? ''),
+                    'firma_id' => preg_match('/^[1-9][0-9]{0,9}$/', $firma) === 1 ? $firma : ''];
             }
         }
         return $out;
@@ -1344,7 +1355,8 @@ final class BerichtService
                 $jetzt = gmdate('c');
                 // Gleiche Verweise – auch die Zuordnung zum Kunden (Kundenbereich): sie gilt für die ganze Nummer.
                 $spalten = ['jahr', 'laufnr', 'site_id', 'aufbau_id', 'standort_name', 'titel', 'veranstaltung', 'kunde_name', 'pruefdatum',
-                    'ewx_host', 'ewx_id', 'ewx_art', 'ewx_nummer', 'ewx_am', 'ewx_kunde_ref', 'kunde_id'];
+                    'ewx_host', 'ewx_id', 'ewx_art', 'ewx_nummer', 'ewx_am', 'ewx_kunde_ref', 'rm_host', 'rm_projekt_id', 'rm_nummer', 'rm_am', 'rm_firma_id',
+                    'kunde_id'];
                 $neu = Database::insert('berichte', array_intersect_key($b, array_flip($spalten)) + [
                     'nummer'          => null,
                     'fassung'         => $fassung,
@@ -2183,12 +2195,6 @@ final class BerichtService
         return ['ok' => false, 'status' => 404, 'message' => 'Diesen Bericht gibt es nicht.'];
     }
 
-    /** Die Kennung eines Kunden in Eventworx – nur eine ObjectId, sonst ''. */
-    private static function kundeRef(mixed $wert): string
-    {
-        return is_string($wert) && preg_match(Eventworx::OID, $wert) === 1 ? $wert : '';
-    }
-
     private static function unterschriftDa(int $id, string $rolle): bool
     {
         return Database::scalar('SELECT id FROM bericht_unterschriften WHERE bericht_id = ? AND rolle = ?', [$id, $rolle]) !== false;
@@ -2527,6 +2533,11 @@ final class BerichtService
         }
         $i['kopf']['qualifikation'] = $pruefer['qualifikation'];
         $i['kopf']['pruefer'] = $pruefer;
+        if ((string) $b['rm_projekt_id'] !== '') {
+            $i['kopf']['rental'] = ['host' => (string) $b['rm_host'], 'projekt_id' => (string) $b['rm_projekt_id'], 'nummer' => (string) $b['rm_nummer'],
+                'abgerufen_am' => (string) ($b['rm_am'] ?? '')];
+        }
+        // Ein alter Verweis auf Eventworx (Korrektur eines älteren Berichts) bleibt, wie er war – ohne Netz.
         if ((string) $b['ewx_id'] !== '') {
             $i['kopf']['eventworx'] = ['host' => (string) $b['ewx_host'], 'id' => (string) $b['ewx_id'], 'art' => (string) $b['ewx_art'],
                 'nummer' => (string) $b['ewx_nummer'], 'abgerufen_am' => (string) ($b['ewx_am'] ?? '')];
@@ -2569,7 +2580,7 @@ final class BerichtService
         foreach (self::FESTE_KOPIEN as $schluessel) {
             unset($inhalt[$schluessel]);
         }
-        unset($inhalt['kopf']['pruefer'], $inhalt['kopf']['eventworx']);
+        unset($inhalt['kopf']['pruefer'], $inhalt['kopf']['rental'], $inhalt['kopf']['eventworx']);
         return $inhalt;
     }
 

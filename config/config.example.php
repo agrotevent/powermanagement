@@ -110,17 +110,16 @@ return [
     ],
 
     /*
-     * Eventworx – Kundendaten für Übergabeberichte, nur lesend. Mandant und
-     * API-Token werden unter System → Einstellungen eingetragen (das Token
-     * verschlüsselt, nie aus dieser Datei). Erlaubt ist dort nur
-     * https://<mandant>.eventworx.biz.
-     *
-     * basis: nur für eine Test- oder eigene Installation, z. B.
-     * 'https://eventworx.intern.example'. Gilt nur, wenn in der Oberfläche
-     * genau diese Adresse eingetragen wird. Sonst leer lassen.
+     * Rentalmanagement – Projekte, Firmen und Aufträge für Übergabeberichte
+     * und Kunden, nur lesend (offene Schnittstelle /api/open/v1). Adresse und
+     * Schlüssel werden unter System → Einstellungen eingetragen (der Schlüssel
+     * verschlüsselt und an die Adresse gebunden, nie aus dieser Datei).
+     * Erlaubt ist dort nur https. Siehe docs/rentalmanagement.md.
      */
-    'eventworx' => [
-        'basis' => '',
+    'rental' => [
+        // NUR für Prüfskripte: http://127.0.0.1 bzw. localhost als Adresse
+        // erlauben. Im Betrieb immer false.
+        'lokal_http' => false,
     ],
 
     /*

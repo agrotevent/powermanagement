@@ -3,7 +3,7 @@
  * Ein Protokoll zum Lesen – derselbe Inhalt wie im PDF (berichte/_ansicht
  * mit fuerKunde): Kopf, Besichtigung, Erprobung, Messprotokoll, Ergebnis,
  * Unterschriften. Nichts vom Personal: kein Lebenslauf, keine Knöpfe,
- * keine Verweise nach Eventworx. Dazu das gespeicherte PDF mit Prüfsumme.
+ * keine Verweise nach Rentalmanagement oder Eventworx. Dazu das gespeicherte PDF mit Prüfsumme.
  *
  * @var array<string,mixed> $kunde
  * @var array<string,mixed> $bericht nur Listenfelder (KundenSicht::bericht)

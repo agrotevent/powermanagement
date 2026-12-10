@@ -31,8 +31,10 @@ Bewertet wird auf dem Server, nicht im Browser.
    alles Freitext.
 2. **Kopf und Kunde.** Veranstaltung, Zeitraum, Prüfdatum und Ort sind
    vorbelegt. Die Kundendaten kommen auf einem von drei Wegen:
-   **Freitext** (der Normalfall), **Eventworx** (nur lesend, siehe
-   [eventworx.md](eventworx.md)) oder **aus einem früheren Bericht**.
+   **Freitext** (der Normalfall), **Rentalmanagement** (nur lesend, siehe
+   [rentalmanagement.md](rentalmanagement.md)) oder **aus einem früheren
+   Bericht**. Ort bzw. Location und Anlagenverantwortlichen gibt
+   Rentalmanagement nicht heraus – die bleiben von Hand.
 3. **Anlage, Netz, Prüfgrundlage.** Die Netzform hat bewusst keine Vorgabe;
    gibt es einen früheren Bericht für dieselbe Anlage, bietet die App
    „wie letzter Bericht dieser Anlage: TN-S“ an. Normen als Chips, Grund der
@@ -57,8 +59,7 @@ Bewertet wird auf dem Server, nicht im Browser.
    siehe unten). Er liest, setzt seine Häkchen und unterschreibt. Dann ist
    der Bericht **abgeschlossen** und das PDF gespeichert.
 9. **PDF.** Ansehen, herunterladen oder teilen (unter HTTPS über das
-   Teilen-Menü des Geräts). Ist ein Eventworx-Vorgang verknüpft, öffnet
-   *In Eventworx öffnen* ihn – dort hängt man das PDF von Hand an.
+   Teilen-Menü des Geräts).
 
 ![Formular am Tablet: Abschnitte mit offenen Punkten, Kopf und Kunde mit den drei Wegen für die Kundendaten](bilder/bericht-formular.png)
 
@@ -385,13 +386,13 @@ Berichts heraus (nie über eine vorhandene Datei) und nennt die Prüfsumme.
 - **Nur Geometrie:** Gespeichert wird die Unterschrift als Linienzug, ohne
   Zeit- und Druckwerte. Schreibdynamik wäre ein biometrisches Merkmal
   (Art. 9); die App erfasst sie gar nicht erst.
-- **Datensparsam:** aus Eventworx nur, was der Bericht braucht, keine
-  Beträge und keine Notizen. Kundendaten stehen nicht im Audit-Log und nicht
+- **Datensparsam:** aus Rentalmanagement nur, was der Bericht braucht,
+  keine Beträge, keine Privatanschrift, keine privaten Kontaktwege. Kundendaten stehen nicht im Audit-Log und nicht
   im Verlauf, Unterschriften und PDF liegen in der Datenbank, nie unter
   einem öffentlichen Pfad.
 - **Verzeichnis der Verarbeitungstätigkeiten (Art. 30):** „Übergabeberichte
   elektrischer Anlagen“ mit Kunden- und Ansprechpartnerdaten, Unterschriften,
-  Aufbewahrungsfrist; Eventworx als Quelle (mit AV-Vertrag).
+  Aufbewahrungsfrist; Rentalmanagement als Quelle.
 - **Sehen:** Im **Kundenbereich** sieht ein Kunde nur Berichte, die ihm
   ausdrücklich zugeordnet sind, und erst abgeschlossen – mit dem
   gespeicherten PDF; jeder Download wird festgehalten
@@ -444,8 +445,8 @@ sudo -u www-data php /opt/powermanagement/bin/power berichte:aufbewahrung --ausf
 4. **Prüfer-Qualifikation** im Benutzerkonto (*System → Benutzer &
    Freigaben*), etwa „Elektrofachkraft für Veranstaltungstechnik“. Ohne sie
    keine Prüfer-Unterschrift.
-5. **Rechte** – siehe [rechte.md](rechte.md#übergabeberichte). Eventworx ist
-   optional: [eventworx.md](eventworx.md).
+5. **Rechte** – siehe [rechte.md](rechte.md#übergabeberichte).
+   Rentalmanagement ist optional: [rentalmanagement.md](rentalmanagement.md).
 
 ## Demo
 
@@ -454,7 +455,7 @@ sudo -u www-data php /opt/powermanagement/bin/power berichte:aufbewahrung --ausf
 
 - **UB-…-0001, abgeschlossen** – Aggregat 1 und „Licht Gelände“, mit
   Messwerten, einer Zeile „Abschaltung durch RCD“ und gespeichertem PDF;
-  Kundendaten aus dem Eventworx-Demo-Auftrag `AU-1042`, dem Demo-Kunden
+  Kundendaten aus dem Demo-Projekt `P-1042` in Rentalmanagement, dem Demo-Kunden
   „Muster Events GmbH & Co. KG“ zugeordnet (im Kundenbereich als
   `muster-events` zu sehen);
 - **UB-…-0002, vom Prüfer unterschrieben** – „Kasse Einlass“, wartet auf
@@ -462,7 +463,8 @@ sudo -u www-data php /opt/powermanagement/bin/power berichte:aufbewahrung --ausf
   eigenen Kennwort); ebenfalls Muster Events zugeordnet, im Kundenbereich
   erst nach der Unterschrift;
 - **Entwurf** – Foodtruck-Verteiler und Catering, halb ausgefüllt, ohne
-  Kunde (Eventworx-Suche nach `AU-1042` zum Ausprobieren).
+  Kunde (Suche in Rentalmanagement nach `P-1042` oder `AU-260122` zum
+  Ausprobieren).
 
 Dazu die Firma „Muster Eventstrom GmbH“ (nur, wenn noch keine Firmendaten
 eingetragen sind), zwei Prüfgeräte (eines mit abgelaufener Kalibrierung) und
@@ -477,5 +479,5 @@ außerdem der Gerätetester und ein Messadapter der
 | `tests/berichte.php` | Vorbelegung, Grenzwerte, Speichern, Abschluss-Prüfung, Unterschrift, Einfrieren, Kunde, Integrität, Korrektur, Sichtbarkeit, Löschen, Aufbewahrung, Kommandozeile, Datenschutz |
 | `tests/bericht-pdf.php` | PDF-Schreiber und Layout (mit poppler-utils) |
 | `tests/web.php` | Seiten, Autosave, Kundenmodus, Rechte |
-| `tests/eventworx.php` | Eventworx nur lesend |
+| `tests/rentalmanagement.php` | Rentalmanagement nur lesend: Schlüssel, Merkliste, Projekt laden, Verweis, PDF mit Verweisen |
 | `tests/kundenbereich.php` | Protokolle im Kundenbereich: nur über die Zuordnung, gleiche 404 für Fremdes, PDF und Abrufe |

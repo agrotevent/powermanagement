@@ -1023,10 +1023,9 @@ final class UpdateService
     /**
      * Wohin nach einer abgewiesenen Änderung: auf die Seite, von der sie
      * kam (Referer) – wenn es sie als Seite gibt. Eine Antwort auf ein
-     * Formular ist oft keine (Treffer der Eventworx-Suche, Dateien am
-     * Vorgang, eine Rückfrage, eine Kennwort-Anzeige); deren GET führte auf
-     * 404. Dann die nächste Seite darüber: /kunden/7/eventworx/suche →
-     * /kunden/7. Ohne Referer – der Kundenbereich schickt keinen
+     * Formular ist oft keine (Treffer einer Suche in Rentalmanagement, eine
+     * Rückfrage, eine Kennwort-Anzeige); deren GET führte auf 404. Dann die
+     * nächste Seite darüber: /kunden/7/rental/suche → /kunden/7. Ohne Referer – der Kundenbereich schickt keinen
      * (Referrer-Policy: no-referrer) – vom Ziel des Formulars aus: das
      * Kennwort im Konto → /kundenbereich/konto, ein Einrichtungslink → derselbe
      * Link (er bleibt gültig, eingelöst ist nichts). Ein Kundenzugang nur in

@@ -387,7 +387,7 @@ Errichterbestätigung nach DGUV Vorschrift 3 in einem (*Übersicht →
 
 Alles Weitere – Felder, Grenzwerte, Kundenmodus, Korrektur, Integrität,
 Datenschutz, Aufbewahrung – steht in [berichte.md](berichte.md);
-Kundendaten aus Eventworx in [eventworx.md](eventworx.md).
+Kundendaten aus Rentalmanagement in [rentalmanagement.md](rentalmanagement.md).
 
 ## Kunden und Kundenbereich
 
@@ -401,9 +401,12 @@ Gepflegt wird das unter *Kunden → Kunden & Kundenbereich*:
    vorläufigem Kennwort, beides genau einmal angezeigt.
 2. Den Standort **freigeben**, mit Ende und Datenzeitraum.
 3. Übergabeberichte am Bericht **zuordnen** (Karte *Kundenbereich*).
-4. **Prüfnachweise** als PDF hinterlegen oder aus einem verknüpften
-   Eventworx-Auftrag übernehmen und freigeben.
-5. Unter *Übersicht* steht, was der Kunde jetzt sieht.
+4. **Prüfnachweise** als PDF hinterlegen (oder aus der Geräteprüfung
+   übernehmen) und freigeben.
+5. Optional den Kunden unter *Stammdaten* mit seiner **Firma in
+   Rentalmanagement** verknüpfen – dann stehen Übergabeberichte zu ihren
+   Projekten als Vorschlag unter *Protokolle*.
+6. Unter *Übersicht* steht, was der Kunde jetzt sieht.
 
 <img src="bilder/kundenbereich-uebersicht-handy.png" alt="Kundenbereich am Telefon" width="260">
 
@@ -1251,7 +1254,7 @@ Audit-Log*) zeichnet Anmeldungen, Änderungen und Schaltvorgänge auf.
   nach zwölf Stunden (`security.max_session`).
 - Meldet sich nach einer so beendeten Sitzung im selben Browser ein anderes
   Konto an – ein Kundenzugang etwa –, beginnt es mit einer leeren Sitzung:
-  keine Eingaben, Eventworx-Treffer oder Meldungen des vorigen Kontos.
+  keine Eingaben, Treffer einer Suche oder Meldungen des vorigen Kontos.
   Meldungen, die noch auf ihre Seite warteten, verfallen schon mit der
   Sitzung; dasselbe Konto findet seine übrigen Eingaben wieder vor.
 - Ein Konto mit vorläufigem Kennwort kommt erst nach dem eigenen Kennwort
@@ -1320,9 +1323,9 @@ Eingaben bleiben solange auf dem Gerät. Eine Peilung oder Betankung, die
 beim Start des Updates schon auf den Rohwert des Sensors wartete, trägt
 das Update noch ein, bevor es sichert; im Kartenpanel bleibt eine
 abgewiesene Eingabe stehen und lässt sich nach einer Minute noch einmal
-abschicken. „Prüfnachweise aus Eventworx übernehmen“, das beim Start noch
-auf Eventworx wartete, übernimmt nichts mehr und zeigt die Liste mit
-Auswahl und Angaben wieder – nach dem Update genügt ein Klick. Kunden im
+abschicken. „Abgleichen“ für Rentalmanagement, das beim Start noch auf
+Rentalmanagement wartete, schreibt nichts mehr in die Merkliste und sagt
+es – nach dem Update genügt ein Klick. Kunden im
 Kundenbereich lesen weiter; ein neues Kennwort speichern sie erst danach
 (sie sehen dazu einen eigenen Hinweis, nie etwas vom Update selbst).
 Anmelden über Authentik geht in dieser Zeit nicht – die Anmeldeseite sagt

@@ -11,6 +11,9 @@
  * @var bool $pflegen
  * @var bool $prueflingeSehen „geraetepruefung.view“: Link auf die Prüflinge des Kunden
  * @var array<string,mixed> $eingabe
+ * @var array{darf:bool,eingerichtet:bool,firma:?array<string,mixed>,suche:?array{text:string,treffer:list<array<string,mixed>>,message:string},rueckfrage:?array{firma_id:string,text:string}} $rental
+ *      Karte „Rentalmanagement“: verknüpfte Firma; suchen und verknüpfen mit „kunden.manage“ und „berichte.rental“.
+ *      Treffer und Rückfrage stehen nur in der Antwort auf Suche bzw. Verknüpfen.
  */
 use App\Kunden\KundenService;
 use App\Support\Csrf;
@@ -92,14 +95,92 @@ $kontaktDa = array_filter(array_keys(KundenService::KONTAKT), static fn (string 
             <dl class="zugangsdaten">
                 <dt>Angelegt</dt><dd><?= View::e(Zeit::anzeige($kunde['created_at'] ?? null)) ?></dd>
                 <dt>Geändert</dt><dd><?= View::e(Zeit::anzeige($kunde['updated_at'] ?? null)) ?></dd>
-                <dt>Eventworx</dt><dd><?= (string) ($kunde['ewx_kunde_ref'] ?? '') !== ''
-                    ? View::e((string) $kunde['ewx_kunde_name']) . ' <span class="small muted mono">' . View::e((string) $kunde['ewx_host']) . '</span>'
+                <dt>Rentalmanagement</dt><dd><?= $rental['firma'] !== null
+                    ? View::e((string) $rental['firma']['name'] . ($rental['firma']['nummer'] !== '' ? ' (' . $rental['firma']['nummer'] . ')' : ''))
                     : '<span class="muted">nicht verknüpft</span>' ?></dd>
+                <?php if ((string) ($kunde['ewx_kunde_ref'] ?? '') !== ''): ?>
+                    <dt>Eventworx (früher)</dt><dd><?= View::e((string) $kunde['ewx_kunde_name']) ?> <span class="small muted mono"><?= View::e((string) $kunde['ewx_host']) ?></span></dd>
+                <?php endif; ?>
                 <?php if ($prueflingeSehen ?? false): ?>
                     <dt>Geräteprüfung</dt><dd><a href="/geraetepruefung/prueflinge?besitzer=<?= $id ?>&amp;betrieb=alle">Prüflinge dieses Kunden</a>
                         <span class="small muted">(<?= $prueflinge ?>)</span></dd>
                 <?php endif; ?>
             </dl>
+        </div>
+    </section>
+
+<?php
+$rm = $rental;
+$rmFirma = $rm['firma'];
+$rmSuche = $rm['suche'];
+$rmRueckfrage = $rm['rueckfrage'];
+?>
+    <section class="card" id="rental">
+        <div class="card-head"><h2>Rentalmanagement</h2><span class="hint">Firma – Vorschläge für Übergabeberichte</span></div>
+        <div class="card-body">
+            <?php if ($rmRueckfrage !== null): ?>
+                <form method="post" action="/kunden/<?= $id ?>/rental/verknuepfen" class="notice warn" id="rental-rueckfrage">
+                    <?= Csrf::field() ?>
+                    <input type="hidden" name="firma_id" value="<?= View::e($rmRueckfrage['firma_id']) ?>">
+                    <p><?= View::e($rmRueckfrage['text']) ?></p>
+                    <label class="check"><input type="checkbox" name="bestaetigt" value="1" required> <span>Ja, das ist dieser Kunde</span></label>
+                    <button class="btn btn-sm mt" type="submit">Verknüpfen</button>
+                    <a class="btn btn-sm btn-ghost mt" href="/kunden/<?= $id ?>?tab=stammdaten#rental">Abbrechen</a>
+                </form>
+            <?php endif; ?>
+            <?php if ($rmFirma !== null): ?>
+                <dl class="zugangsdaten">
+                    <dt>Firma</dt><dd><strong><?= View::e((string) $rmFirma['name']) ?></strong><?= $rmFirma['nummer'] !== '' ? ' <span class="small muted">' . View::e((string) $rmFirma['nummer']) . '</span>' : '' ?></dd>
+                    <dt>Bei</dt><dd class="small mono"><?= View::e((string) $rmFirma['host'] !== '' ? (string) $rmFirma['host'] : 'Demo') ?></dd>
+                </dl>
+                <?php if ($rmFirma['andere_adresse']): ?>
+                    <p class="notice warn small">Verknüpft unter einer anderen Adresse von Rentalmanagement als der jetzigen – Vorschläge gibt es erst nach dem
+                        Lösen und neuen Verknüpfen.</p>
+                <?php elseif (!$rmFirma['in_merkliste'] && $rm['eingerichtet']): ?>
+                    <p class="small muted">Die Firma steht nicht (mehr) in der Merkliste – in Rentalmanagement zusammengeführt? Dann lösen und neu verknüpfen
+                        (die Suche findet auch frühere KO-Nummern).</p>
+                <?php endif; ?>
+                <?php if ($pflegen): ?>
+                    <form method="post" action="/kunden/<?= $id ?>/rental/loesen" data-confirm="Verknüpfung mit „<?= View::e((string) $rmFirma['name']) ?>“ lösen? Zugeordnete Berichte bleiben zugeordnet.">
+                        <?= Csrf::field() ?><button class="btn btn-sm btn-ghost" type="submit">Lösen</button></form>
+                <?php endif; ?>
+            <?php elseif (!$rm['eingerichtet']): ?>
+                <p class="muted mb0">Rentalmanagement ist nicht eingerichtet (Systemeinstellungen).</p>
+            <?php elseif ($rm['darf']): ?>
+                <form method="post" action="/kunden/<?= $id ?>/rental/suche" class="kunden-formular" data-laeuft="sucht …" data-laeuft-seite>
+                    <?= Csrf::field() ?>
+                    <div class="field"><label for="rm-q">Firma in Rentalmanagement (Name oder KO-Nummer)</label>
+                        <input id="rm-q" name="q" required minlength="2" maxlength="64" value="<?= View::e((string) ($rmSuche['text'] ?? '')) ?>" placeholder="z. B. KO-1004"></div>
+                    <button class="btn btn-primary" type="submit">In der Merkliste suchen</button>
+                </form>
+                <?php if ($rmSuche !== null): ?>
+                    <?php if ($rmSuche['message'] !== ''): ?><p class="small muted mt"><?= View::e($rmSuche['message']) ?></p><?php endif; ?>
+                    <ul class="liste-schlicht mt" id="rental-treffer">
+                        <?php foreach ($rmSuche['treffer'] as $t): ?>
+                            <li>
+                                <strong><?= View::e((string) $t['name']) ?></strong> <span class="small muted"><?= View::e((string) $t['nummer']) ?></span>
+                                <?php if ($t['frueher'] !== []): ?><span class="small muted">früher <?= View::e(implode(', ', $t['frueher'])) ?></span><?php endif; ?>
+                                <?php if (!$t['kunde']): ?><span class="badge">kein Kunde</span><?php endif; ?>
+                                <?php if ($t['archiviert']): ?><span class="badge">archiviert</span><?php endif; ?>
+                                <?php if ($t['verknuepft'] === 'dieser'): ?>
+                                    <span class="badge ok">verknüpft</span>
+                                <?php elseif ($t['verknuepft'] !== null): ?>
+                                    <span class="badge">bei „<?= View::e((string) $t['verknuepft']) ?>“</span>
+                                <?php else: ?>
+                                    <form method="post" action="/kunden/<?= $id ?>/rental/verknuepfen" class="inline-form">
+                                        <?= Csrf::field() ?><input type="hidden" name="firma_id" value="<?= View::e((string) $t['id']) ?>">
+                                        <button class="btn btn-sm" type="submit">Verknüpfen</button></form>
+                                <?php endif; ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+            <?php else: ?>
+                <p class="muted mb0">Nicht verknüpft.<?= $pflegen ? ' Verknüpfen darf, wer zusätzlich „Kundendaten aus Rentalmanagement suchen und übernehmen“ hat.' : '' ?></p>
+            <?php endif; ?>
+            <p class="help mt mb0">Verknüpft mit einer Firma in Rentalmanagement erscheinen Übergabeberichte zu deren Projekten als Vorschlag (Reiter
+                „Protokolle“, Karte „Kundenbereich“ am Bericht) – zugeordnet wird nie automatisch. Der Kunde sieht im Kundenbereich nichts aus
+                Rentalmanagement.</p>
         </div>
     </section>
 
@@ -119,7 +200,7 @@ $kontaktDa = array_filter(array_keys(KundenService::KONTAKT), static fn (string 
                 <?php if ($prueflingeSehen ?? false): ?><p><a class="btn btn-sm" href="/geraetepruefung/prueflinge?besitzer=<?= $id ?>&amp;betrieb=alle">Prüflinge dieses Kunden</a></p><?php endif; ?>
             <?php else: ?>
                 <p>Weg sind danach: <strong><?= (int) $zahlen['zugaenge'] ?></strong> Zugänge, <strong><?= (int) $zahlen['freigaben'] ?></strong> Freigaben,
-                    <strong><?= (int) $zahlen['vorgaenge'] ?></strong> Eventworx-Vorgänge, die Prüfnachweise des Kunden und
+                    <?php if ((int) $zahlen['vorgaenge'] > 0): ?><strong><?= (int) $zahlen['vorgaenge'] ?></strong> frühere Eventworx-Vorgänge,<?php endif; ?> die Verknüpfung mit Rentalmanagement, die Prüfnachweise des Kunden und
                     <strong><?= (int) $zahlen['abrufe'] ?></strong> Abrufe. <strong><?= (int) $zahlen['berichte'] ?></strong> Übergabeberichte bleiben
                     (Aufbewahrung), nur ohne Zuordnung zum Kunden.</p>
                 <div class="field"><label for="l-name">Zur Bestätigung den Namen des Kunden eintragen</label>

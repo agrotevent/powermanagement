@@ -9,8 +9,8 @@ eigenen Zugang und sehen darin nur, was ihnen gehört:
   ([berichte.md](berichte.md)), als PDF so, wie sie bei der Übergabe
   gespeichert wurden,
 - ihre **Prüfnachweise** (DGUV Vorschrift 3) für gemietete Verteiler, Kabel
-  und Verlängerungen – von Hand hinterlegt oder aus einem
-  Eventworx-Auftrag übernommen.
+  und Verlängerungen – von Hand hinterlegt oder aus der eigenen
+  Geräteprüfung.
 
 Der Kundenbereich ist **nur zum Lesen**. Kunden planen nichts, schalten
 nichts und sehen keine Karte, keine Statistik und keine anderen Kunden.
@@ -189,6 +189,11 @@ gibt das Personal selbst weiter – am Telefon, per eigener Mail, ausgedruckt.
    Notiz. Ende und Datenzeitraum sind **Pflicht** – ein Gelände hat viele
    Veranstalter. Freigeben darf nur, wer selbst alle Standorte sieht.
 4. **Protokolle zuordnen** und **Prüfnachweise hinterlegen** – siehe unten.
+   Optional unter *Stammdaten* die **Firma in Rentalmanagement** verknüpfen
+   (Karte „Rentalmanagement“, Rechte „Kunden pflegen“ und „Kundendaten aus
+   Rentalmanagement …“): suchen nach Name oder KO-Nummer, verknüpfen – bei
+   anderem Namen erst nach einer Rückfrage; eine Firma gehört höchstens
+   einem Kunden ([rentalmanagement.md](rentalmanagement.md#kunde-mit-einer-firma-verknüpfen)).
 5. Unter *Übersicht* prüfen, was der Kunde jetzt sieht: **„Der Kunde sieht
    derzeit …“** rechnet mit denselben Regeln wie der Kundenbereich selbst.
 
@@ -232,10 +237,11 @@ Kunde ihn sieht und wann er ihn zuletzt geladen hat. Mit „Kunden pflegen“:
   Kundenname, fragt die Seite einmal nach („Im Bericht steht …, zugeordnet
   werden soll … – derselbe Kunde?“). Rechtsformen, „e. V.“ und Satzzeichen
   zählen dabei nicht.
-- **Vorschläge** kommen nur aus Eventworx: ist der Eventworx-Vorgang des
-  Berichts mit dem Kunden verknüpft oder nennt Eventworx denselben Kunden,
-  schlägt die Karte (und der Reiter *Protokolle* am Kunden) ihn vor.
-  Zugeordnet wird **nie automatisch**.
+- **Vorschläge** kommen nur aus Rentalmanagement: nennt Rentalmanagement
+  beim Projekt des Berichts die Firma, die mit dem Kunden verknüpft ist,
+  schlägt die Karte (und der Reiter *Protokolle* am Kunden) ihn vor. Ältere
+  Berichte mit einem Eventworx-Vorgang bekommen den Vorschlag weiter über
+  die früher verknüpften Vorgänge. Zugeordnet wird **nie automatisch**.
 - Die Zuordnung gilt für **alle Fassungen** einer Nummer; eine Korrektur
   übernimmt sie. Sie liegt außerhalb des eingefrorenen Inhalts – Inhalt,
   Siegel und PDF ändern sich nicht.
@@ -272,8 +278,7 @@ Person ihn **freigibt** – und nur mit unversehrter Datei.
   ausgewertet: Gerät/Bezeichnung (Pflicht), Inventar- und Seriennummer,
   **geprüft am** (Pflicht, nicht in der Zukunft), **nächste Prüfung**,
   Norm, **Ergebnis** (nur, wenn es im Protokoll steht), Location (nur eine
-  aus den Freigaben dieses Kunden), Eventworx-Vorgang des Kunden,
-  Mietzeit (ohne eigene die des Vorgangs), Inventarstück (füllt leere
+  aus den Freigaben dieses Kunden), Mietzeit, Inventarstück (füllt leere
   Nummern; nie ein Tanksensor, siehe [Tanks](#tanks)) und ein Hinweis für
   den Kunden.
 - Eine **Sammel-PDF** für mehrere Geräte nur, wenn sie **ausschließlich
@@ -301,41 +306,19 @@ Geräte an wechselnden Einsatzorten nutzt, muss dort einen Nachweis der
 letzten Prüfung vorhalten (BetrSichV § 14 Abs. 7) – der Kundenbereich
 sagt das, ist aber **keine Rechtsberatung**.
 
-### Aus Eventworx
+### Früher aus Eventworx
 
-Liegen die Prüfprotokolle in Eventworx **am Auftrag oder Lieferschein**,
-lassen sie sich übernehmen statt erneut hochzuladen
-([eventworx.md](eventworx.md#prüfnachweise-aus-dateien-am-vorgang)):
+Bis November 2026 ließen sich Prüfprotokolle aus Dateien an einem
+Eventworx-Auftrag übernehmen. Eventworx gibt es nicht mehr, und
+Rentalmanagement hat über seine Schnittstelle keine Dateien zu Projekten –
+neue Nachweise kommen deshalb nur von Hand oder aus der Geräteprüfung.
+Was übernommen ist, bleibt: mit seiner Herkunft („aus Eventworx-Auftrag
+AU-…“), für den Kunden sichtbar, solange es freigegeben ist. Die früher
+verknüpften Vorgänge stehen im Reiter *Vorgänge* (nur, solange es welche
+gibt) – zum Ansehen und Lösen; Lösen lässt die Nachweise stehen.
 
-1. Reiter *Vorgänge*: einen Auftrag oder Lieferschein suchen und mit dem
-   Kunden **verknüpfen** (Recht „Kunden pflegen“ und „Kundendaten aus
-   Eventworx …“). Beim ersten Vorgang nennt die Seite den Kunden, den
-   Eventworx dazu kennt, und fragt einmal nach; danach gehören alle weiteren
-   Vorgänge dieses Eventworx-Kunden hierher – und keine anderen. Ein
-   Vorgang und ein Eventworx-Kunde gehören höchstens einem Kunden.
-2. *PDF-Dateien ansehen*: die PDFs, die Benutzer in Eventworx an diesem
-   Vorgang hochgeladen haben. Erzeugte Belege (Auftrag, Rechnung,
-   Lieferschein) erscheinen nicht.
-3. Dateien wählen, die **Angaben aus dem Protokoll** eintragen,
-   *Gewählte übernehmen* – höchstens fünf je Durchgang. Eine Datei aus
-   Eventworx gibt es hier nur einmal, auch nie für zwei Kunden.
-
-Solange Eventworx antwortet, zeigt die Seite, dass gewartet wird; ein
-zweiter Klick zählt nicht. Andere Reiter desselben Browsers lassen sich
-währenddessen bedienen – die Anfrage hält die Sitzung nicht. Beginnt in
-einem davon der Kundenmodus, kommt die Antwort nicht mehr an: Der Reiter
-führt zur Kundenseite.
-
-![Dateien am Eventworx-Auftrag AU-1042 der Demo: eine schon übernommen, eine zur Auswahl, darunter die Angaben aus dem Prüfprotokoll](bilder/kunden-nachweise-eventworx.png)
-
-Prüfberichte aus *Werkstatt → Prüfungen* (am einzelnen Gerät) sind über
-die Schnittstelle von Eventworx noch nicht nachgewiesen – sie bitte von Hand
-hinterlegen. Ob es dafür einen Weg gibt, zeigt die Lese-Probe
-`bin/power eventworx:sonde` ([eventworx.md](eventworx.md#lese-probe)).
-
-**Der Kundenbereich selbst fragt Eventworx nie.** Was der Kunde lädt, liegt
-schon in der Datenbank; ein später in Eventworx gelöschtes Dokument bleibt
-hier mit seiner Herkunft, bis das Personal es löscht.
+**Der Kundenbereich selbst fragt Rentalmanagement nie.** Was der Kunde
+lädt, liegt schon in der Datenbank.
 
 ### Aus der Geräteprüfung
 
@@ -347,7 +330,7 @@ ihm (Quelle „aus Geräteprüfung, Prüfbericht GP-…“). Ein nicht bestanden
 wird nie Nachweis. Ein Gerät aus dem eigenen Bestand gibt man an der
 Prüfung von Hand an einen Kunden. Bezeichnung, Nummern, Norm, Ergebnis und
 Daten stehen im unterschriebenen Bericht fest und lassen sich hier nicht
-ändern – nur Location, Vorgang, Mietzeit und Hinweis. Wird der Bericht
+ändern – nur Location, Mietzeit und Hinweis. Wird der Bericht
 korrigiert, zieht ein noch nicht freigegebener Nachweis zurück; einer, der
 schon freigegeben ist, bleibt, bis jemand ihn zurückzieht.
 
@@ -427,15 +410,10 @@ Datenbank von vorher zurück, und was jemand eben gespeichert hat, wäre weg.
   ([anmeldung-sso.md](anmeldung-sso.md#während-eines-updates)).
 - **Die Kundenverwaltung** meldet „Gerade läuft ein Update …“ und führt
   zurück auf die Seite, von der das Formular kam – nach den Treffern der
-  Eventworx-Suche, den Dateien am Vorgang oder einer Rückfrage (die es
-  nicht als eigene Seite gibt) auf den Kunden. Was schon vor der Sperre
-  lief, darf vor der Sicherung zu Ende schreiben (das Update wartet bis zu
-  150 s): Vorgänge **verknüpfen** wartet kürzer auf Eventworx (unter 30 s)
-  und schreibt also rechtzeitig. **Prüfnachweise aus Eventworx übernehmen**
-  wartet oft länger (je Datei bis 30 s) und fragt vor jedem Schreiben noch
-  einmal: Hat das Update inzwischen begonnen, übernimmt es nichts mehr und
-  zeigt die Liste mit Auswahl und Angaben wieder – nach dem Update genügt
-  *Gewählte übernehmen*. Was davor übernommen war, bleibt. Beim **Hochladen**
+  Firmensuche in Rentalmanagement oder einer Rückfrage (die es nicht als
+  eigene Seite gibt) auf den Kunden. Verknüpfen und Lösen schreiben ohne
+  Netz; was schon vor der Sperre lief, darf vor der Sicherung zu Ende
+  schreiben (das Update wartet bis zu 150 s). Beim **Hochladen**
   kommt die Datei bei nginx an, bevor die Anwendung sie sieht; geprüft wird
   danach, gespeichert gleich darauf.
 - **Automatische Updates** verschiebt der Kundenbereich nicht: Kunden lesen
@@ -465,16 +443,15 @@ Datenbank von vorher zurück, und was jemand eben gespeichert hat, wäre weg.
 
 ## Datenschutz
 
-Der Betreiber ist Verantwortlicher; Eventworx und das Hosting sind
-Auftragsverarbeiter (der AV-Vertrag mit Eventworx muss den Abruf über die
-Schnittstelle abdecken). Was folgt, ist eine Arbeitshilfe, **keine
+Der Betreiber ist Verantwortlicher; das Hosting ist Auftragsverarbeiter.
+Rentalmanagement betreibt er selbst (eigener Server). Was folgt, ist eine Arbeitshilfe, **keine
 Rechtsberatung**.
 
 | Thema | Umsetzung |
 |---|---|
 | Rechtsgrundlage | Vertrag und Nachweispflichten (Art. 6 Abs. 1 lit. b und c DSGVO; BetrSichV, DGUV V3). Prüfernamen in den PDFs sind Pflichtangaben. |
-| Datenschutz durch Technik (Art. 25) | Standard „nichts sichtbar“; Locations nur ausdrücklich, mit Ende und Datenzeitraum; Dokumente nur nach Zuordnung bzw. Freigabe durch eine Person; Kunden geben nie fremde Kennungen ein; Eventworx nie vom Kunden ausgelöst. |
-| Datenminimierung (Art. 5 c) | Anschrift und Kontakt am Kunden nur freiwillig und nur für die Geräteprüfung (Auftraggeber im Prüfbericht, Datei für das Prüfgerät) – nie im Kundenbereich, nie im Audit, nicht aus Eventworx übernommen; aus Eventworx nur Kennungen, Nummer, Titel, Mietzeit, Kunden-Kennung und -Name zur Kontrolle und die gewählten Dateien – keine Preise, Positionen, Kontakte. |
+| Datenschutz durch Technik (Art. 25) | Standard „nichts sichtbar“; Locations nur ausdrücklich, mit Ende und Datenzeitraum; Dokumente nur nach Zuordnung bzw. Freigabe durch eine Person; Kunden geben nie fremde Kennungen ein; Rentalmanagement nie vom Kunden ausgelöst. |
+| Datenminimierung (Art. 5 c) | Anschrift und Kontakt am Kunden nur freiwillig und nur für die Geräteprüfung (Auftraggeber im Prüfbericht, Datei für das Prüfgerät) – nie im Kundenbereich, nie im Audit, nicht aus Rentalmanagement übernommen; aus Rentalmanagement am Kunden nur Adresse, Kennung und Name der verknüpften Firma zur Kontrolle – keine Preise, Positionen, Kontakte; früher aus Eventworx Übernommenes bleibt, wie es ist. |
 | Sicherheit (Art. 32) | Tor im Router, gleiche 404 für Fremdes, `no-store`, Anmelde-Bremse, Einrichtungslink nur als HMAC, Geheimnisse nie in Log, Audit oder Antwort, Prüfskripte gegen das Durchprobieren von Kennungen. |
 | Transparenz (Art. 13) | Datenschutzhinweis auf Einrichtungsseite, Konto und im Fuß. |
 | Cookies (§ 25 TDDDG) | nur Sitzung und CSRF-Schutz. |
@@ -514,7 +491,7 @@ einen fremden Nachweis bekommen:
 | Rechtsgrundlage | Art. 6 Abs. 1 lit. b und c DSGVO |
 | Betroffene | Ansprechpartner der Kunden (Zugänge; freiwillig hinterlegte Kontaktpersonen), Prüfer (in den Dokumenten) |
 | Daten | Benutzername, Name, E-Mail, letzte Anmeldung, Abrufe mit Zeit; Inhalte der Dokumente; freiwillig Anschrift, Telefon, Fax, E-Mail und Ansprechpartner (Name, Abteilung, Telefon, E-Mail) des Kunden – für Prüfberichte und die Datei des Prüfgeräts |
-| Empfänger | der jeweilige Kunde; Auftragsverarbeiter Hosting und Eventworx; die Datei für das Prüfgerät bleibt beim Betreiber (Export von Hand) |
+| Empfänger | der jeweilige Kunde; Auftragsverarbeiter Hosting; die Datei für das Prüfgerät bleibt beim Betreiber (Export von Hand) |
 | Löschfristen | siehe Tabelle oben |
 | Technische Maßnahmen | siehe „Sicherheit“ oben und [rechte.md](rechte.md) |
 
@@ -528,7 +505,8 @@ einen fremden Nachweis bekommen:
   nur, wenn „Kunden über Authentik“ ausdrücklich eingeschaltet ist (siehe
   unten, Vorgabe aus).
 - Keine ZIP aller Nachweise und keine Übernahme von Prüfdaten aus einer
-  Prüfsoftware oder aus *Werkstatt → Prüfungen* in Eventworx.
+  fremden Prüfsoftware oder aus Rentalmanagement (dessen Schnittstelle hat
+  keine Prüfungen) – Prüfdaten kommen nur aus der eigenen Geräteprüfung.
 - Das Personal sieht den Kundenbereich nicht „als Kunde“; „Der Kunde sieht
   derzeit …“ rechnet aber mit denselben Regeln.
 
@@ -584,7 +562,6 @@ bin/power kunden:liste                       Kunden: ID, Name, aktiv, Zugänge, 
 bin/power kunden:zugang <kunde-id> <benutzer> [--kennwort] [--name=…] [--email=…]
 bin/power kunden:aufbewahrung [--ausfuehren] Prüfnachweise über der Aufbewahrungsfrist
 bin/power kunden:nachweise-pruefen           Dateien der Prüfnachweise nachrechnen; Nachweise und Vorgänge ohne Kunden melden
-bin/power eventworx:sonde [--job=OID] …      Lese-Probe (eventworx.md)
 bin/power wartung                            macht abgelaufene Einrichtungslinks unbrauchbar, meldet fällige Nachweise
 ```
 
@@ -595,20 +572,19 @@ bin/power wartung                            macht abgelaufene Einrichtungslinks
 
 | Zugang | Kennwort | zeigt |
 |---|---|---|
-| `muster-events` | `Kundenbereich2026!` | **Muster Events GmbH & Co. KG**: das Festivalgelände während des Sommerfestivals (Messdaten nur der Festivalwoche), das abgeschlossene Protokoll UB-…-0001, drei freigegebene Prüfnachweise (einer läuft in 20 Tagen ab, einer stammt aus dem Eventworx-Auftrag AU-1042). Ebenfalls beim Kunden, aber für ihn noch unsichtbar: UB-…-0002 (wartet auf die Unterschrift des Kunden), ein Nachweis im Entwurf und einer aus der Geräteprüfung (Entwurf); dazu vier Prüflinge der Geräteprüfung und eine Anschrift für den Prüfbericht. |
+| `muster-events` | `Kundenbereich2026!` | **Muster Events GmbH & Co. KG**: das Festivalgelände während des Sommerfestivals (Messdaten nur der Festivalwoche), das abgeschlossene Protokoll UB-…-0001, drei freigegebene Prüfnachweise (einer läuft in 20 Tagen ab, einer ist ein Sammelnachweis für drei Geräte); verknüpft mit der Firma `KO-1004` in Rentalmanagement (Demo). Ebenfalls beim Kunden, aber für ihn noch unsichtbar: UB-…-0002 (wartet auf die Unterschrift des Kunden), ein Nachweis im Entwurf und einer aus der Geräteprüfung (Entwurf); dazu vier Prüflinge der Geräteprüfung und eine Anschrift für den Prüfbericht. |
 | `stadtmarketing` | `Stadtmarketing2026!` | **Stadtmarketing Musterstadt e. V.**: dasselbe Gelände erst für den Herbstmarkt in einem Monat – bis dahin nur unter „Demnächst“, und nichts von Muster Events. |
 
-Am Auftrag AU-1042 liegt in der Demo ein zweites Prüfprotokoll, das noch
-nicht übernommen ist – zum Ausprobieren. Eventworx wird im Demo-Modus nie
-gefragt.
+Rentalmanagement wird im Demo-Modus nie gefragt; Projekte und Firmen
+kommen aus Beispieldaten ([rentalmanagement.md](rentalmanagement.md#demo-modus)).
 
 ## Prüfen
 
 | Skript | prüft |
 |---|---|
 | `tests/kundenbereich.php` | Kundenzugänge ohne Rechte, Tor über alle Routen (auch die Tank-Routen, dazu mit echten Tank-IDs), keine Tanks (nicht unter den festen Anschlüssen, nicht über `Zugriff`, nicht auf den Seiten, `tank:liste` abgelehnt), Freigaben nur am Kunden, mehrere Veranstalter je Gelände, Locations und Pläne, Protokolle nur über die Zuordnung, gleiche 404 für Fremdes, PDF-Kopfzeilen und Abrufe (auch der Leseansicht), Einrichtungslink, Zugänge nur von dem, der alles sieht, Kundenmodus neben dem Kundenbereich (Kundenzugänge nie im Kundenmodus), Kontowechsel im selben Browser, Kunde beendet, Benutzer- und Kundenverwaltung |
-| `tests/pruefnachweise.php` | Upload nur PDF, Dubletten, Angaben (kein Tanksensor), Sichtbarkeit, Gültigkeit in der Mietzeit, Aufbewahrung, Integrität (auch Heilen und Datensätze ohne Kunden), Übernahme aus Eventworx (auch mit gleichzeitigem Löschen und einem Update, das währenddessen beginnt) |
-| `tests/update.php` | Kundenbereich während eines Updates: lesen und laden geht, Abrufe auch im Protokoll des Servers, Kennwort und Einrichtungslink abgewiesen (Meldung im Kundenbereich, zurück zum Konto bzw. Link, 503 für JSON), Tor vor der Sperre, nie Abzeichen oder Seiten des Updates; Kundenverwaltung zurück auf die nächste Seite; Verknüpfen und Übernehmen mit dem echten `wartung_an` |
-| `tests/eventworx.php` | Dateien am Vorgang, Verknüpfen, Lese-Probe |
-| `tests/sitzung.php` | Suche, Verknüpfen und Dateiliste halten die Sitzung nicht; Kundenmodus während des Wartens; Formulare mit `data-laeuft-seite` |
+| `tests/pruefnachweise.php` | Upload nur PDF, Dubletten, Angaben (kein Tanksensor), Sichtbarkeit, Gültigkeit in der Mietzeit, Aufbewahrung, Integrität (auch Heilen und Datensätze ohne Kunden), frühere Nachweise und Vorgänge aus Eventworx (sichtbar, lösbar, nichts Neues) |
+| `tests/update.php` | Kundenbereich während eines Updates: lesen und laden geht, Abrufe auch im Protokoll des Servers, Kennwort und Einrichtungslink abgewiesen (Meldung im Kundenbereich, zurück zum Konto bzw. Link, 503 für JSON), Tor vor der Sperre, nie Abzeichen oder Seiten des Updates; Kundenverwaltung zurück auf die nächste Seite; Abgleich der Merkliste mit dem echten `wartung_an` |
+| `tests/rentalmanagement.php` | Firma verknüpfen (Rückfrage, je nur einmal, Recht), Vorschläge, Lösen, Kundenkarte über HTTP |
+| `tests/sitzung.php` | Die Firmensuche hält die Sitzung nicht; Kundenmodus während des Wartens; Formular mit `data-laeuft-seite` |
 | `tests/web.php`, `tests/sicherheit.php`, `tests/berichte.php`, `tests/zeitfenster.php`, `tests/schnittstelle.php` | Seiten der Kundenverwaltung, Rechte, Zuordnung am Bericht, Freigaben am Kunden, keine Tokens für Kundenzugänge |

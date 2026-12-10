@@ -2,7 +2,8 @@
 /**
  * Reiter Protokolle: die Übergabeberichte, die dem Kunden zugeordnet sind –
  * und ob er sie im Kundenbereich sieht (erst abgeschlossen, nur mit
- * gespeichertem PDF). Vorschläge kommen nur aus Eventworx (verknüpfter
+ * gespeichertem PDF). Vorschläge kommen nur aus der verknüpften Firma in
+ * Rentalmanagement (oder, bei älteren Berichten, aus Eventworx: verknüpfter
  * Vorgang oder derselbe Eventworx-Kunde), nie über den Standort; zugeordnet
  * wird nie automatisch. Zuordnen und herausnehmen mit „kunden.manage“, und
  * nur Berichte, die du selbst siehst.
@@ -70,10 +71,11 @@ $rueckfrage = $rueckfrage ?? null;
 
 <?php if ($pflegen): ?>
     <div class="card">
-        <div class="card-head"><h2>Vorschläge</h2><span class="hint">aus Eventworx – nie automatisch</span></div>
+        <div class="card-head"><h2>Vorschläge</h2><span class="hint">aus Rentalmanagement – nie automatisch</span></div>
         <?php if ($protokolle['vorschlaege'] === []): ?>
-            <div class="card-body"><p class="muted mb0">Kein Vorschlag. Vorschläge gibt es für Berichte, deren Eventworx-Vorgang mit diesem Kunden verknüpft
-                ist oder bei denen Eventworx denselben Kunden nennt. Jeden anderen Bericht ordnest du an ihm selbst zu.</p></div>
+            <div class="card-body"><p class="muted mb0">Kein Vorschlag. Vorschläge gibt es für Berichte zu Projekten der Firma, mit der dieser Kunde in
+                Rentalmanagement verknüpft ist (Reiter „Stammdaten“), und für ältere Berichte, deren Eventworx-Vorgang mit ihm verknüpft war.
+                Jeden anderen Bericht ordnest du an ihm selbst zu.</p></div>
         <?php else: ?>
             <div class="table-wrap">
                 <table class="tabelle-karten">

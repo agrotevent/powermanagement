@@ -3,7 +3,7 @@
  * Karte „Kundenbereich“ am Bericht (KundenService::berichtKarte, nur mit
  * „kunden.view“): wem der Bericht im Kundenbereich gehört, ob der Kunde ihn
  * jetzt sieht und wann er ihn zuletzt angesehen oder als PDF geladen hat. Mit „kunden.manage“:
- * zuordnen (ein Vorschlag aus Eventworx, nie automatisch), herausnehmen und
+ * zuordnen (ein Vorschlag aus Rentalmanagement oder einem alten Eventworx-Verweis, nie automatisch), herausnehmen und
  * die Rückfrage, wenn der Kunde im Bericht anders heißt.
  *
  * Die Zuordnung liegt außerhalb des eingefrorenen Inhalts – sie ändert
