@@ -1203,6 +1203,13 @@ try {
     pruefe(str_contains(implode(' ', $i['befunde']), 'anderem Schlüssel') && !str_contains(implode(' ', $i['befunde']), 'Siegel ungültig'), 'anderer Schlüssel: nicht prüfbar statt verfälscht');
     Database::execute("UPDATE bericht_unterschriften SET schluessel_id = ? WHERE bericht_id = ? AND rolle = 'kunde'", [$schluesselVorher, $u1]);
     gleich(BerichtService::integritaet($u1)['ok'], true, 'wiederhergestellt: Integrität ok');
+    // Die Spalte art ist nicht maßgeblich – der Inhalt (inhalt.art, vom Hash gedeckt) ist es.
+    Database::execute("UPDATE berichte SET art = 'inbetriebnahme' WHERE id = ?", [$u1]);
+    $i = BerichtService::integritaet($u1);
+    pruefe(!$i['ok'] && str_contains(implode(' ', $i['befunde']), 'Art des Protokolls passt nicht zum Inhalt')
+        && BerichtService::art(BerichtService::find($u1)) === 'uebergabe', 'Übergabebericht per SQL zur Inbetriebnahme gemacht → Befund, angezeigt bleibt er Übergabebericht');
+    Database::execute("UPDATE berichte SET art = 'uebergabe' WHERE id = ?", [$u1]);
+    gleich(BerichtService::integritaet($u1)['ok'], true, 'Art zurück: Integrität ok');
     $rohPdf = (string) Database::scalar('SELECT daten FROM bericht_pdf WHERE bericht_id = ?', [$u1]);
     $anderesPdf = (string) base64_decode($rohPdf, true);
     $anderesPdf[300] = $anderesPdf[300] === 'x' ? 'y' : 'x';
@@ -1289,6 +1296,7 @@ try {
         && $kb['inhalt']['abschluss']['warnungen_bestaetigt'] === [], 'Korrektur: Inhalt ohne feste Kopien, Warnungen neu zu bestätigen');
     gleich((int) Database::scalar('SELECT COUNT(*) FROM bericht_objekte WHERE bericht_id = ?', [$k1]), (int) Database::scalar('SELECT COUNT(*) FROM bericht_objekte WHERE bericht_id = ?', [$u1]),
         'Korrektur: dieselben Anlagen');
+    gleich([Database::scalar('SELECT art FROM berichte WHERE id = ?', [$k1]), BerichtService::art($kb)], ['uebergabe', 'uebergabe'], 'Korrektur eines Übergabeberichts bleibt Übergabebericht');
     gleich(BerichtService::find($u1)['status'], 'abgeschlossen', 'Vorgänger bleibt abgeschlossen, solange die Korrektur offen ist');
     gleich(BerichtService::korrektur($u1, 'noch eine')['status'], 409, 'zweite offene Korrektur → abgelehnt');
     $korr = $kb['inhalt'];
@@ -1585,7 +1593,7 @@ try {
         'SELECT id FROM berichte WHERE erstellt_von IN (' . implode(',', array_map('intval', $benutzer)) . ')'
     ), 'id'));
     foreach ($ids as $bid) {
-        foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
+        foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_aggregate', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
             Database::execute("DELETE FROM {$tabelle} WHERE bericht_id = ?", [$bid]);
         }
         Database::delete('berichte', $bid);

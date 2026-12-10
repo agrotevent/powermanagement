@@ -61,7 +61,7 @@ final class DemoSeed
             foreach (['kunden_abrufe', 'pruefnachweise', 'pruefnachweis_dateien', 'kunden_vorgaenge',
                 'gp_bericht_pdf', 'gp_berichte', 'gp_bericht_nummern', 'gp_unterschriften', 'gp_pruefungen', 'gp_importe', 'gp_exporte',
                 'gp_vorlagen', 'gp_kunden_zuordnung', 'gp_prueflinge', 'gp_pruefablaeufe',
-                'bericht_ereignisse', 'bericht_pdf', 'bericht_unterschriften', 'bericht_objekte', 'berichte', 'bericht_nummern', 'kundenmodus_geraete', 'pruefgeraete',
+                'bericht_ereignisse', 'bericht_pdf', 'bericht_unterschriften', 'bericht_objekte', 'bericht_aggregate', 'berichte', 'bericht_nummern', 'kundenmodus_geraete', 'pruefgeraete',
                 'tank_ereignisse', 'tank_kennlinien',
                 'aufbau_posten', 'aufbauten', 'einsaetze', 'inventar_messgeraete', 'inventar', 'bereich_mitglieder', 'bereiche', 'leitungen', 'messpunkte', 'anschluesse', 'schutzorgane', 'objekte', 'datenquellen', 'freigaben', 'floors', 'sites', 'schaltvorgaenge', 'mqtt_zugaenge'] as $tabelle) {
                 Database::execute('DELETE FROM ' . $tabelle);

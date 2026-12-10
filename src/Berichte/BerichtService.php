@@ -48,6 +48,13 @@ final class BerichtService
 
     public const EINGEFROREN = 'Der Bericht ist unterschrieben – Änderungen nur als Korrektur.';
 
+    /**
+     * Arten von Protokollen in `berichte` (Spalte art). Die Spalte dient
+     * Listen, Filtern und den Weichen eines Entwurfs; bei einem eingefrorenen
+     * Protokoll zählt `inhalt.art` (vom inhalt_hash gedeckt, fehlt = Übergabe).
+     */
+    public const ARTEN = ['uebergabe' => 'Übergabebericht', 'inbetriebnahme' => 'Inbetriebnahmeprotokoll'];
+
     /** Sitzung: welche Projekte aus Rentalmanagement zu welchem Bericht geladen wurden (ohne Kundendaten). */
     public const RM_SITZUNG = 'rm_geladen';
     private const RM_HOECHSTENS = 5;
@@ -95,14 +102,38 @@ final class BerichtService
     }
 
     /**
+     * Die Art eines Protokolls: eingefroren (inhalt_hash) nach dem Inhalt,
+     * den der Hash deckt – sonst nach der Spalte; fehlt sie in der Zeile,
+     * wird nachgelesen. Nur „inbetriebnahme“ ergibt ein
+     * Inbetriebnahmeprotokoll, alles andere ist ein Übergabebericht.
+     */
+    public static function art(array $b): string
+    {
+        if ((string) ($b['inhalt_hash'] ?? '') !== '' && is_array($b['inhalt'] ?? null)) {
+            $art = (string) ($b['inhalt']['art'] ?? '');
+        } elseif (array_key_exists('art', $b)) {
+            $art = (string) $b['art'];
+        } else {
+            $art = isset($b['id']) ? (string) (Database::scalar('SELECT art FROM berichte WHERE id = ?', [(int) $b['id']]) ?: '') : '';
+        }
+        return $art === 'inbetriebnahme' ? 'inbetriebnahme' : 'uebergabe';
+    }
+
+    /** Ist das ein Inbetriebnahmeprotokoll? */
+    public static function istInbetriebnahme(array $b): bool
+    {
+        return self::art($b) === 'inbetriebnahme';
+    }
+
+    /**
      * Die sichtbaren Berichte, neueste Prüfung zuerst – ohne Inhalt.
      *
-     * @param array{status?:string,site_id?:int|string,aufbau_id?:int|string,jahr?:int|string,suche?:string} $filter
+     * @param array{status?:string,art?:string,site_id?:int|string,aufbau_id?:int|string,jahr?:int|string,suche?:string} $filter
      * @return list<array<string,mixed>>
      */
     public static function liste(array $filter = []): array
     {
-        $sql = 'SELECT b.id, b.nummer, b.jahr, b.laufnr, b.fassung, b.vorgaenger_id, b.status, b.version, b.site_id, b.aufbau_id, b.standort_entfernt,
+        $sql = 'SELECT b.id, b.art, b.nummer, b.jahr, b.laufnr, b.fassung, b.vorgaenger_id, b.status, b.version, b.site_id, b.aufbau_id, b.standort_entfernt,
                        b.standort_name, b.titel, b.veranstaltung, b.kunde_name, b.pruefdatum, b.ewx_nummer, b.rm_nummer, b.erstellt_von,
                        b.eingefroren_am, b.abgeschlossen_am, b.created_at, b.updated_at, s.name AS site_name
                 FROM berichte b LEFT JOIN sites s ON s.id = b.site_id WHERE 1 = 1';
@@ -110,6 +141,10 @@ final class BerichtService
         if (isset(self::STATUS[(string) ($filter['status'] ?? '')])) {
             $sql .= ' AND b.status = ?';
             $werte[] = (string) $filter['status'];
+        }
+        if (isset(self::ARTEN[(string) ($filter['art'] ?? '')])) {
+            $sql .= ' AND b.art = ?';
+            $werte[] = (string) $filter['art'];
         }
         if ((int) ($filter['site_id'] ?? 0) > 0) {
             $sql .= ' AND b.site_id = ?';
@@ -1354,7 +1389,8 @@ final class BerichtService
             $neu = self::transaktion(static function () use ($b, $id, $fassung, $grund, $inhalt): int {
                 $jetzt = gmdate('c');
                 // Gleiche Verweise – auch die Zuordnung zum Kunden (Kundenbereich): sie gilt für die ganze Nummer.
-                $spalten = ['jahr', 'laufnr', 'site_id', 'aufbau_id', 'standort_name', 'titel', 'veranstaltung', 'kunde_name', 'pruefdatum',
+                // Die Art kommt mit: ohne sie machte die Vorgabe der Spalte aus einer Korrektur einen Übergabebericht.
+                $spalten = ['art', 'jahr', 'laufnr', 'site_id', 'aufbau_id', 'standort_name', 'titel', 'veranstaltung', 'kunde_name', 'pruefdatum',
                     'ewx_host', 'ewx_id', 'ewx_art', 'ewx_nummer', 'ewx_am', 'ewx_kunde_ref', 'rm_host', 'rm_projekt_id', 'rm_nummer', 'rm_am', 'rm_firma_id',
                     'kunde_id'];
                 $neu = Database::insert('berichte', array_intersect_key($b, array_flip($spalten)) + [
@@ -1372,6 +1408,9 @@ final class BerichtService
                 ]);
                 foreach (Database::select('SELECT objekt_id, inventar_id FROM bericht_objekte WHERE bericht_id = ?', [$id]) as $o) {
                     Database::insert('bericht_objekte', ['bericht_id' => $neu, 'objekt_id' => $o['objekt_id'], 'inventar_id' => $o['inventar_id']]);
+                }
+                foreach (Database::select('SELECT z, objekt_id, inventar_id FROM bericht_aggregate WHERE bericht_id = ? ORDER BY id', [$id]) as $a) {
+                    Database::insert('bericht_aggregate', ['bericht_id' => $neu, 'z' => $a['z'], 'objekt_id' => $a['objekt_id'], 'inventar_id' => $a['inventar_id']]);
                 }
                 self::ereignis($neu, 'angelegt', ['korrektur_von' => (string) $b['nummer'], 'fassung' => (string) $fassung]);
                 self::ereignis($id, 'korrektur_angelegt', ['fassung' => (string) $fassung]);
@@ -1470,6 +1509,12 @@ final class BerichtService
         }
         if ($inhaltHash === '' || !hash_equals($inhaltHash, $hash)) {
             $befunde[] = 'Inhalt verändert – die Prüfsumme des eingefrorenen Inhalts stimmt nicht.';
+        }
+        // Maßgeblich ist die Art im Inhalt (vom Hash gedeckt); die Spalte dient Listen und Filtern.
+        $inhaltArt = (string) ($inhalt['art'] ?? '') === 'inbetriebnahme' ? 'inbetriebnahme' : 'uebergabe';
+        if ((string) ($b['art'] ?? 'uebergabe') !== $inhaltArt) {
+            $befunde[] = 'Art des Protokolls passt nicht zum Inhalt (Spalte „' . preg_replace('/[^a-z]/', '', (string) ($b['art'] ?? '')) . '“, im Inhalt „'
+                . $inhaltArt . '“) – Spalte nachträglich geändert?';
         }
         if ((int) $b['fassung'] > 1) {
             if (!is_array($inhalt['vorgaenger'] ?? null)) {
@@ -1808,7 +1853,7 @@ final class BerichtService
      */
     public static function fuerKunde(int $kundeId, ?int $siteId = null): array
     {
-        $sql = "SELECT b.id, b.nummer, b.jahr, b.laufnr, b.fassung, b.vorgaenger_id, b.ersetzt_durch_id, b.status, b.site_id, b.standort_name,
+        $sql = "SELECT b.id, b.art, b.nummer, b.jahr, b.laufnr, b.fassung, b.vorgaenger_id, b.ersetzt_durch_id, b.status, b.site_id, b.standort_name,
                        b.titel, b.veranstaltung, b.pruefdatum, b.abgeschlossen_am, b.kunde_id, p.sha256 AS pdf_sha256
                 FROM berichte b LEFT JOIN bericht_pdf p ON p.bericht_id = b.id
                 WHERE b.kunde_id = ? AND b.status IN ('abgeschlossen', 'ersetzt')";
@@ -1903,11 +1948,13 @@ final class BerichtService
     public static function objektEntfernt(int $objektId): void
     {
         Database::execute('UPDATE bericht_objekte SET objekt_id = NULL WHERE objekt_id = ?', [$objektId]);
+        Database::execute('UPDATE bericht_aggregate SET objekt_id = NULL WHERE objekt_id = ?', [$objektId]);
     }
 
     public static function inventarEntfernt(int $inventarId): void
     {
         Database::execute('UPDATE bericht_objekte SET inventar_id = NULL WHERE inventar_id = ?', [$inventarId]);
+        Database::execute('UPDATE bericht_aggregate SET inventar_id = NULL WHERE inventar_id = ?', [$inventarId]);
     }
 
     // ------------------------------------------------------------ Aufbewahrung
@@ -2180,7 +2227,7 @@ final class BerichtService
 
     private static function alleZeilenLoeschen(int $id): void
     {
-        foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
+        foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_aggregate', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
             Database::execute("DELETE FROM {$tabelle} WHERE bericht_id = ?", [$id]);
         }
         // Die Abrufe im Kundenbereich gehen mit dem Dokument (Audit-Einträge bleiben ihre 400 Tage).

@@ -2436,7 +2436,7 @@ try {
     }
     foreach ($benutzer as $id) {
         foreach (Database::select('SELECT id FROM berichte WHERE erstellt_von = ?', [$id]) as $b) {
-            foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
+            foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_aggregate', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
                 Database::execute("DELETE FROM {$tabelle} WHERE bericht_id = ?", [(int) $b['id']]);
             }
             Database::delete('berichte', (int) $b['id']);

@@ -1790,7 +1790,7 @@ try {
         Database::delete('pruefnachweis_dateien', $id);
     }
     foreach (Database::select('SELECT id FROM berichte WHERE titel = ?', [$kennung]) as $zeile) {
-        foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
+        foreach (['bericht_unterschriften', 'bericht_pdf', 'bericht_objekte', 'bericht_aggregate', 'bericht_ereignisse', 'kundenmodus_geraete'] as $tabelle) {
             Database::execute("DELETE FROM {$tabelle} WHERE bericht_id = ?", [(int) $zeile['id']]);
         }
         Database::execute("DELETE FROM kunden_abrufe WHERE art IN ('bericht', 'ansicht') AND ziel_id = ?", [(int) $zeile['id']]);
