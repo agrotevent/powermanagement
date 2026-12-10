@@ -729,6 +729,12 @@ try {
     @unlink($ziel);
     [$code, $aus] = $cli('berichte:aufbewahrung');
     pruefe($code === 0 && str_contains($aus, $nummer) && BerichtService::find($ib) !== null, 'CLI berichte:aufbewahrung zeigt Inbetriebnahmeprotokolle, löscht nichts');
+    [$code, $aus] = $cli('hilfe');
+    pruefe($code === 0 && str_contains($aus, 'Protokolle (UB/IB) nachrechnen') && str_contains($aus, 'Protokolle (UB/IB) über der Aufbewahrungsfrist')
+        && str_contains($aus, 'abgeschlossenen Protokolls (UB/IB)'), 'CLI hilfe: die Befehle der Protokolle gelten für beide Arten (UB/IB)');
+    [$code, $aus] = $cli('berichte:pdf', 'IB-1999-9999', sys_get_temp_dir() . '/' . $kennung . '-nie.pdf');
+    pruefe($code === 1 && str_contains($aus, 'Ein Protokoll mit dieser Nummer gibt es nicht.') && !is_file(sys_get_temp_dir() . '/' . $kennung . '-nie.pdf'),
+        'CLI berichte:pdf mit unbekannter Nummer: Fehler ohne Datei');
     $vorher = count(BerichtService::faellig());
     $geloescht = BerichtService::aufbewahrungLoeschen($ib);
     pruefe(count($geloescht) === 2 && BerichtService::find($ib) === null && BerichtService::find($k1) === null && $zeilen($ib) === [] && $zeilen($k1) === []
