@@ -10,14 +10,13 @@ use App\Berichte\Unterschrift;
 use App\Geraetepruefung\GeraeteImport;
 use App\Geraetepruefung\Prueflinge;
 use App\Services\BenutzerService;
-use App\Services\Eventworx;
-use App\Services\EventworxFehler;
+use App\Services\Rentalmanagement;
+use App\Services\RentalmanagementFehler;
 use App\Support\Audit;
 use App\Support\Crypto;
 use App\Support\Database;
 use App\Support\Logger;
 use App\Support\Session;
-use App\Support\Settings;
 use App\Support\Zeit;
 
 /**
@@ -65,13 +64,6 @@ final class KundenService
 
     /** Sitzung: Rückfrage nach einer Zuordnung mit abweichendem Namen (nur IDs und der Satz dazu). */
     private const RUECKFRAGE = 'kunden_rueckfrage';
-
-    /** Sitzung: Treffer der Eventworx-Suche je Kunde – nur Kennung, Nummer, Art (keine Kundendaten). */
-    public const EWX_TREFFER = 'ewx_kunde_treffer';
-    private const EWX_TREFFER_HOECHSTENS = 20;
-
-    /** Was mit einem Kunden verknüpft wird: Aufträge und Lieferscheine (ein Angebot ist noch keine Lieferung). */
-    public const EWX_ARTEN = ['order', 'deliverynote'];
 
     /** Zugänge aus der Anmeldung über SSO (nur_sso): kein Einrichtungslink, kein Kennwort. */
     public const NUR_SSO = 'Dieser Zugang meldet sich nur über SSO an – Einrichtungslink und vorläufiges Kennwort gibt es dafür nicht. '
@@ -284,7 +276,7 @@ final class KundenService
      * Einen Kunden ganz löschen – nur einen beendeten (inaktiv), und nur mit
      * seinem Namen als Bestätigung. Weg sind danach: seine Zugänge (auch die
      * aus SSO, mit ihren Verknüpfungen), seine Freigaben, seine Kundengruppen
-     * der Anmeldung über SSO, seine Eventworx-Vorgänge, seine Prüfnachweise
+     * der Anmeldung über SSO, seine (alten) Eventworx-Vorgänge, seine Prüfnachweise
      * (mit den Dateien, die sonst niemand nutzt) und die Abrufe.
      * Übergabeberichte bleiben (Aufbewahrung), nur ohne Zuordnung zum Kunden.
      *
@@ -318,8 +310,8 @@ final class KundenService
         $ssoGruppen = 0;
         try {
             self::transaktion(static function () use ($id, &$ssoGruppen): void {
-                // Unter MySQL: wer gerade einen Vorgang verknüpft oder Nachweise
-                // übernimmt, sperrt dieselbe Zeile – erst danach wird gelöscht.
+                // Unter MySQL: wer gerade eine Firma verknüpft oder einen Nachweis
+                // hinterlegt, sperrt dieselbe Zeile – erst danach wird gelöscht.
                 Database::first('SELECT id FROM kunden WHERE id = ?' . self::fuerUpdate(), [$id]);
                 // Noch einmal in der Transaktion: ein Import oder Formular kann
                 // inzwischen einen Prüfling angelegt haben.
@@ -770,7 +762,7 @@ final class KundenService
 
     /**
      * Ein Standort wird gelöscht: Freigaben von Kunden darauf gehen mit;
-     * Vorgänge und Prüfnachweise bleiben beim Kunden, nur ohne Standort.
+     * (alte) Vorgänge und Prüfnachweise bleiben beim Kunden, nur ohne Standort.
      */
     public static function standortEntfernt(int $siteId): void
     {
@@ -781,13 +773,157 @@ final class KundenService
         Kundenbereich::vergessen();
     }
 
-    // ------------------------------------------------------------ Vorgänge (Eventworx)
+    // ------------------------------------------------------------ Rentalmanagement
 
     /**
-     * Die mit dem Kunden verknüpften Eventworx-Vorgänge (Aufträge,
-     * Lieferscheine) – Quelle für Prüfnachweise am Vorgang und Vorschlag für
-     * die Zuordnung von Übergabeberichten. Dazu, wie viele Nachweise aus dem
-     * Vorgang stammen.
+     * Die Firma in Rentalmanagement, mit der der Kunde verknüpft ist – mit
+     * Nummer und Stand aus der Merkliste, soweit sie dort (noch) steht. null
+     * ohne Verknüpfung. „andere_adresse“: verknüpft unter einer anderen
+     * Adresse von Rentalmanagement als der jetzigen.
+     *
+     * @return array{id:string,name:string,host:string,nummer:string,in_merkliste:bool,andere_adresse:bool}|null
+     */
+    public static function rentalFirma(array $kunde): ?array
+    {
+        $id = (string) ($kunde['rm_firma_id'] ?? '');
+        if ($id === '') {
+            return null;
+        }
+        $host = (string) ($kunde['rm_host'] ?? '');
+        $andere = $host !== Rentalmanagement::adresse();
+        $f = $andere ? null : Rentalmanagement::firma($id);
+        return ['id' => $id, 'name' => (string) ($kunde['rm_firma_name'] ?? ''), 'host' => $host, 'nummer' => $f !== null ? (string) $f['nummer'] : '',
+            'in_merkliste' => $f !== null, 'andere_adresse' => $andere];
+    }
+
+    /**
+     * Firmen in der Merkliste von Rentalmanagement suchen – nach Name oder
+     * KO-Nummer, auch einer früheren. Ist die Merkliste älter als zehn
+     * Minuten, wird vorher abgeglichen (wartet auf Rentalmanagement – der
+     * Aufrufer hält die Sitzung nicht). Jeder Treffer sagt, ob er schon mit
+     * diesem oder einem anderen Kunden verknüpft ist.
+     *
+     * Braucht „berichte.rental“: die Suche zeigt alle Firmen der Merkliste,
+     * nicht nur die dieses Kunden.
+     *
+     * @return array{ok:bool,message:string,treffer:list<array<string,mixed>>}
+     */
+    public static function rentalSuchen(int $kundeId, string $text): array
+    {
+        if (self::find($kundeId) === null) {
+            return ['ok' => false, 'message' => 'Diesen Kunden gibt es nicht.', 'treffer' => []];
+        }
+        if (!Auth::can('berichte.rental')) {
+            return ['ok' => false, 'message' => 'Rentalmanagement durchsuchen darf nur, wer das Recht „Kundendaten aus Rentalmanagement suchen und übernehmen“ hat.', 'treffer' => []];
+        }
+        if (!Rentalmanagement::eingerichtet()) {
+            return ['ok' => false, 'message' => 'Rentalmanagement ist nicht eingerichtet (Systemeinstellungen).', 'treffer' => []];
+        }
+        try {
+            $hinweis = Rentalmanagement::abgleichenWennFaellig();
+            $treffer = Rentalmanagement::firmenSuchen($text);
+        } catch (RentalmanagementFehler $e) {
+            return ['ok' => false, 'message' => $e->getMessage(), 'treffer' => []];
+        }
+        $host = Rentalmanagement::adresse();
+        foreach ($treffer as &$t) {
+            $k = Database::first('SELECT id, name FROM kunden WHERE rm_host = ? AND rm_firma_id = ?', [$host, (string) $t['id']]);
+            $t['verknuepft'] = $k === null ? null : ((int) $k['id'] === $kundeId ? 'dieser' : (string) $k['name']);
+        }
+        unset($t);
+        $meldung = $treffer === [] ? 'Keine Firma gefunden – am sichersten mit der KO-Nummer aus Rentalmanagement suchen.' : '';
+        return ['ok' => true, 'message' => trim(($hinweis ?? '') . ' ' . $meldung), 'treffer' => $treffer];
+    }
+
+    /**
+     * Den Kunden mit einer Firma der Merkliste verknüpfen – ohne Netz. Heißt
+     * sie anders als der Kunde, erst nach einer Rückfrage. Eine Firma gehört
+     * höchstens einem Kunden; ein Kunde hat höchstens eine (erst lösen).
+     * Danach gelten Übergabeberichte mit einem Projekt dieser Firma als
+     * Vorschlag für den Kunden (zugeordnet wird nie automatisch).
+     *
+     * @return array{ok:bool,message:string,bestaetigen?:bool}
+     */
+    public static function rentalVerknuepfen(int $kundeId, string $firmaId, bool $bestaetigt): array
+    {
+        $kunde = self::find($kundeId);
+        if ($kunde === null) {
+            return ['ok' => false, 'message' => 'Diesen Kunden gibt es nicht.'];
+        }
+        if (!Auth::can('berichte.rental')) {
+            return ['ok' => false, 'message' => 'Verknüpfen darf nur, wer das Recht „Kundendaten aus Rentalmanagement suchen und übernehmen“ hat.'];
+        }
+        $f = Rentalmanagement::firma(trim($firmaId));
+        if ($f === null) {
+            return ['ok' => false, 'message' => 'Diese Firma steht nicht (mehr) in der Merkliste – bitte neu suchen.'];
+        }
+        $host = Rentalmanagement::adresse();
+        $rmId = (string) $f['rm_id'];
+        $name = (string) $f['name'];
+        $nummer = (string) $f['nummer'];
+        if ((string) ($kunde['rm_firma_id'] ?? '') !== '') {
+            return ['ok' => false, 'message' => (string) $kunde['rm_firma_id'] === $rmId && (string) $kunde['rm_host'] === $host
+                ? 'Der Kunde ist schon mit dieser Firma verknüpft.'
+                : 'Der Kunde ist schon mit „' . (string) $kunde['rm_firma_name'] . '“ in Rentalmanagement verknüpft – erst lösen.'];
+        }
+        $anderer = Database::first('SELECT id, name FROM kunden WHERE rm_host = ? AND rm_firma_id = ? AND id <> ?', [$host, $rmId, $kundeId]);
+        if ($anderer !== null) {
+            return ['ok' => false, 'message' => 'Diese Firma in Rentalmanagement ist schon Kunde „' . (string) $anderer['name'] . '“ zugeordnet.'];
+        }
+        if (!$bestaetigt && !self::namePasst($name, (string) $kunde['name'])) {
+            return ['ok' => false, 'bestaetigen' => true, 'message' => 'Rentalmanagement nennt die Firma „' . ($name !== '' ? $name : 'ohne Namen') . '“'
+                . ($nummer !== '' ? ' (' . $nummer . ')' : '') . ' – der Kunde hier heißt „' . (string) $kunde['name'] . '“. Ist das derselbe? Dann gelten '
+                . 'Übergabeberichte zu ihren Projekten als Vorschlag für diesen Kunden.'];
+        }
+        $weg = false;
+        try {
+            self::transaktion(static function () use ($kundeId, $host, $rmId, $name, &$weg): void {
+                // Unter MySQL mit Zeilensperre – das Löschen des Kunden wartet (loeschen() sperrt dieselbe Zeile).
+                if (Database::first('SELECT id FROM kunden WHERE id = ?' . self::fuerUpdate(), [$kundeId]) === null) {
+                    $weg = true;
+                    return;
+                }
+                Database::update('kunden', $kundeId, ['rm_host' => $host, 'rm_firma_id' => $rmId, 'rm_firma_name' => mb_substr($name, 0, 255), 'updated_at' => gmdate('c')]);
+            });
+        } catch (\PDOException $e) {
+            if (Database::first('SELECT id FROM kunden WHERE rm_host = ? AND rm_firma_id = ? AND id <> ?', [$host, $rmId, $kundeId]) !== null) {
+                return ['ok' => false, 'message' => 'Diese Firma ist inzwischen einem anderen Kunden zugeordnet – bitte die Seite neu laden.'];
+            }
+            Logger::error('Kundenbereich: Firma verknüpfen – Datenbankfehler', ['kunde_id' => $kundeId, 'sqlstate' => (string) $e->getCode()]);
+            return ['ok' => false, 'message' => 'Die Verknüpfung konnte nicht gespeichert werden – Ursache im Protokoll des Servers.'];
+        }
+        self::vergessen();
+        if ($weg) {
+            return ['ok' => false, 'message' => 'Diesen Kunden gibt es inzwischen nicht mehr – nichts verknüpft.'];
+        }
+        Audit::log('kunden.rental_verknuepft', 'kunde', (string) $kundeId, ['kunde_id' => $kundeId, 'rm_firma_id' => $rmId]);
+        return ['ok' => true, 'message' => 'Mit „' . $name . '“' . ($nummer !== '' ? ' (' . $nummer . ')' : '') . ' in Rentalmanagement verknüpft.'];
+    }
+
+    /** Die Verknüpfung mit der Firma in Rentalmanagement lösen. Zugeordnete Berichte bleiben zugeordnet. @return array{ok:bool,message:string} */
+    public static function rentalLoesen(int $kundeId): array
+    {
+        $kunde = self::find($kundeId);
+        if ($kunde === null) {
+            return ['ok' => false, 'message' => 'Diesen Kunden gibt es nicht.'];
+        }
+        if ((string) ($kunde['rm_firma_id'] ?? '') === '') {
+            return ['ok' => false, 'message' => 'Der Kunde ist mit keiner Firma in Rentalmanagement verknüpft.'];
+        }
+        Database::update('kunden', $kundeId, ['rm_host' => '', 'rm_firma_id' => null, 'rm_firma_name' => '', 'updated_at' => gmdate('c')]);
+        self::vergessen();
+        Audit::log('kunden.rental_geloest', 'kunde', (string) $kundeId, ['kunde_id' => $kundeId, 'rm_firma_id' => (string) $kunde['rm_firma_id']]);
+        return ['ok' => true, 'message' => 'Verknüpfung mit „' . (string) $kunde['rm_firma_name'] . '“ gelöst.'];
+    }
+
+    // ------------------------------------------------------------ Vorgänge (frühere Eventworx-Verknüpfungen)
+
+    /**
+     * Die früher mit dem Kunden verknüpften Eventworx-Vorgänge (Aufträge,
+     * Lieferscheine) – nur noch zum Ansehen und Lösen; neu verknüpft wird
+     * nichts mehr (Eventworx ist abgeschaltet). Sie tragen weiter Vorschläge
+     * für die Zuordnung alter Übergabeberichte. Dazu, wie viele Nachweise aus
+     * dem Vorgang stammen.
      *
      * @return list<array<string,mixed>>
      */
@@ -803,217 +939,6 @@ final class KundenService
     public static function vorgang(int $kundeId, int $vorgangId): ?array
     {
         return $vorgangId > 0 ? Database::first('SELECT * FROM kunden_vorgaenge WHERE id = ? AND kunde_id = ?', [$vorgangId, $kundeId]) : null;
-    }
-
-    /**
-     * Aufträge und Lieferscheine in Eventworx suchen (wartet auf Eventworx –
-     * der Aufrufer gibt die Sitzung vorher frei). Jeder Treffer sagt, ob er
-     * schon mit diesem oder einem anderen Kunden verknüpft ist. Die Treffer
-     * merkt sich danach trefferMerken() – nur Kennung, Nummer, Art.
-     *
-     * Braucht „berichte.eventworx“: die Suche zeigt alle Vorgänge des
-     * Mandanten, nicht nur die dieses Kunden.
-     *
-     * @return array{ok:bool,message:string,treffer:list<array<string,mixed>>}
-     */
-    public static function eventworxSuchen(int $kundeId, string $text): array
-    {
-        if (self::find($kundeId) === null) {
-            return ['ok' => false, 'message' => 'Diesen Kunden gibt es nicht.', 'treffer' => []];
-        }
-        if (!Auth::can('berichte.eventworx')) {
-            return ['ok' => false, 'message' => 'Eventworx durchsuchen darf nur, wer das Recht „Kundendaten aus Eventworx suchen und übernehmen“ hat.', 'treffer' => []];
-        }
-        if (!Eventworx::eingerichtet()) {
-            return ['ok' => false, 'message' => 'Eventworx ist nicht eingerichtet (Systemeinstellungen).', 'treffer' => []];
-        }
-        try {
-            $treffer = Eventworx::suchen($text, self::EWX_ARTEN);
-        } catch (EventworxFehler $e) {
-            return ['ok' => false, 'message' => $e->getMessage(), 'treffer' => []];
-        }
-        $host = (string) Settings::get(Eventworx::EINSTELLUNG_HOST, '');
-        foreach ($treffer as &$t) {
-            $v = Database::first('SELECT v.kunde_id, k.name FROM kunden_vorgaenge v JOIN kunden k ON k.id = v.kunde_id WHERE v.ewx_host = ? AND v.ewx_id = ?',
-                [$host, (string) $t['id']]);
-            $t['verknuepft'] = $v === null ? null : ((int) $v['kunde_id'] === $kundeId ? 'dieser' : (string) $v['name']);
-        }
-        unset($t);
-        return ['ok' => true, 'message' => $treffer === [] ? 'Kein Auftrag und kein Lieferschein gefunden – am sichersten mit der Nummer suchen.' : '',
-            'treffer' => $treffer];
-    }
-
-    /**
-     * Die Treffer einer Suche für diesen Kunden merken (nach dem Warten, mit
-     * offener Sitzung): höchstens 20, nur Kennung, Nummer und Art. Nur diese
-     * Kennungen nimmt vorgangVerknuepfen() an.
-     *
-     * @param list<array<string,mixed>> $treffer
-     */
-    public static function trefferMerken(int $kundeId, array $treffer): void
-    {
-        $alle = Session::get(self::EWX_TREFFER, []);
-        $alle = is_array($alle) ? $alle : [];
-        $je = [];
-        foreach (array_slice($treffer, 0, self::EWX_TREFFER_HOECHSTENS) as $t) {
-            $id = (string) ($t['id'] ?? '');
-            if (preg_match('/^[A-Za-z0-9]{8,40}$/', $id) === 1) {
-                $je[$id] = ['nummer' => mb_substr((string) ($t['nummer'] ?? ''), 0, 64), 'art' => mb_substr((string) ($t['art'] ?? ''), 0, 24)];
-            }
-        }
-        $alle[$kundeId] = $je;
-        Session::put(self::EWX_TREFFER, $alle);
-    }
-
-    /** @return array<string,array{nummer:string,art:string}> die gemerkten Treffer dieses Kunden */
-    public static function treffer(int $kundeId): array
-    {
-        $alle = Session::get(self::EWX_TREFFER, []);
-        return is_array($alle) && is_array($alle[$kundeId] ?? null) ? $alle[$kundeId] : [];
-    }
-
-    /**
-     * Einen Eventworx-Vorgang mit dem Kunden verknüpfen (wartet auf Eventworx
-     * – der Aufrufer gibt die Sitzung vorher frei; geschrieben wird nur in
-     * die Datenbank). Die Kennung nur aus den gemerkten Treffern; der
-     * Vorgang wird frisch gelesen.
-     *
-     * Kundenprüfung über die Kennung des Kunden in Eventworx (customerRefId):
-     *   Kunde ohne Kennung, Vorgang mit  → nur bestätigt; der Kunde bekommt sie
-     *   gleiche Kennung                  → verknüpft
-     *   andere Kennung                   → abgelehnt
-     *   Vorgang ohne Kennung             → nur bestätigt
-     * Eine Kennung gehört höchstens einem Kunden, ein Vorgang auch. Mit
-     * $stammdaten kommt eine fehlende Kundennummer aus Eventworx.
-     *
-     * Update: Hier wird nicht noch einmal nach der Schreibsperre gefragt.
-     * Gewartet wird nur auf job/<id> – höchstens zwei Versuche (Nachlesen
-     * bei data:null) zu je 12 s und je bis 2 s Drossel, also unter 30 s. So
-     * lange wartet ein Update allemal auf die Anfrage, die sich an der Tür
-     * angemeldet hat (wartung_an, 150 s): Was sie schreibt, steht vor der
-     * Sicherung in der Datenbank. Länger wartet nur das Übernehmen von
-     * Dateien (Pruefnachweise::eventworxUebernehmen()).
-     *
-     * @return array{ok:bool,message:string,bestaetigen?:bool,id?:int}
-     */
-    public static function vorgangVerknuepfen(int $kundeId, string $jobId, bool $bestaetigt, bool $stammdaten): array
-    {
-        $kunde = self::find($kundeId);
-        if ($kunde === null) {
-            return ['ok' => false, 'message' => 'Diesen Kunden gibt es nicht.'];
-        }
-        if (!Auth::can('berichte.eventworx')) {
-            return ['ok' => false, 'message' => 'Vorgänge verknüpfen darf nur, wer das Recht „Kundendaten aus Eventworx suchen und übernehmen“ hat.'];
-        }
-        if (!array_key_exists($jobId, self::treffer($kundeId))) {
-            return ['ok' => false, 'message' => 'Bitte den Vorgang über die Suche wählen.'];
-        }
-        try {
-            $v = Eventworx::vorgang($jobId);
-        } catch (EventworxFehler $e) {
-            return ['ok' => false, 'message' => $e->getMessage()];
-        }
-        $verweis = $v['verweis'];
-        if (!in_array($verweis['art'], self::EWX_ARTEN, true)) {
-            return ['ok' => false, 'message' => 'Nur Aufträge und Lieferscheine – ein Angebot ist noch keine Lieferung.'];
-        }
-        $host = (string) $verweis['host'];
-        $nummer = (string) $verweis['nummer'];
-        $jobRef = (string) $verweis['kunde_ref'];
-        $firma = (string) $v['gruppen']['kunde']['firma'];
-        $vorhanden = Database::first('SELECT v.id, v.kunde_id, k.name FROM kunden_vorgaenge v JOIN kunden k ON k.id = v.kunde_id WHERE v.ewx_host = ? AND v.ewx_id = ?', [$host, $jobId]);
-        if ($vorhanden !== null) {
-            return ['ok' => false, 'message' => (int) $vorhanden['kunde_id'] === $kundeId ? 'Der Vorgang ' . $nummer . ' ist schon mit diesem Kunden verknüpft.'
-                : 'Der Vorgang ' . $nummer . ' ist schon Kunde „' . $vorhanden['name'] . '“ zugeordnet.'];
-        }
-        $kundeRef = (string) ($kunde['ewx_kunde_ref'] ?? '');
-        if ($kundeRef !== '' && (string) $kunde['ewx_host'] !== $host) {
-            return ['ok' => false, 'message' => 'Der Kunde ist mit einem Kunden eines anderen Eventworx-Mandanten verknüpft – nichts verknüpft.'];
-        }
-        $refSetzen = false;
-        if ($jobRef !== '' && $kundeRef !== '' && $jobRef !== $kundeRef) {
-            return ['ok' => false, 'message' => 'Der Vorgang gehört in Eventworx zu einem anderen Kunden.'];
-        }
-        if ($jobRef !== '' && $kundeRef === '') {
-            $anderer = Database::first('SELECT id, name FROM kunden WHERE ewx_host = ? AND ewx_kunde_ref = ? AND id <> ?', [$host, $jobRef, $kundeId]);
-            if ($anderer !== null) {
-                return ['ok' => false, 'message' => 'Dieser Kunde in Eventworx („' . $firma . '“) ist schon Kunde „' . $anderer['name'] . '“ zugeordnet.'];
-            }
-            if (!$bestaetigt) {
-                return ['ok' => false, 'bestaetigen' => true, 'message' => 'Eventworx nennt als Kunden des Vorgangs ' . $nummer . ' „' . ($firma !== '' ? $firma : 'ohne Namen')
-                    . '“. Ist das dieser Kunde? Dann gehören auch alle weiteren Vorgänge dieses Eventworx-Kunden hierher – und keine anderen.'];
-            }
-            $refSetzen = true;
-        }
-        if ($jobRef === '' && !$bestaetigt) {
-            return ['ok' => false, 'bestaetigen' => true, 'message' => 'Eventworx nennt beim Vorgang ' . $nummer . ' keine Kunden-Kennung; als Kunde steht dort „'
-                . ($firma !== '' ? $firma : 'nichts') . '“. Gehört der Vorgang zu diesem Kunden?'];
-        }
-        $tag = static fn (?string $iso): ?string => $iso === null ? null : Zeit::anzeige($iso, 'Y-m-d');
-        $zeitraum = $v['gruppen']['zeitraum'];
-        $kundennummer = mb_substr((string) $v['gruppen']['kunde']['kundennummer'], 0, 64);
-        $weg = false;
-        try {
-            $id = 0;
-            self::transaktion(static function () use (&$id, &$weg, $kundeId, $kunde, $host, $jobId, $verweis, $nummer, $jobRef, $v, $tag, $zeitraum, $refSetzen, $firma, $stammdaten, $kundennummer): void {
-                // Geprüft wurde vor dem Warten auf Eventworx; inzwischen kann
-                // jemand den Kunden gelöscht haben. Ohne ihn bliebe ein Vorgang
-                // zurück, den niemand sieht und der für jeden anderen Kunden
-                // gesperrt wäre (UNIQUE). Unter MySQL mit Zeilensperre – das
-                // Löschen wartet dann (loeschen() sperrt dieselbe Zeile).
-                if (Database::first('SELECT id FROM kunden WHERE id = ?' . self::fuerUpdate(), [$kundeId]) === null) {
-                    $weg = true;
-                    return;
-                }
-                $id = Database::insert('kunden_vorgaenge', [
-                    'kunde_id'       => $kundeId,
-                    'ewx_host'       => $host,
-                    'ewx_id'         => $jobId,
-                    'ewx_art'        => (string) $verweis['art'],
-                    'ewx_nummer'     => $nummer,
-                    'ewx_kunde_ref'  => $jobRef,
-                    'titel'          => mb_substr((string) $v['gruppen']['veranstaltung']['veranstaltung'], 0, 255),
-                    'von'            => $tag($zeitraum['von'] ?? null) ?? $tag($zeitraum['bis'] ?? null),
-                    'bis'            => $tag($zeitraum['bis'] ?? null) ?? $tag($zeitraum['von'] ?? null),
-                    'verknuepft_von' => Auth::id(),
-                    'verknuepft_am'  => gmdate('c'),
-                ]);
-                $felder = [];
-                if ($refSetzen) {
-                    $felder += ['ewx_host' => $host, 'ewx_kunde_ref' => $jobRef, 'ewx_kunde_name' => mb_substr($firma, 0, 255)];
-                }
-                if ($stammdaten && (string) $kunde['kundennummer'] === '' && $kundennummer !== '') {
-                    $doppelt = false;
-                    foreach (Database::select("SELECT id, kundennummer FROM kunden WHERE kundennummer <> '' AND id <> ?", [$kundeId]) as $andere) {
-                        $doppelt = $doppelt || mb_strtolower((string) $andere['kundennummer']) === mb_strtolower($kundennummer);
-                    }
-                    if (!$doppelt) {
-                        $felder['kundennummer'] = $kundennummer;
-                    }
-                }
-                if ($felder !== []) {
-                    Database::update('kunden', $kundeId, $felder + ['updated_at' => gmdate('c')]);
-                }
-            });
-        } catch (\PDOException $e) {
-            // Ein zweiter Prozess war schneller (UNIQUE Vorgang bzw. Eventworx-Kunde)?
-            // Nur dann heißt es so – jeder andere Fehler der Datenbank ist einer.
-            $vergeben = Database::first('SELECT id FROM kunden_vorgaenge WHERE ewx_host = ? AND ewx_id = ?', [$host, $jobId]) !== null
-                || ($refSetzen && Database::first('SELECT id FROM kunden WHERE ewx_host = ? AND ewx_kunde_ref = ? AND id <> ?', [$host, $jobRef, $kundeId]) !== null);
-            if ($vergeben) {
-                return ['ok' => false, 'message' => 'Der Vorgang oder dieser Eventworx-Kunde ist inzwischen einem Kunden zugeordnet – bitte die Seite neu laden.'];
-            }
-            Logger::error('Kundenbereich: Vorgang verknüpfen – Datenbankfehler', ['kunde_id' => $kundeId, 'sqlstate' => (string) $e->getCode()]);
-            return ['ok' => false, 'message' => 'Die Verknüpfung konnte nicht gespeichert werden – nichts verknüpft. Bitte später noch einmal; die Ursache steht im Protokoll des Servers.'];
-        }
-        if ($weg) {
-            self::vergessen();
-            return ['ok' => false, 'message' => 'Diesen Kunden gibt es inzwischen nicht mehr – nichts verknüpft.'];
-        }
-        self::vergessen();
-        Audit::log('kunden.vorgang_verknuepft', 'kunde', (string) $kundeId, ['kunde_id' => $kundeId, 'vorgang_id' => $id, 'ewx_nummer' => $nummer]
-            + ($refSetzen ? ['kunde_ref' => 'gesetzt'] : []));
-        return ['ok' => true, 'message' => 'Vorgang ' . $nummer . ' verknüpft.', 'id' => $id];
     }
 
     /**
@@ -1050,10 +975,12 @@ final class KundenService
     /**
      * Reiter Protokolle: die dem Kunden zugeordneten Übergabeberichte (jeder
      * Stand außer verworfen – ob der Kunde ihn sieht, steht dabei) und
-     * Vorschläge: noch keinem Kunden zugeordnete Berichte, deren
-     * Eventworx-Vorgang mit diesem Kunden verknüpft ist oder deren
-     * Eventworx-Kunde seiner ist (vorschlagFuerBericht, nie automatisch).
-     * Vorschläge nur, soweit der Fragende die Berichte selbst sieht.
+     * Vorschläge: noch keinem Kunden zugeordnete Berichte, deren Projekt in
+     * Rentalmanagement zur verknüpften Firma gehört – oder, bei älteren
+     * Berichten, deren Eventworx-Vorgang mit diesem Kunden verknüpft war bzw.
+     * deren Eventworx-Kunde seiner ist (vorschlagFuerBericht, nie
+     * automatisch). Vorschläge nur, soweit der Fragende die Berichte selbst
+     * sieht.
      *
      * @return array{zugeordnet:list<array<string,mixed>>,vorschlaege:list<array<string,mixed>>}
      */
@@ -1076,12 +1003,15 @@ final class KundenService
             $zugeordnet[] = $b;
         }
         $ref = (string) ($kunde['ewx_kunde_ref'] ?? '');
+        $rmFirma = (string) ($kunde['rm_firma_id'] ?? '');
         $vorschlaege = [];
-        foreach (Database::select("SELECT {$felder}, b.ewx_host, b.ewx_id, b.ewx_kunde_ref FROM berichte b LEFT JOIN bericht_pdf p ON p.bericht_id = b.id
+        foreach (Database::select("SELECT {$felder}, b.ewx_host, b.ewx_id, b.ewx_kunde_ref, b.rm_host, b.rm_firma_id, b.rm_nummer
+            FROM berichte b LEFT JOIN bericht_pdf p ON p.bericht_id = b.id
             WHERE b.kunde_id IS NULL AND b.status <> 'verworfen' AND (
-                (b.ewx_id <> '' AND EXISTS (SELECT 1 FROM kunden_vorgaenge v WHERE v.kunde_id = ? AND v.ewx_host = b.ewx_host AND v.ewx_id = b.ewx_id))
+                (? <> '' AND b.rm_firma_id = ? AND b.rm_host = ?)
+                OR (b.ewx_id <> '' AND EXISTS (SELECT 1 FROM kunden_vorgaenge v WHERE v.kunde_id = ? AND v.ewx_host = b.ewx_host AND v.ewx_id = b.ewx_id))
                 OR (? <> '' AND b.ewx_kunde_ref = ? AND b.ewx_host = ?))
-            ORDER BY b.pruefdatum DESC, b.id DESC LIMIT 50", [$kundeId, $ref, $ref, (string) $kunde['ewx_host']]) as $b) {
+            ORDER BY b.pruefdatum DESC, b.id DESC LIMIT 50", [$rmFirma, $rmFirma, (string) $kunde['rm_host'], $kundeId, $ref, $ref, (string) $kunde['ewx_host']]) as $b) {
             $vorschlag = self::vorschlagFuerBericht($b);
             if (BerichtService::sichtbar($b) && $vorschlag !== null && (int) $vorschlag['kunde']['id'] === $kundeId) {
                 $vorschlaege[] = $b + ['grund' => $vorschlag['grund']];
@@ -1093,14 +1023,25 @@ final class KundenService
     /**
      * Ein Vorschlag, welchem Kunden ein Bericht gehört – nie mehr als ein
      * Vorschlag; zugeordnet wird nur von einer Person (kundeZuordnen).
-     * Zuerst: der Eventworx-Vorgang des Berichts ist mit einem Kunden
-     * verknüpft; sonst: Eventworx nennt beim Vorgang denselben Kunden
-     * (ewx_kunde_ref). Nie über den Standort oder den Namen allein.
+     * Zuerst: die Firma des Projekts in Rentalmanagement ist mit einem Kunden
+     * verknüpft (dieselbe Adresse); bei älteren Berichten: der
+     * Eventworx-Vorgang ist mit einem Kunden verknüpft, sonst nennt Eventworx
+     * beim Vorgang denselben Kunden (ewx_kunde_ref). Nie über den Standort
+     * oder den Namen allein.
      *
      * @return array{kunde:array<string,mixed>,grund:string}|null
      */
     public static function vorschlagFuerBericht(array $bericht): ?array
     {
+        $rmFirma = (string) ($bericht['rm_firma_id'] ?? '');
+        if ($rmFirma !== '') {
+            $k = Database::first('SELECT id FROM kunden WHERE rm_host = ? AND rm_firma_id = ?', [(string) ($bericht['rm_host'] ?? ''), $rmFirma]);
+            $kunde = $k !== null ? self::find((int) $k['id']) : null;
+            if ($kunde !== null) {
+                $projekt = (string) ($bericht['rm_nummer'] ?? '');
+                return ['kunde' => $kunde, 'grund' => 'Rentalmanagement nennt beim Projekt' . ($projekt !== '' ? ' ' . $projekt : '') . ' die mit diesem Kunden verknüpfte Firma.'];
+            }
+        }
         $host = (string) ($bericht['ewx_host'] ?? '');
         $ewxId = (string) ($bericht['ewx_id'] ?? '');
         $nummer = (string) ($bericht['ewx_nummer'] ?? '');

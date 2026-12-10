@@ -98,7 +98,7 @@ $router->post('/profil/sso/loesen', [SsoController::class, 'profilLoesen']);
  * vorhanden = 404). Kundenzugänge erreichen nichts anderes (Tor im Router,
  * Kundenbereich::erlaubt). Was Kunden sehen, kommt aus Freigaben am Kunden
  * (nur Standorte) und aus ausdrücklicher Zuordnung – nie aus dem Standort
- * allein. Eventworx wird von hier aus nie gefragt.
+ * allein. Rentalmanagement wird von hier aus nie gefragt.
  */
 $router->get('/kundenbereich', [KundenbereichController::class, 'index']);
 $router->get('/kundenbereich/locations', [KundenbereichController::class, 'locations']);
@@ -126,9 +126,10 @@ $router->post('/kundenbereich/einrichten/{token}', [KundenbereichController::cla
  * Standorte freigeben zusätzlich nur, wer alles sieht (prüft
  * KundenService). Jede {uid}, {fid}, {vid} und {nid} wird gegen den Kunden {id} geprüft.
  * Ein Link oder vorläufiges Kennwort steht nur in der Antwort auf das
- * Anlegen (no-store). Eventworx suchen und verknüpfen zusätzlich nur mit
- * „berichte.eventworx“ (prüft KundenService); beides wartet auf Eventworx,
- * ohne die Sitzung zu halten.
+ * Anlegen (no-store). Eine Firma in Rentalmanagement suchen und verknüpfen
+ * zusätzlich nur mit „berichte.rental“ (prüft KundenService); die Suche
+ * gleicht womöglich erst die Merkliste ab, ohne die Sitzung zu halten.
+ * Frühere Eventworx-Vorgänge ({vid}) lassen sich nur noch lösen.
  */
 $router->get('/kunden', [KundenController::class, 'index'], 'kunden.view');
 $router->post('/kunden/speichern', [KundenController::class, 'speichern'], 'kunden.manage');
@@ -138,16 +139,15 @@ $router->post('/kunden/{id}/zugang', [KundenController::class, 'zugangAnlegen'],
 $router->post('/kunden/{id}/zugang/{uid}', [KundenController::class, 'zugang'], 'kunden.manage');
 $router->post('/kunden/{id}/freigabe', [KundenController::class, 'freigabeSpeichern'], 'kunden.manage');
 $router->post('/kunden/{id}/freigabe/{fid}/loeschen', [KundenController::class, 'freigabeLoeschen'], 'kunden.manage');
-$router->post('/kunden/{id}/eventworx/suche', [KundenController::class, 'eventworxSuche'], 'kunden.manage');
-$router->post('/kunden/{id}/eventworx/verknuepfen', [KundenController::class, 'eventworxVerknuepfen'], 'kunden.manage');
+$router->post('/kunden/{id}/rental/suche', [KundenController::class, 'rentalSuche'], 'kunden.manage');
+$router->post('/kunden/{id}/rental/verknuepfen', [KundenController::class, 'rentalVerknuepfen'], 'kunden.manage');
+$router->post('/kunden/{id}/rental/loesen', [KundenController::class, 'rentalLoesen'], 'kunden.manage');
 $router->post('/kunden/{id}/vorgang/{vid}/loesen', [KundenController::class, 'vorgangLoesen'], 'kunden.manage');
 // Prüfnachweise (DGUV V3) des Kunden: hinterlegen, korrigieren, freigeben,
 // zurückziehen, löschen mit „kunden.nachweise“; die Datei ansehen mit
-// „kunden.view“. Jede {nid} wird gegen den Kunden {id} geprüft. Aus
-// Eventworx nur an einem Vorgang dieses Kunden, ausgewählt von einer Person.
+// „kunden.view“. Jede {nid} wird gegen den Kunden {id} geprüft. Neue Nachweise
+// nur von Hand oder aus der Geräteprüfung.
 $router->post('/kunden/{id}/nachweise/hochladen', [PruefnachweiseController::class, 'hochladen'], 'kunden.nachweise');
-$router->post('/kunden/{id}/nachweise/eventworx', [PruefnachweiseController::class, 'eventworx'], 'kunden.nachweise');
-$router->post('/kunden/{id}/nachweise/eventworx/uebernehmen', [PruefnachweiseController::class, 'eventworxUebernehmen'], 'kunden.nachweise');
 $router->post('/kunden/{id}/nachweise/{nid}/speichern', [PruefnachweiseController::class, 'speichern'], 'kunden.nachweise');
 $router->post('/kunden/{id}/nachweise/{nid}/status', [PruefnachweiseController::class, 'status'], 'kunden.nachweise');
 $router->post('/kunden/{id}/nachweise/{nid}/loeschen', [PruefnachweiseController::class, 'loeschen'], 'kunden.nachweise');
@@ -285,8 +285,9 @@ $router->get('/berichte/{id}/pdf', [BerichtController::class, 'pdf'], 'berichte.
 $router->post('/berichte/{id}/speichern', [BerichtController::class, 'speichern'], 'berichte.manage');
 $router->post('/berichte/{id}/kreise', [BerichtController::class, 'kreise'], 'berichte.manage');
 $router->post('/berichte/{id}/kunde-aus', [BerichtController::class, 'kundeAus'], 'berichte.manage');
-$router->post('/berichte/{id}/eventworx/suche', [BerichtController::class, 'eventworxSuche'], 'berichte.eventworx');
-$router->post('/berichte/{id}/eventworx/vorgang', [BerichtController::class, 'eventworxVorgang'], 'berichte.eventworx');
+// Kundendaten aus Rentalmanagement (nur lesend): Suche in der Merkliste, Projekt laden – beide ohne Sitzungssperre.
+$router->post('/berichte/{id}/rental/suche', [BerichtController::class, 'rentalSuche'], 'berichte.rental');
+$router->post('/berichte/{id}/rental/projekt', [BerichtController::class, 'rentalProjekt'], 'berichte.rental');
 $router->post('/berichte/{id}/pruefen', [BerichtController::class, 'pruefen'], 'berichte.manage');
 // Unterschriften: Prüfer friert ein und vergibt die Nummer; der Kunde unterschreibt im
 // Kundenmodus am Gerät des Prüfers (der Router sperrt dann alles andere, siehe Kundenmodus).
@@ -406,9 +407,10 @@ $router->post('/system/einstellungen/pruefen', [EinstellungenController::class, 
 $router->post('/system/einstellungen/location', [EinstellungenController::class, 'location'], 'settings.manage');
 // Firma & Übergabeberichte: Firmendaten für Kopf und Fuß, Nummernkürzel, Vorgaben, Texte.
 $router->post('/system/einstellungen/firma', [EinstellungenController::class, 'firma'], 'settings.manage');
-// Eventworx (Kundendaten für Übergabeberichte, nur lesend): Mandant, Token, Verbindungstest.
-$router->post('/system/einstellungen/eventworx', [EinstellungenController::class, 'eventworx'], 'settings.manage');
-$router->post('/system/einstellungen/eventworx/pruefen', [EinstellungenController::class, 'eventworxPruefen'], 'settings.manage');
+// Rentalmanagement (Kundendaten für Übergabeberichte und Kunden, nur lesend): Adresse, Schlüssel, Prüfen, Merkliste abgleichen.
+$router->post('/system/einstellungen/rental', [EinstellungenController::class, 'rental'], 'settings.manage');
+$router->post('/system/einstellungen/rental/pruefen', [EinstellungenController::class, 'rentalPruefen'], 'settings.manage');
+$router->post('/system/einstellungen/rental/abgleichen', [EinstellungenController::class, 'rentalAbgleichen'], 'settings.manage');
 // Kundenbereich: Datenschutzhinweis, Ansprechpartner, Gültigkeit der Einrichtungslinks, Aufbewahrung der Prüfnachweise.
 $router->post('/system/einstellungen/kundenbereich', [EinstellungenController::class, 'kundenbereich'], 'settings.manage');
 

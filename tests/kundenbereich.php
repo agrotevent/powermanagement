@@ -314,7 +314,8 @@ try {
     // Übergabeberichte per SQL (den echten Weg über die Unterschriften prüft tests/berichte.php):
     // b1 (A, K1) ist durch die Korrektur b1k ersetzt, beide mit gespeichertem PDF; b2 (A, K2, Prüfung heute – im
     // Datenfenster von K1!); b3 (A, K1, Entwurf); b4 (A, ohne Kunde, im Bericht der Name von K1, Eventworx-Kunde wie K1);
-    // b5 (A, K1, abgeschlossen, ohne gespeichertes PDF); b6 (A, K3 – beendet, mit PDF).
+    // b5 (A, K1, abgeschlossen, ohne gespeichertes PDF); b6 (A, K3 – beendet, mit PDF). Jeder trägt einen Verweis auf ein
+    // Projekt in Rentalmanagement (Spalten und kopf.rental im Inhalt, mit Marke) – den sieht kein Kunde.
     $heute = (new DateTimeImmutable('now', Zeit::zone()))->format('Y-m-d');
     $vorTagen = static fn (int $n): string => (new DateTimeImmutable('now', Zeit::zone()))->modify('-' . $n . ' days')->format('Y-m-d');
     do {
@@ -322,9 +323,11 @@ try {
     } while ((int) Database::scalar('SELECT COUNT(*) FROM berichte WHERE jahr = ?', [$jahrB]) > 0);
     $ewxHost = $kennung . '.eventworx.biz';
     $ewxRef = bin2hex(random_bytes(12));
+    $rmHost = 'https://rm-' . $kennung . '.example';
     Database::update('kunden', $kunden['k1'], ['ewx_host' => $ewxHost, 'ewx_kunde_ref' => $ewxRef]);
-    $berichtAnlegen = static function (string $name, array $felder, ?string $pdf = null) use (&$berichte, $kennung, $sites, $personal, $jahrB): int {
+    $berichtAnlegen = static function (string $name, array $felder, ?string $pdf = null) use (&$berichte, $kennung, $sites, $personal, $jahrB, $rmHost): int {
         $inhalt = BerichtSchema::leer();
+        $inhalt['kopf']['rental'] = ['host' => $rmHost, 'projekt_id' => '412', 'nummer' => 'RMP-' . $kennung, 'abgerufen_am' => gmdate('c')];
         $inhalt['kopf']['veranstaltung'] = $kennung . ' Veranstaltung ' . $name;
         $inhalt['kopf']['anlage']['bezeichnung'] = 'Anlage ' . $name;
         $inhalt['kopf']['kunde']['firma'] = (string) ($felder['kunde_name'] ?? '');
@@ -332,7 +335,7 @@ try {
         $id = (int) Database::insert('berichte', $felder + [
             'jahr' => $jahrB, 'fassung' => 1, 'site_id' => $sites['a'], 'standort_name' => $kennung . ' Gelände A (geteilt)', 'titel' => $kennung,
             'veranstaltung' => $kennung . ' Veranstaltung ' . $name, 'kunde_name' => '', 'inhalt' => Kanon::json($inhalt), 'erstellt_von' => $personal['admin'],
-            'ewx_nummer' => 'EWX-' . $kennung, 'created_at' => gmdate('c'),
+            'ewx_nummer' => 'EWX-' . $kennung, 'rm_host' => $rmHost, 'rm_projekt_id' => '412', 'rm_nummer' => 'RMP-' . $kennung, 'created_at' => gmdate('c'),
         ]);
         if ($pdf !== null) {
             Database::insert('bericht_pdf', ['bericht_id' => $id, 'sha256' => hash('sha256', $pdf), 'groesse' => strlen($pdf), 'daten' => base64_encode($pdf),
@@ -636,6 +639,9 @@ try {
     gleich([(KundenSicht::bericht($kunden['k1'], $ub1) ?? [])['nachfolger']['id'] ?? null, array_key_exists('pdf', KundenSicht::bericht($kunden['k1'], $ub5) ?? [])
         ? (KundenSicht::bericht($kunden['k1'], $ub5) ?? [])['pdf'] : 'x'], [$ub1k, null], 'die ersetzte b1 verweist auf b1k; b5 ohne PDF');
     pruefe(!str_contains((string) json_encode($sicht['bericht'] ?? [], JSON_UNESCAPED_UNICODE), 'EWX-' . $kennung), 'bericht() ohne Eventworx-Verweis');
+    $sichtJson = (string) json_encode($sicht, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    pruefe(!str_contains($sichtJson, 'RMP-' . $kennung) && !str_contains($sichtJson, $rmHost) && !isset($sicht['inhalt']['kopf']['rental']),
+        'bericht() ohne Verweis auf Rentalmanagement – weder Spalten noch kopf.rental aus dem Inhalt');
     gleich([(KundenSicht::protokollPdf($kunden['k1'], $ub1k) ?? [])['bytes'] ?? null, KundenSicht::protokollPdf($kunden['k1'], $ub5), KundenSicht::protokollPdf($kunden['k1'], $ub2),
         KundenSicht::protokollPdf($kunden['k3'], $ub6)], [$pdfVon('b1k'), null, null, null], 'protokollPdf: nur gespeicherte Bytes, nur eigene, nur aktive Kunden');
     Database::execute('UPDATE bericht_pdf SET sha256 = ? WHERE bericht_id = ?', [str_repeat('a', 64), $ub1]);
@@ -660,6 +666,15 @@ try {
         KundenService::vorschlagFuerBericht(['ewx_host' => '', 'ewx_id' => '', 'ewx_kunde_ref' => '', 'kunde_name' => $kundeK1])], [null, null],
         'kein Vorschlag von einem anderen Eventworx-Host oder nur über den Namen');
     Database::delete('kunden_vorgaenge', $vorgangK2);
+    // Rentalmanagement: die Firma des Projekts ist mit K2 verknüpft → Vorschlag K2, vor einem alten Eventworx-Verweis;
+    // nie von einer anderen Adresse von Rentalmanagement.
+    Database::update('kunden', $kunden['k2'], ['rm_host' => $rmHost, 'rm_firma_id' => '4711', 'rm_firma_name' => $kennung . ' Firma']);
+    $vorschlag = KundenService::vorschlagFuerBericht(['rm_host' => $rmHost, 'rm_firma_id' => '4711', 'rm_nummer' => 'P-1', 'ewx_host' => $ewxHost, 'ewx_kunde_ref' => $ewxRef]);
+    gleich([(int) ($vorschlag['kunde']['id'] ?? 0), str_contains((string) ($vorschlag['grund'] ?? ''), 'Rentalmanagement')], [$kunden['k2'], true],
+        'Vorschlag: zuerst die Firma in Rentalmanagement (vor der Kunden-Kennung aus Eventworx)');
+    gleich([KundenService::vorschlagFuerBericht(['rm_host' => 'https://anders.example', 'rm_firma_id' => '4711']),
+        KundenService::vorschlagFuerBericht(['rm_host' => $rmHost, 'rm_firma_id' => '4712'])], [null, null], 'kein Vorschlag von einer anderen Adresse oder Firma');
+    Database::update('kunden', $kunden['k2'], ['rm_host' => '', 'rm_firma_id' => null, 'rm_firma_name' => '']);
     $tab = KundenService::protokolle($kunden['k1']);
     gleich([array_map('intval', array_column($tab['zugeordnet'], 'id')), array_column($tab['zugeordnet'], 'beim_kunden'), array_map('intval', array_column($tab['vorschlaege'], 'id'))],
         [[$ub3, $ub5, $ub1k, $ub1], [false, false, true, true], [$ub4]], 'Reiter Protokolle: zugeordnet (Entwurf und ohne PDF nicht beim Kunden), Vorschlag b4');
@@ -1274,15 +1289,15 @@ try {
         && str_contains($protokolle, $nummer(5)) && str_contains($protokolle, 'href="/kundenbereich/protokolle/' . $ub1k . '/pdf"')
         && !str_contains($protokolle, 'href="/kundenbereich/protokolle/' . $ub5 . '/pdf"') && str_contains($protokolle, 'gültige Fassung'),
         'Protokolle: b1k mit früherer Fassung b1 und PDF, b5 ohne PDF');
-    $marken = ['EWX-' . $kennung, $kennung . '-lebenslauf', $kennung . '-admin'];
+    $marken = ['EWX-' . $kennung, 'RMP-' . $kennung, $rmHost, $kennung . '-lebenslauf', $kennung . '-admin'];
     $durch = array_filter(array_merge($marken, [$nummer(2), $nummer(4), $nummer(6), 'Veranstaltung b3']), static fn (string $m): bool => str_contains($protokolle, $m));
-    gleich(array_values($durch), [], 'Protokolle: nicht b2 (K2), b4 (ohne Kunde), b6 (K3), b3 (Entwurf); keine Eventworx-Verweise, kein Lebenslauf, kein Personal');
+    gleich(array_values($durch), [], 'Protokolle: nicht b2 (K2), b4 (ohne Kunde), b6 (K3), b3 (Entwurf); keine Verweise nach Rentalmanagement oder Eventworx, kein Lebenslauf, kein Personal');
     $ansicht = $seiten['/kundenbereich/protokolle/' . $ub1k]['text'];
     pruefe(str_contains($ansicht, hash('sha256', $pdfVon('b1k'))) && str_contains($ansicht, 'Messprotokoll') && str_contains($ansicht, 'Korrigierte Fassung')
         && str_contains($ansicht, 'href="/kundenbereich/protokolle/' . $ub1 . '"') && str_contains($ansicht, 'aria-current="page"'),
         'Protokoll b1k: Inhalt wie im PDF, Prüfsumme, Vorgänger, Navigation markiert');
     $durch = array_filter(array_merge($marken, ['/berichte/', 'Verlauf', 'Integrität', 'Korrektur anlegen', 'kundenmodus']), static fn (string $m): bool => str_contains($ansicht, $m));
-    gleich(array_values($durch), [], 'Protokoll: ohne Eventworx-Verweis, Lebenslauf, Integrität, Links und Knöpfe des Personals');
+    gleich(array_values($durch), [], 'Protokoll: ohne Verweis nach Rentalmanagement oder Eventworx, Lebenslauf, Integrität, Links und Knöpfe des Personals');
     $alt1 = $seiten['/kundenbereich/protokolle/' . $ub1]['text'];
     pruefe(str_contains($alt1, 'durch eine Korrektur ersetzt') && str_contains($alt1, 'href="/kundenbereich/protokolle/' . $ub1k . '"'), 'ersetzte Fassung: Hinweis mit Link auf die gültige');
     pruefe(str_contains($start['text'], 'Ihre Protokolle') && str_contains($start['text'], $nummer(1, 2)) && str_contains($ort, $nummer(1, 2)) && !str_contains($ort, $nummer(2)),
@@ -1564,7 +1579,7 @@ try {
     pruefe($karte['status'] === 200 && str_contains($karte['text'], 'id="kundenbereich"') && str_contains($karte['text'], 'href="/kunden/' . $kunden['k1'] . '?tab=protokolle"')
         && str_contains($karte['text'], 'Zuletzt im Kundenbereich als PDF geladen') && str_contains($karte['text'], 'Der Kunde sieht den Bericht')
         && str_contains($karte['text'], 'action="/berichte/' . $ub1k . '/kundenbereich"'), 'Bericht b1k: Karte „Kundenbereich“ – zugeordnet, sichtbar, zuletzt geladen, Formular');
-    pruefe(str_contains(anfrage($basis, $planung['dose'], 'GET', '/berichte/' . $ub4)['text'], 'Vorschlag: <strong>' . htmlspecialchars($kundeK1)), 'Bericht b4: Vorschlag K1 aus Eventworx');
+    pruefe(str_contains(anfrage($basis, $planung['dose'], 'GET', '/berichte/' . $ub4)['text'], 'Vorschlag: <strong>' . htmlspecialchars($kundeK1)), 'Bericht b4: Vorschlag K1 aus einem alten Eventworx-Verweis');
     $tabP = anfrage($basis, $planung['dose'], 'GET', '/kunden/' . $kunden['k1'] . '?tab=protokolle');
     pruefe(str_contains($tabP['text'], $nummer(1, 2)) && str_contains($tabP['text'], 'Entwurf #' . $ub3) && str_contains($tabP['text'], 'nach dem Abschluss')
         && str_contains($tabP['text'], 'ohne PDF') && str_contains($tabP['text'], $nummer(4)) && !str_contains($tabP['text'], $nummer(2)),

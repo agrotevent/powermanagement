@@ -51,7 +51,8 @@ $datum = static fn (string $d): string => preg_match('/^(\d{4})-(\d{2})-(\d{2})$
                 <tr>
                     <td data-label="Bericht"><a href="/berichte/<?= (int) $b['id'] ?>"><strong><?= View::e($b['nummer'] ?? ('Entwurf #' . $b['id'])) ?></strong></a>
                         <?= (int) $b['fassung'] > 1 ? '<span class="small muted">Fassung ' . (int) $b['fassung'] . '</span>' : '' ?>
-                        <?php if ((string) $b['ewx_nummer'] !== ''): ?><div class="small muted">Eventworx <?= View::e($b['ewx_nummer']) ?></div><?php endif; ?></td>
+                        <?php if ((string) ($b['rm_nummer'] ?? '') !== ''): ?><div class="small muted">Rentalmanagement <?= View::e((string) $b['rm_nummer']) ?></div>
+                        <?php elseif ((string) $b['ewx_nummer'] !== ''): ?><div class="small muted">Eventworx <?= View::e($b['ewx_nummer']) ?></div><?php endif; ?></td>
                     <td data-label="Stand"><span class="badge <?= $klasse[$b['status']] ?? '' ?>"><?= View::e(BerichtService::STATUS[$b['status']] ?? $b['status']) ?></span></td>
                     <td data-label="Kunde"><?= View::e($b['kunde_name'] !== '' ? $b['kunde_name'] : '–') ?></td>
                     <td data-label="Veranstaltung"><?= View::e($b['veranstaltung'] !== '' ? $b['veranstaltung'] : '–') ?></td>

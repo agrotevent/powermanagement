@@ -10,10 +10,8 @@
  * @var list<array<string,mixed>> $nachweise Pruefnachweise::fuerPersonal()
  * @var bool $darfNachweise
  * @var list<array{id:int,name:string}> $standorte
- * @var list<array<string,mixed>> $vorgaenge
  * @var list<array<string,mixed>> $inventar
  * @var array<string,mixed> $eingabe
- * @var bool $eingerichtet Eventworx eingerichtet
  */
 use App\Kunden\Kundenbereich;
 use App\Kunden\Pruefnachweise;
@@ -28,7 +26,7 @@ $gesperrt = Kundenbereich::kundeSperre($id) !== null;
 $statusKlasse = ['entwurf' => '', 'freigegeben' => 'ok', 'zurueckgezogen' => 'warn'];
 $fristKlasse = ['gueltig' => 'ok', 'laeuft_ab' => 'warn', 'abgelaufen' => 'bad', 'unbekannt' => ''];
 $neu = ($eingabe['form'] ?? '') === 'nachweis' ? $eingabe : [];
-$felder = ['standorte' => $standorte, 'vorgaenge' => $vorgaenge, 'inventar' => $inventar];
+$felder = ['standorte' => $standorte, 'inventar' => $inventar];
 ?>
 <div class="card">
     <div class="card-head"><h2>Prüfnachweise</h2><span class="hint">DGUV V3 – Prüfungen der Geräte, nicht der Anlage</span></div>
@@ -110,27 +108,6 @@ $felder = ['standorte' => $standorte, 'vorgaenge' => $vorgaenge, 'inventar' => $
     </div>
     <div class="card-footer"><button class="btn btn-primary" type="submit">Hinterlegen</button></div>
 </form>
-<div class="card mt" id="aus-eventworx">
-    <div class="card-head"><h2>Aus Eventworx übernehmen</h2><span class="hint">PDFs am Auftrag oder Lieferschein</span></div>
-    <div class="card-body">
-        <?php if (!$eingerichtet): ?>
-            <p class="muted mb0">Eventworx ist nicht eingerichtet (Systemeinstellungen).</p>
-        <?php elseif ($vorgaenge === []): ?>
-            <p class="muted mb0">Erst unter „Vorgänge“ einen Eventworx-Auftrag oder -Lieferschein dieses Kunden verknüpfen.</p>
-        <?php else: ?>
-            <div class="aktionen-zeile">
-                <?php foreach ($vorgaenge as $vg): ?>
-                    <form method="post" action="<?= View::e($basis . 'eventworx') ?>" data-laeuft="liest Dateien …" data-laeuft-seite>
-                        <?= Csrf::field() ?><input type="hidden" name="vorgang" value="<?= (int) $vg['id'] ?>">
-                        <button class="btn btn-sm" type="submit"><?= View::e((\App\Services\Eventworx::ART_NAMEN[(string) $vg['ewx_art']] ?? 'Vorgang') . ' ' . (string) $vg['ewx_nummer']) ?></button></form>
-                <?php endforeach; ?>
-            </div>
-        <?php endif; ?>
-        <p class="help">Gezeigt werden Dateien, die in Eventworx am Auftrag oder Lieferschein hochgeladen sind. Prüfberichte aus
-            „Werkstatt → Prüfungen“ (am Gerät) sind über die Schnittstelle noch nicht nachgewiesen – bitte von Hand hinterlegen.
-            Übernommen wird nur, was du auswählst; Prüfdatum und Frist trägst du aus dem Protokoll ein.</p>
-    </div>
-</div>
 <?php else: ?>
     <p class="notice mt">Prüfnachweise hinterlegen und freigeben darf, wer das Recht „Prüfnachweise (DGUV V3) …“ hat.</p>
 <?php endif; ?>

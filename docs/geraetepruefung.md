@@ -518,8 +518,8 @@ tragen das Einfrieren, die Prüfsumme, das Siegel und das gespeicherte PDF
   Kundengerät, wenn sein Nachweis beim Unterschreiben nicht angelegt werden
   konnte – dann nur für seinen Kunden.
 - Die Angaben aus dem Bericht lassen sich am Nachweis **nicht ändern**, nur
-  Location, Vorgang, Mietzeit und Hinweis. Ein Bericht wird höchstens
-  einmal Nachweis.
+  Location, Mietzeit und Hinweis. Ein Bericht wird höchstens einmal
+  Nachweis.
 - **Korrektur:** Ein noch nicht freigegebener Nachweis der alten Fassung
   wird zurückgezogen; ein freigegebener bleibt (Hinweis beim Unterschreiben
   – bitte zurückziehen, sobald der neue freigegeben ist). Der Nachweis eines
@@ -562,7 +562,7 @@ Lesen, Listen und PDFs gehen weiter.
 - **Anschrift und Kontakt am Kunden sind freiwillig** – nur für den
   Auftraggeber im Prüfbericht und die Datei für das Prüfgerät; leeren geht
   jederzeit (der eingefrorene Bericht behält seine Kopie). Nie im
-  Kundenbereich, nie im Audit-Log; aus Eventworx kommen sie nicht.
+  Kundenbereich, nie im Audit-Log; aus Rentalmanagement kommen sie nicht.
 - **Prüfernamen** stehen in Prüfungen und Berichten als Pflichtangabe.
 - **Die Datei für das Prüfgerät** enthält Kundendaten und bleibt beim
   Betreiber (Download von Hand, nie zwischengespeichert).

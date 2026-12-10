@@ -28,15 +28,15 @@ final class Permissions
             'berichte.view'      => 'Übergabeberichte ansehen und als PDF laden (ohne „ausfüllen“ nur abgeschlossene, nur mit Freigabe für den Standort und im freigegebenen Datenzeitraum)',
             'berichte.manage'    => 'Übergabeberichte anlegen, ausfüllen und vom Kunden unterschreiben lassen; Prüfgeräte pflegen (nur Standorte mit „bearbeiten“)',
             'berichte.pruefen'   => 'Als Prüfer unterschreiben, ohne Kunde abschließen, zurückziehen, Korrektur anlegen (nur mit hinterlegter Qualifikation)',
-            'berichte.eventworx' => 'Kundendaten aus Eventworx suchen und übernehmen (Eventworx zeigt dort alle Vorgänge)',
+            'berichte.rental'    => 'Kundendaten aus Rentalmanagement suchen und übernehmen (die Suche zeigt alle Projekte und Firmen der Merkliste)',
         ],
         // Für Kundenzugänge selbst gibt es kein Recht: sie haben keine Rolle
         // und keine Rechte (Auth::permissions() = []), das Tor im Router
         // lässt sie nur in den Kundenbereich (App\Kunden\Kundenbereich).
         'Kunden & Kundenbereich' => [
-            'kunden.view'        => 'Kunden mit ihren Protokollen, Prüfnachweisen und Eventworx-Vorgängen ansehen (Zugänge, Freigaben und Abrufe nur mit „Kunden pflegen“)',
-            'kunden.manage'      => 'Kunden und Kundenzugänge pflegen, Übergabeberichte zuordnen, Vorgänge verknüpfen; Standorte freigeben und Zugänge ausgeben nur mit „Alle Standorte, Anlagen und Messdaten“',
-            'kunden.nachweise'   => 'Prüfnachweise (DGUV V3) hochladen, aus Eventworx übernehmen, freigeben und zurückziehen',
+            'kunden.view'        => 'Kunden mit ihren Protokollen und Prüfnachweisen ansehen (Zugänge, Freigaben und Abrufe nur mit „Kunden pflegen“)',
+            'kunden.manage'      => 'Kunden und Kundenzugänge pflegen, Übergabeberichte zuordnen, mit einer Firma in Rentalmanagement verknüpfen (mit „Kundendaten aus Rentalmanagement“); Standorte freigeben und Zugänge ausgeben nur mit „Alle Standorte, Anlagen und Messdaten“',
+            'kunden.nachweise'   => 'Prüfnachweise (DGUV V3) hochladen, freigeben und zurückziehen',
         ],
         // Prüflinge sind kein Standort-Bestand: wer „ansehen“ hat, sieht alle
         // (eigene wie die der Kunden). Kundenzugänge erreichen die Seiten nie
@@ -135,7 +135,7 @@ final class Permissions
                     'dashboard.view', 'anlagen.view', 'anlagen.manage', 'anlagen.scope.all', 'stecker.manage',
                     'karte.view', 'plans.manage', 'leitungen.manage', 'statistik.view', 'statistik.export',
                     'datenquellen.view', 'inventory.pull', 'inventar.manage',
-                    'berichte.view', 'berichte.manage', 'berichte.eventworx',
+                    'berichte.view', 'berichte.manage', 'berichte.rental',
                     'kunden.view', 'kunden.manage', 'kunden.nachweise',
                     'geraetepruefung.view', 'geraetepruefung.manage',
                 ],
@@ -146,7 +146,7 @@ final class Permissions
                 'permissions' => [
                     'dashboard.view', 'anlagen.view', 'anlagen.manage', 'karte.view', 'leitungen.manage',
                     'statistik.view', 'datenquellen.view', 'steuern', 'steuern.protokoll',
-                    'berichte.view', 'berichte.manage', 'berichte.eventworx', 'berichte.pruefen',
+                    'berichte.view', 'berichte.manage', 'berichte.rental', 'berichte.pruefen',
                     'kunden.view', 'kunden.nachweise',
                     'geraetepruefung.view', 'geraetepruefung.manage', 'geraetepruefung.unterschreiben',
                 ],

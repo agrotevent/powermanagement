@@ -8,7 +8,7 @@ use App\Kunden\KundenEinstellungen;
 use App\Messung\Influx;
 use App\Messung\Messdaten;
 use App\Messung\Mqtt;
-use App\Services\Eventworx;
+use App\Services\Rentalmanagement;
 use App\Services\LocationSync;
 use App\Support\Audit;
 use App\Support\Config;
@@ -28,7 +28,7 @@ final class EinstellungenController extends Controller
                 'mqtt'    => Settings::geheimnisHinterlegt(Settings::GEHEIM_MQTT_KENNWORT),
                 'repo'    => LocationSync::tokenQuelle(),
             ],
-            'eventworx' => Eventworx::zustand(),
+            'rental'    => Rentalmanagement::zustand(),
             'berichte'  => Einstellungen::alle(),
             'kundenbereich' => KundenEinstellungen::alle() + [
                 'adresse'          => KundenEinstellungen::adresse(),
@@ -176,10 +176,10 @@ final class EinstellungenController extends Controller
         $this->redirect('/system/einstellungen#kundenbereich');
     }
 
-    /** Eventworx: Mandant und API-Token – das Token gilt nur für den Host, für den es eingetragen wird. */
-    public function eventworx(Request $request): void
+    /** Rentalmanagement: Adresse und Schlüssel – der Schlüssel gilt nur für die Adresse, für die er eingetragen wird. */
+    public function rental(Request $request): void
     {
-        $ergebnis = Eventworx::einstellungenSpeichern($request->str('eventworx_adresse'), $request->str('eventworx_token'));
+        $ergebnis = Rentalmanagement::einstellungenSpeichern($request->str('rental_adresse'), $request->str('rental_schluessel'));
         if (!$ergebnis['ok']) {
             Flash::error($ergebnis['message']);
         } elseif (!empty($ergebnis['warnung'])) {
@@ -187,16 +187,36 @@ final class EinstellungenController extends Controller
         } else {
             Flash::success($ergebnis['message']);
         }
-        $this->redirect('/system/einstellungen');
+        $this->redirect('/system/einstellungen#rental');
     }
 
-    public function eventworxPruefen(Request $request): void
+    /** „Prüfen“: GET me bei Rentalmanagement – ohne die Sitzung zu halten; die Meldungen kommen danach. */
+    public function rentalPruefen(Request $request): void
     {
-        // Zwei Anfragen an Eventworx (Drossel, bis 12 s je Versuch) – ohne
-        // die Sitzung zu halten; die Meldung kommt danach.
-        $ergebnis = Session::ohneSperre(static fn (): array => Eventworx::verbindungTesten());
+        $ergebnis = Session::ohneSperre(static fn (): array => Rentalmanagement::pruefen());
         $ergebnis['ok'] ? Flash::success($ergebnis['message']) : Flash::error($ergebnis['message']);
-        $this->redirect('/system/einstellungen');
+        foreach ($ergebnis['warnungen'] as $w) {
+            Flash::warning($w);
+        }
+        $this->redirect('/system/einstellungen#rental');
+    }
+
+    /**
+     * „Abgleichen“: die Merkliste (Firmen, Projekte, Aufträge) – ohne die
+     * Sitzung zu halten, nur einer zur Zeit, während eines Updates schreibt er
+     * nichts (Rentalmanagement::abgleichen()).
+     */
+    public function rentalAbgleichen(Request $request): void
+    {
+        $ergebnis = Session::ohneSperre(static fn (): array => Rentalmanagement::abgleichen($request->bool('voll')));
+        if ($ergebnis['ok']) {
+            Flash::success($ergebnis['message']);
+        } elseif (in_array($ergebnis['code'] ?? '', ['wartung', 'laeuft'], true)) {
+            Flash::warning($ergebnis['message']);
+        } else {
+            Flash::error($ergebnis['message']);
+        }
+        $this->redirect('/system/einstellungen#rental');
     }
 
     public function pruefen(Request $request): void

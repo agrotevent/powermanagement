@@ -2,15 +2,15 @@
 /**
  * Die Angaben eines Prüfnachweises – im Formular „Prüfnachweis hinterlegen“
  * und beim Bearbeiten. Alles kommt aus dem Prüfprotokoll; das PDF selbst wird
- * nicht ausgewertet. Location nur aus den Freigaben des Kunden, Vorgang nur
- * seine, Inventar nur mit „Datenquellen ansehen“ (sonst fehlt die Auswahl).
+ * nicht ausgewertet. Location nur aus den Freigaben des Kunden, Inventar nur
+ * mit „Datenquellen ansehen“ (sonst fehlt die Auswahl). Ein früherer
+ * Eventworx-Vorgang eines älteren Nachweises steht nur als Text da und
+ * bleibt beim Speichern, wie er ist.
  *
  * @var string $p Präfix der Feld-IDs (eindeutig je Formular)
  * @var array<string,mixed> $w Werte (Eingabe nach einem Fehler oder der Nachweis)
  * @var list<array{id:int,name:string}> $standorte Pruefnachweise::standorte()
- * @var list<array<string,mixed>> $vorgaenge Pruefnachweise::vorgaenge()
  * @var list<array<string,mixed>> $inventar Pruefnachweise::inventar()
- * @var bool $bezeichnungOptional (aus Eventworx: leer = der Dateiname)
  */
 use App\Kunden\Pruefnachweise;
 use App\Support\View;
@@ -24,10 +24,9 @@ if ($site > 0 && !in_array($site, array_column($orte, 'id'), true)) {
     $orte[] = ['id' => $site, 'name' => $v('standort_name') !== '' ? $v('standort_name') : 'Location #' . $site];
 }
 $art = static fn (string $a): string => match ($a) { 'order' => 'Auftrag', 'deliverynote' => 'Lieferschein', default => 'Vorgang' };
-$optional = !empty($bezeichnungOptional);
 ?>
-<div class="field"><label for="<?= View::e($p) ?>-bez">Gerät / Bezeichnung<?= $optional ? ' (leer: der Dateiname)' : '' ?></label>
-    <input id="<?= View::e($p) ?>-bez" name="bezeichnung"<?= $optional ? '' : ' required minlength="2"' ?> maxlength="255" value="<?= View::e($v('bezeichnung')) ?>"
+<div class="field"><label for="<?= View::e($p) ?>-bez">Gerät / Bezeichnung</label>
+    <input id="<?= View::e($p) ?>-bez" name="bezeichnung" required minlength="2" maxlength="255" value="<?= View::e($v('bezeichnung')) ?>"
         placeholder="z. B. Verteiler PD63-07 oder Sammelnachweis 32 Geräte"></div>
 <div class="field-row">
     <div class="field"><label for="<?= View::e($p) ?>-inv">Inventarnummer</label>
@@ -60,16 +59,8 @@ $optional = !empty($bezeichnungOptional);
         <?php endforeach; ?>
     </select>
     <?php if ($standorte === []): ?><p class="help">Zur Auswahl stehen die Locations aus den Freigaben des Kunden – er hat noch keine.</p><?php endif; ?></div>
-<?php if ($vorgaenge !== []): ?>
-    <div class="field"><label for="<?= View::e($p) ?>-vorgang">Eventworx-Vorgang</label>
-        <select id="<?= View::e($p) ?>-vorgang" name="vorgang_id">
-            <option value="">– keiner –</option>
-            <?php foreach ($vorgaenge as $vg): ?>
-                <option value="<?= (int) $vg['id'] ?>"<?= (int) $v('vorgang_id') === (int) $vg['id'] ? ' selected' : '' ?>><?= View::e(trim($art((string) $vg['ewx_art']) . ' '
-                    . (string) $vg['ewx_nummer'] . ((string) $vg['titel'] !== '' ? ' · ' . (string) $vg['titel'] : ''))) ?></option>
-            <?php endforeach; ?>
-        </select>
-        <p class="help">Ohne eigene Mietzeit gilt die des Vorgangs.</p></div>
+<?php if ($v('vorgang_nummer') !== ''): ?>
+    <p class="help">Früherer Eventworx-Vorgang: <?= View::e(trim($art($v('vorgang_art')) . ' ' . $v('vorgang_nummer'))) ?> – bleibt, wie er ist.</p>
 <?php endif; ?>
 <div class="field-row">
     <div class="field"><label for="<?= View::e($p) ?>-von">Mietzeit von</label>

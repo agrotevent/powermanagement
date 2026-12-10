@@ -88,50 +88,23 @@ echo json_encode(["results" => [["statement_id" => 0], ["statement_id" => 1], ["
 $influxPort = freierPort();
 hintergrund(['php', '-S', '127.0.0.1:' . $influxPort, $ordner . '/influx.php'], ['PHP_CLI_SERVER_WORKERS' => '4']);
 
-// ------------------------------------------------------------ träges Eventworx
-// Wie in tests/sitzung.php: der Mandant als Attrappe (job, job/<id>, file/list,
-// file/<id>), jede Antwort so spät, wie in der Datei steht. Die
-// Kundenverwaltung wartet darauf – auch, wenn währenddessen ein Update beginnt.
-$ewxVerzoegerung = $ordner . '/eventworx-verzoegerung';
-file_put_contents($ewxVerzoegerung, '0');
-$ewxToken = 'pruefung-' . bin2hex(random_bytes(12));
-$ewxJob = App\Services\Eventworx::demo()[0];
-$ewxDatei = '6650a1f2c9e77a1b000000bb';
-file_put_contents($ordner . '/eventworx-job.json', json_encode($ewxJob));
-file_put_contents($ordner . '/eventworx.php', '<?php
-usleep((int) ((float) @file_get_contents(' . var_export($ewxVerzoegerung, true) . ') * 1000000));
-$pfad = (string) parse_url((string) $_SERVER["REQUEST_URI"], PHP_URL_PATH);
-header("Content-Type: application/json");
-if (($_SERVER["HTTP_S_API_TOKEN"] ?? "") !== ' . var_export($ewxToken, true) . ') {
-    http_response_code(401);
-    echo json_encode(["success" => false, "errorCode" => "ACCESS_DENIED"]);
-    return;
-}
-$job = json_decode((string) file_get_contents(' . var_export($ordner . '/eventworx-job.json', true) . '), true);
-if ($pfad === "/backend/check/ping") {
-    echo json_encode(["success" => true, "data" => "pong"]);
-} elseif ($pfad === "/backend/job") {
-    echo json_encode(["success" => true, "total" => 1, "data" => [$job]]);
-} elseif ($pfad === "/backend/job/" . $job["id"]) {
-    echo json_encode(["success" => true, "data" => $job]);
-} elseif ($pfad === "/backend/file/list") {
-    echo json_encode(["success" => true, "total" => 1, "data" => [["id" => ' . var_export($ewxDatei, true) . ', "documentName" => "Pruefprotokoll Update.pdf",
-        "contentType" => "application/pdf", "path" => "/job/documents/P-1", "ownerDocumentId" => $job["id"]]]]);
-} elseif ($pfad === "/backend/file/" . ' . var_export($ewxDatei, true) . ') {
-    header("Content-Type: application/pdf");
-    echo "%PDF-1.4\n% Update\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
-} else {
-    http_response_code(404);
-    echo json_encode(["success" => false, "errorCode" => "NOT_FOUND"]);
-}
-');
-$ewxPort = freierPort();
-hintergrund(['php', '-S', '127.0.0.1:' . $ewxPort, $ordner . '/eventworx.php'], ['PHP_CLI_SERVER_WORKERS' => '4']);
-$ewxBasis = 'http://127.0.0.1:' . $ewxPort;
+// ------------------------------------------------------------ träges Rentalmanagement
+// Wie in tests/sitzung.php: die offene Schnittstelle als Attrappe
+// (tests/hilfen/rental-attrappe.php), jede Antwort so spät, wie in der Datei
+// steht. „Abgleichen“ wartet darauf – auch, wenn währenddessen ein Update beginnt.
+$rmOrdner = $ordner . '/rm';
+mkdir($rmOrdner, 0700, true);
+$rmVerzoegerung = $rmOrdner . '/verzoegerung';
+file_put_contents($rmVerzoegerung, '0');
+$rmToken = 'rm_ab12cd34_' . bin2hex(random_bytes(16));
+file_put_contents($rmOrdner . '/token', $rmToken);
+$rmPort = freierPort();
+hintergrund(['php', '-S', '127.0.0.1:' . $rmPort, $wurzel . '/tests/hilfen/rental-attrappe.php'], ['PHP_CLI_SERVER_WORKERS' => '4', 'RM_ATTRAPPE_ORDNER' => $rmOrdner]);
+$rmBasis = 'http://127.0.0.1:' . $rmPort;
 
 // ------------------------------------------------------------ Instanz
 $vorlage = is_file($wurzel . '/config/config.php') ? $wurzel . '/config/config.php' : $wurzel . '/config/config.example.php';
-$konfig = static function (bool $demo, string $verzeichnis) use ($vorlage, $ordner, $git, $influxPort, $ewxBasis): string {
+$konfig = static function (bool $demo, string $verzeichnis) use ($vorlage, $ordner, $git, $influxPort): string {
     return '<?php
 $c = require ' . var_export($vorlage, true) . ';
 $c["app"]["demo"] = ' . var_export($demo, true) . ';
@@ -142,7 +115,7 @@ $c["database"]["driver"] = "sqlite";
 $c["database"]["path"] = ' . var_export($ordner . '/datenbank.sqlite', true) . ';
 $c["update"]["verzeichnis"] = ' . var_export($verzeichnis, true) . ';
 $c["update"]["git_verzeichnis"] = ' . var_export($git, true) . ';
-$c["eventworx"]["basis"] = ' . var_export($ewxBasis, true) . ';
+$c["rental"]["lokal_http"] = true;
 return $c;
 ';
 };
@@ -2408,11 +2381,11 @@ echo json_encode($antwort, JSON_UNESCAPED_UNICODE);
     pruefe($r['status'] === 200 && str_contains($r['text'], UpdateService::GESPERRT_KUNDE) && str_contains($r['text'], 'name="kennwort"') && Einrichtung::finden($link['token']) !== null,
         'Einrichtungslink + Schreibsperre: Meldung auf der Seite, das Formular steht, der Link gilt weiter');
     // Kundenverwaltung (Personal): zurück auf die Seite, von der es kam – die
-    // Antwort auf ein Formular (Treffer, Dateien am Vorgang) gibt es nicht als Seite.
+    // Antwort auf ein Formular (Treffer der Firmensuche) gibt es nicht als Seite.
     $hier = 'http://127.0.0.1:' . $port;
     foreach ([
-        ['/kunden/' . $kdId . '/eventworx/verknuepfen', '/kunden/' . $kdId . '/eventworx/suche', '/kunden/' . $kdId],
-        ['/kunden/' . $kdId . '/nachweise/eventworx/uebernehmen', '/kunden/' . $kdId . '/nachweise/eventworx', '/kunden/' . $kdId],
+        ['/kunden/' . $kdId . '/rental/verknuepfen', '/kunden/' . $kdId . '/rental/suche', '/kunden/' . $kdId],
+        ['/kunden/' . $kdId . '/rental/loesen', '/kunden/' . $kdId . '/rental/suche', '/kunden/' . $kdId],
         ['/kunden/' . $kdId . '/freigabe', '/kunden/' . $kdId . '?tab=freigaben', '/kunden/' . $kdId . '?tab=freigaben'],
         ['/kunden/' . $kdId . '/nachweise/hochladen', null, '/kunden/' . $kdId],
         ['/berichte/1/kundenbereich', null, '/berichte/1'],
@@ -2423,41 +2396,26 @@ echo json_encode($antwort, JSON_UNESCAPED_UNICODE);
     pruefe(str_contains($aufruf($port, $a['dose'], 'GET', '/kunden/' . $kdId)['text'], UpdateService::GESPERRT), 'Kundenverwaltung + Schreibsperre: die Meldung des Personals');
     $schreiben('wartung', null);
 
-    // Eventworx: Verknüpfen wartet kurz (unter 30 s) – angemeldet, das Update wartet auf
-    // es und sichert danach; Übernehmen wartet oft länger und fragt vor dem Schreiben noch
-    // einmal: Kam das Update dazwischen, steht die Liste mit Auswahl und Angaben wieder da.
-    $r = $aufruf($port, $a['dose'], 'POST', '/system/einstellungen/eventworx', ['_token' => $a['token'], 'eventworx_adresse' => $ewxBasis, 'eventworx_token' => $ewxToken]);
-    gleich($r['status'], 302, 'Eventworx der Instanz auf die Attrappe eingestellt');
-    $r = $aufruf($port, $a['dose'], 'POST', '/kunden/' . $kdId . '/eventworx/suche', ['_token' => $a['token'], 'q' => (string) $ewxJob['jobNumber']]);
-    pruefe($r['status'] === 200 && str_contains($r['text'], (string) $ewxJob['jobNumber']), 'Eventworx-Suche der Kundenverwaltung (Treffer gemerkt)');
-    $vorgaenge = static fn (): int => (int) Database::scalar('SELECT COUNT(*) FROM kunden_vorgaenge WHERE kunde_id = ?', [$kdId]);
-    file_put_contents($ewxVerzoegerung, '2');
-    $r = $waehrendWartungAn('/kunden/' . $kdId . '/eventworx/verknuepfen', ['job_id' => (string) $ewxJob['id'], 'bestaetigt' => '1'], 0.7, 150);
-    file_put_contents($ewxVerzoegerung, '0');
-    pruefe($r['belegt'] === true && $r['status'] === 302 && $r['rc'] === 0, 'Verknüpfen wartet auf Eventworx: angemeldet, darauf wartet das Update');
-    pruefe($r['skript'] !== null && $r['post'] !== null && $r['skript'] >= $r['post'] && str_contains($r['ausgabe'], 'Laufende Änderungen sind fertig'),
-        sprintf('wartung_an wartet, bis das Verknüpfen fertig ist (Sperre %.1f–%.1f s, Verknüpfen bis %.1f s)', $r['skript_start'] ?? -1, $r['skript'] ?? -1, $r['post'] ?? -1));
-    gleich($vorgaenge(), 1, 'Verknüpfen von vor der Schreibsperre: verknüpft, bevor das Update sichert');
-    $schreiben('wartung', null);
-    $vid = (int) Database::scalar('SELECT id FROM kunden_vorgaenge WHERE kunde_id = ?', [$kdId]);
-    $r = $aufruf($port, $a['dose'], 'POST', '/kunden/' . $kdId . '/nachweise/eventworx', ['_token' => $a['token'], 'vorgang' => (string) $vid]);
-    pruefe($r['status'] === 200 && str_contains($r['text'], 'Pruefprotokoll Update.pdf'), 'Dateien am Vorgang (Liste gemerkt)');
-    $norm = 'Norm ' . $kennung;
-    $wahl = ['vorgang' => (string) $vid, 'datei' => [$ewxDatei], 'geprueft_am' => date('Y-m-d', time() - 2 * 86400), 'norm' => $norm, 'freigeben' => '1'];
-    $uebernommen = static fn (): int => (int) Database::scalar("SELECT COUNT(*) FROM pruefnachweise WHERE kunde_id = ? AND quelle = 'ewx_vorgang'", [$kdId]);
-    file_put_contents($ewxVerzoegerung, '2');
-    $r = $waehrendWartungAn('/kunden/' . $kdId . '/nachweise/eventworx/uebernehmen', $wahl, 0.7, 150);
-    file_put_contents($ewxVerzoegerung, '0');
-    pruefe($r['belegt'] === true && $r['rc'] === 0 && $r['skript'] !== null && $r['post'] !== null && $r['skript'] >= $r['post'],
-        sprintf('Übernehmen wartet auf Eventworx: angemeldet, wartung_an wartet bis zum Ende (Sperre %.1f–%.1f s, Übernehmen bis %.1f s)',
+    // Rentalmanagement „Abgleichen“: wartet auf dort (je Liste 2 s) – angemeldet, das Update
+    // wartet auf es; vor jedem Schreiben fragt es die Schreibsperre noch einmal: Kam das Update
+    // dazwischen, steht nichts in der Merkliste, und die Meldung sagt es.
+    $r = $aufruf($port, $a['dose'], 'POST', '/system/einstellungen/rental', ['_token' => $a['token'], 'rental_adresse' => $rmBasis, 'rental_schluessel' => $rmToken]);
+    gleich($r['status'], 302, 'Rentalmanagement der Instanz auf die Attrappe eingestellt');
+    $merkliste = static fn (): int => (int) Database::scalar('SELECT (SELECT COUNT(*) FROM rm_firmen) + (SELECT COUNT(*) FROM rm_projekte) + (SELECT COUNT(*) FROM rm_auftraege)');
+    $merklisteVorher = $merkliste();
+    file_put_contents($rmVerzoegerung, '2');
+    $r = $waehrendWartungAn('/system/einstellungen/rental/abgleichen', [], 0.7, 150);
+    file_put_contents($rmVerzoegerung, '0');
+    pruefe($r['belegt'] === true && $r['status'] === 302 && $r['rc'] === 0 && $r['skript'] !== null && $r['post'] !== null && $r['skript'] >= $r['post'],
+        sprintf('Abgleichen wartet auf Rentalmanagement: angemeldet, wartung_an wartet bis zum Ende (Sperre %.1f–%.1f s, Abgleich bis %.1f s)',
             $r['skript_start'] ?? -1, $r['skript'] ?? -1, $r['post'] ?? -1));
-    gleich($uebernommen(), 0, 'Übernehmen, während das Update begann: nichts übernommen (es fragte vor dem Schreiben noch einmal)');
-    pruefe($r['status'] === 200 && str_contains($r['text'], 'action="/kunden/' . $kdId . '/nachweise/eventworx/uebernehmen"')
-        && preg_match('/value="' . $ewxDatei . '" checked/', $r['text']) === 1 && str_contains($r['text'], 'value="' . $norm . '"')
-        && str_contains($r['text'], UpdateService::NICHTS_UEBERNOMMEN), 'Übernehmen, während das Update begann: die Liste mit Auswahl, Angaben und Meldung wieder da');
+    gleich($merkliste(), $merklisteVorher, 'Abgleichen, während das Update begann: nichts in die Merkliste geschrieben (es fragte vor dem Schreiben noch einmal)');
+    pruefe((int) Database::scalar("SELECT COUNT(*) FROM settings WHERE setting_key = 'rental.abgleich_am'") === 0, '… und kein Stand des Abgleichs');
+    $r = $aufruf($port, $a['dose'], 'GET', '/system/einstellungen');
+    pruefe(str_contains($r['text'], 'Gerade läuft ein Update – die Merkliste ist nicht (weiter) abgeglichen.'), 'Abgleichen, während das Update begann: die Meldung kommt an');
     $schreiben('wartung', null);
-    $r = $aufruf($port, $a['dose'], 'POST', '/kunden/' . $kdId . '/nachweise/eventworx/uebernehmen', ['_token' => $a['token']] + $wahl);
-    pruefe($r['status'] === 302 && $uebernommen() === 1, 'nach dem Update: dieselbe Wahl übernommen (Gegenprobe)');
+    $r = $aufruf($port, $a['dose'], 'POST', '/system/einstellungen/rental/abgleichen', ['_token' => $a['token']]);
+    pruefe($r['status'] === 302 && $merkliste() === 11, 'nach dem Update: abgeglichen (Gegenprobe: 4 Firmen, 4 Projekte, 3 Aufträge)');
 
     // Demo-Modus: Seite mit Hinweis, kein Abzeichen
     $d = $anmelden($demoPort, $kennung . '-admin');

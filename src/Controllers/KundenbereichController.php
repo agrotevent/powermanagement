@@ -31,7 +31,7 @@ use App\Support\View;
  * Was Kunden sehen, kommt aus Freigaben am Kunden und aus ausdrücklicher
  * Zuordnung – nie aus dem Standort allein: jede ID aus der Adresse geht über
  * KundenSicht gegen den Kunden, fremd und nicht vorhanden geben dieselbe
- * 404. Eventworx wird von hier aus nie gefragt; nichts hier wartet auf
+ * 404. Rentalmanagement wird von hier aus nie gefragt; nichts hier wartet auf
  * andere Dienste – nur Pläne und PDFs geben die Sitzung frei, bevor sie
  * gesendet werden (große Dateien über ein schwaches Mobilnetz).
  *

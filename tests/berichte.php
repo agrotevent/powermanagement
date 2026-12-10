@@ -68,9 +68,9 @@ $abschliessen = static function (int $id, string $nummer, ?string $pruefdatum = 
     Database::update('berichte', $id, $felder);
 };
 /** Inhalt als Browser-JSON speichern. */
-$speichern = static function (int $id, array $inhalt, string $ewx = ''): array {
+$speichern = static function (int $id, array $inhalt, string $rm = ''): array {
     $b = BerichtService::find($id);
-    return BerichtService::speichern($id, (int) $b['version'], json_encode($inhalt, JSON_UNESCAPED_UNICODE), $ewx);
+    return BerichtService::speichern($id, (int) $b['version'], json_encode($inhalt, JSON_UNESCAPED_UNICODE), $rm);
 };
 /** Alle Punkte der Kurzliste (Besichtigung, Erprobung) auf i.O. */
 $kurzlisteIo = static function (): array {
@@ -612,7 +612,7 @@ try {
     pruefe($kal !== null && $kal['bestaetigt'] === true, 'Warnung bestätigt');
     Settings::put('firma.name', '');
 
-    // ================================================== Kunde aus früherem Bericht, Eventworx-Verweis
+    // ================================================== Kunde aus früherem Bericht, Verweis auf Rentalmanagement
     $quelle = (int) BerichtService::anlegen($siteId, null, [])['id'];
     $qi = BerichtService::find($quelle)['inhalt'];
     $qi['kopf']['kunde']['firma'] = 'Vorkunde ' . $kennung;
@@ -620,31 +620,52 @@ try {
     $speichern($quelle, $qi);
     pruefe(!BerichtService::kundeAusBericht($id, $quelle)['ok'], 'Entwurf taugt nicht als Quelle');
     $abschliessen($quelle, $kennung . '-Q');
-    Database::update('berichte', $quelle, ['ewx_host' => 'firma.eventworx.biz', 'ewx_id' => '64f0c0de00000000000a1042', 'ewx_art' => 'order', 'ewx_nummer' => 'AU-1042', 'ewx_am' => gmdate('c'),
-        'ewx_kunde_ref' => '65c3716b43f4c400000a0001']);
+    $rmHost = 'https://rental.' . $kennung . '.example';
+    // Ein alter Eventworx-Verweis daneben kommt nicht mit – nur der auf Rentalmanagement.
+    Database::update('berichte', $quelle, ['rm_host' => $rmHost, 'rm_projekt_id' => '412', 'rm_nummer' => 'P-1042', 'rm_am' => gmdate('c'), 'rm_firma_id' => '87',
+        'ewx_host' => 'firma.eventworx.biz', 'ewx_id' => '64f0c0de00000000000a1042', 'ewx_art' => 'order', 'ewx_nummer' => 'AU-1042', 'ewx_kunde_ref' => '65c3716b43f4c400000a0001']);
     $_SESSION = [];
     $r = BerichtService::kundeAusBericht($id, $quelle);
     pruefe($r['ok'] && $r['kunde']['firma'] === 'Vorkunde ' . $kennung && $r['kunde']['quelle'] === 'bericht' && $r['projektleiter_kunde'] === 'Erika Musterfrau'
-        && ($r['eventworx']['nummer'] ?? '') === 'AU-1042', 'Kundendaten aus früherem Bericht');
-    gleich(array_keys(BerichtService::eventworxGeladen($id)), ['64f0c0de00000000000a1042'], 'Eventworx-Verweis in der Sitzung vorgemerkt');
-    pruefe(!array_key_exists('firma', BerichtService::eventworxGeladen($id)['64f0c0de00000000000a1042']), 'Sitzung ohne Kundendaten');
-    $r = $speichern($id, BerichtService::find($id)['inhalt'], '64f0c0de00000000000a1042');
+        && ($r['rental'] ?? null) === ['projekt_id' => '412', 'nummer' => 'P-1042'] && !array_key_exists('eventworx', $r), 'Kundendaten aus früherem Bericht, mit Verweis auf das Projekt');
+    gleich(array_keys(BerichtService::rentalGeladen($id)), ['412'], 'Verweis auf Rentalmanagement in der Sitzung vorgemerkt');
+    gleich(BerichtService::rentalGeladen($id)['412'] ?? null, ['nummer' => 'P-1042', 'host' => $rmHost, 'am' => BerichtService::rentalGeladen($id)['412']['am'] ?? '', 'firma_id' => '87'],
+        'Sitzung: nur Nummer, Adresse, Zeit und Firmen-Kennung – keine Kundendaten');
+    $r = $speichern($id, BerichtService::find($id)['inhalt'], '412');
     $b = BerichtService::find($id);
-    pruefe($r['ok'] && $b['ewx_nummer'] === 'AU-1042' && $b['ewx_host'] === 'firma.eventworx.biz', 'Autosave übernimmt den vorgemerkten Verweis');
-    gleich([BerichtService::eventworxGeladen($id)['64f0c0de00000000000a1042']['kunde_ref'] ?? null, $b['ewx_kunde_ref']],
-        ['65c3716b43f4c400000a0001', '65c3716b43f4c400000a0001'], 'die Kunden-Kennung kommt mit dem Verweis (Merkliste, Spalte ewx_kunde_ref)');
+    pruefe($r['ok'] && $b['rm_nummer'] === 'P-1042' && $b['rm_host'] === $rmHost && $b['rm_firma_id'] === '87' && $b['ewx_id'] === '',
+        'Autosave übernimmt den vorgemerkten Verweis samt Firma (die Kennung nur zum Vorschlag)');
     $gefaelscht = $b['inhalt'];
-    $gefaelscht['ewx_kunde_ref'] = 'ffffffffffffffffffffffff';
-    $gefaelscht['kopf']['eventworx'] = ['kunde_ref' => 'ffffffffffffffffffffffff'];
+    $gefaelscht['rm_firma_id'] = '999';
+    $gefaelscht['kopf']['rental'] = ['firma_id' => '999', 'projekt_id' => '999'];
     $speichern($id, $gefaelscht);
-    gleich(BerichtService::find($id)['ewx_kunde_ref'], '65c3716b43f4c400000a0001', 'eine Kunden-Kennung im Inhalt (gefälschtes Feld) wird ignoriert');
-    BerichtService::eventworxMerken($id, ['id' => '64f0c0de00000000000a1050', 'nummer' => 'AN-1050-01', 'art' => 'offer', 'host' => 'firma.eventworx.biz', 'kunde_ref' => 'K-10031']);
-    gleich(BerichtService::eventworxGeladen($id)['64f0c0de00000000000a1050']['kunde_ref'] ?? null, '', 'Merkliste: eine Kunden-Kennung, die keine ObjectId ist, wird leer');
-    pruefe(in_array('eventworx_uebernommen', array_column(BerichtService::ereignisse($id), 'ereignis'), true), 'Ereignis „eventworx_uebernommen“');
-    $r = $speichern($id, $b['inhalt'], 'AAAAAAAAAAAAAAAAAAAA');
-    pruefe($r['ok'] && BerichtService::find($id)['ewx_nummer'] === 'AU-1042' && $r['hinweise'] !== [], 'nicht geladener Vorgang wird nicht übernommen');
+    gleich([BerichtService::find($id)['rm_firma_id'], BerichtService::find($id)['rm_projekt_id'], isset(BerichtService::find($id)['inhalt']['kopf']['rental'])],
+        ['87', '412', false], 'ein Verweis im Inhalt (gefälschtes Feld) wird ignoriert');
+    BerichtService::rentalMerken($id, ['projekt_id' => '420', 'nummer' => 'P-1050', 'host' => $rmHost, 'firma_id' => 'K-10031']);
+    gleich(BerichtService::rentalGeladen($id)['420']['firma_id'] ?? null, '', 'Sitzungsliste: eine Firmen-Kennung, die keine Zahl ist, wird leer');
+    BerichtService::rentalMerken($id, ['projekt_id' => 'abc', 'nummer' => 'P-X', 'host' => $rmHost]);
+    pruefe(!isset(BerichtService::rentalGeladen($id)['abc']), 'Sitzungsliste: eine Projektkennung, die keine Zahl ist, wird nicht vorgemerkt');
+    foreach (range(500, 506) as $n) {
+        BerichtService::rentalMerken($id, ['projekt_id' => (string) $n, 'nummer' => 'P-' . $n, 'host' => $rmHost]);
+    }
+    gleich(array_keys(BerichtService::rentalGeladen($id)), ['502', '503', '504', '505', '506'], 'Sitzungsliste: je Bericht höchstens fünf, die zuletzt geladenen');
+    pruefe(in_array('rental_uebernommen', array_column(BerichtService::ereignisse($id), 'ereignis'), true), 'Ereignis „rental_uebernommen“');
+    $r = $speichern($id, $b['inhalt'], '412');
+    pruefe($r['ok'] && BerichtService::find($id)['rm_nummer'] === 'P-1042' && $r['hinweise'] !== [], 'nicht (mehr) in der Sitzungsliste → nicht übernommen, Hinweis, Verweis bleibt');
+    $r = $speichern($id, $b['inhalt'], '999999');
+    pruefe($r['ok'] && BerichtService::find($id)['rm_projekt_id'] === '412' && $r['hinweise'] !== [], 'nie geladenes Projekt → nicht übernommen');
     $speichern($id, $b['inhalt'], '-');
-    gleich([BerichtService::find($id)['ewx_id'], BerichtService::find($id)['ewx_kunde_ref']], ['', ''], '„-“ entfernt den Verweis samt Kunden-Kennung');
+    gleich([BerichtService::find($id)['rm_projekt_id'], BerichtService::find($id)['rm_firma_id'], BerichtService::find($id)['rm_host']], ['', '', ''],
+        '„-“ entfernt den Verweis samt Firma');
+    pruefe(in_array('rental_entfernt', array_column(BerichtService::ereignisse($id), 'ereignis'), true), 'Ereignis „rental_entfernt“');
+    // Ein alter Eventworx-Verweis (per SQL) lässt sich mit „-“ entfernen – ein neuer kommt nie.
+    Database::update('berichte', $id, ['ewx_host' => 'firma.eventworx.biz', 'ewx_id' => '64f0c0de00000000000a1042', 'ewx_art' => 'order', 'ewx_nummer' => 'AU-1042',
+        'ewx_kunde_ref' => '65c3716b43f4c400000a0001']);
+    $r = BerichtService::speichern($id, (int) BerichtService::find($id)['version'], json_encode($b['inhalt'], JSON_UNESCAPED_UNICODE), '64f0c0de00000000000a1050');
+    pruefe($r['ok'] && BerichtService::find($id)['ewx_id'] === '64f0c0de00000000000a1042', 'eine Eventworx-Kennung im Feld „rm“ setzt nichts');
+    $speichern($id, $b['inhalt'], '-');
+    gleich([BerichtService::find($id)['ewx_id'], BerichtService::find($id)['ewx_kunde_ref']], ['', ''], '„-“ entfernt auch einen alten Eventworx-Verweis samt Kunden-Kennung');
+    pruefe(in_array('eventworx_entfernt', array_column(BerichtService::ereignisse($id), 'ereignis'), true), 'Ereignis „eventworx_entfernt“');
     $fremdBericht = (int) BerichtService::anlegen(null, null, [])['id'];
     $abschliessen($fremdBericht, $kennung . '-F');
     pruefe(!BerichtService::kundeAusBericht($id, $fremdBericht)['ok'], 'Quelle von einem anderen Standort abgelehnt');
@@ -902,6 +923,10 @@ try {
     $zeilen = static fn (int $id): int => (int) Database::scalar('SELECT COUNT(*) FROM bericht_unterschriften WHERE bericht_id = ?', [$id]);
 
     $u1 = $bereitAnlegen();
+    // u1 trägt einen Verweis auf einen Eventworx-Vorgang wie ein Entwurf von vor der Umstellung auf Rentalmanagement:
+    // eingefroren kommt kopf.eventworx in den Inhalt – und Integrität und PDF (neu erzeugt) bleiben stimmig.
+    Database::update('berichte', $u1, ['ewx_host' => 'firma.eventworx.biz', 'ewx_id' => '64f0c0de00000000000a1042', 'ewx_art' => 'order', 'ewx_nummer' => 'AU-1042',
+        'ewx_am' => '2026-06-01T08:00:00+00:00', 'ewx_kunde_ref' => '65c3716b43f4c400000a0001']);
     $prueferDaten = ['striche' => unterschriftStriche(), 'name' => 'Tom Technik', 'ort' => 'Musterstadt', 'anfrage' => $anfrage(), 'geraet_am' => '2026-10-16T09:58:12.123Z'];
     $r = BerichtService::prueferUnterschreiben($u1, $version($u1), $prueferDaten);
     pruefe(!$r['ok'] && $r['status'] === 422 && ($r['fehler'] ?? null) === [] && in_array('querschnitt_leer', array_column($r['warnungen'] ?? [], 'code'), true),
@@ -948,6 +973,8 @@ try {
     $gespeicherteStriche = json_decode((string) Database::scalar("SELECT striche FROM bericht_unterschriften WHERE bericht_id = ? AND rolle = 'pruefer'", [$u1]), true);
     pruefe(array_keys($gespeicherteStriche) === ['s'] && $pz['striche_hash'] === Kanon::hash($gespeicherteStriche), 'gespeichert nur „s“ – keine Zeit, kein Druck');
     gleich(BerichtService::integritaet($u1), ['ok' => true, 'eingefroren' => true, 'befunde' => []], 'Integrität nach der Prüfer-Unterschrift');
+    gleich([$fest['kopf']['eventworx'] ?? null, isset($fest['kopf']['rental'])], [['host' => 'firma.eventworx.biz', 'id' => '64f0c0de00000000000a1042', 'art' => 'order',
+        'nummer' => 'AU-1042', 'abgerufen_am' => '2026-06-01T08:00:00+00:00'], false], 'älterer Eventworx-Verweis: kopf.eventworx im eingefrorenen Inhalt, kein kopf.rental');
     gleich(BerichtService::speichern($u1, $version($u1), json_encode($bereit))['status'], 423, 'eingefroren: speichern → 423');
     gleich(BerichtService::kreiseVorbelegen($u1, $version($u1), [$vt])['status'], 423, 'eingefroren: Zeilen ergänzen → 423');
     pruefe(!BerichtService::darfBearbeiten($b1) && BerichtService::kundeAusBericht($u1, $quelle)['status'] === 423, 'eingefroren: nicht bearbeitbar, kein Kunde aus früherem Bericht');
@@ -1166,7 +1193,7 @@ try {
     pruefe(!$i['ok'] && str_contains(implode(' ', $i['befunde']), 'PDF verändert'), 'ein PDF-Byte geändert → Befund PDF');
     Database::execute('UPDATE bericht_pdf SET daten = ? WHERE bericht_id = ?', [$rohPdf, $u1]);
     gleich(BerichtService::integritaet($u1, true), ['ok' => true, 'eingefroren' => true, 'befunde' => [], 'hinweise' => []],
-        'mit Neuerzeugung: dieselben Bytes, kein Hinweis');
+        'mit Neuerzeugung: dieselben Bytes, kein Hinweis (auch mit kopf.eventworx eines älteren Berichts)');
     pruefe(($pdfZeile['siegel'] ?? '') !== '' && $pdfZeile['schluessel_id'] === BerichtService::schluesselId(), 'PDF beim Abschluss gesiegelt');
     // Ein stimmig ausgetauschtes PDF (Daten, Prüfsumme, Größe und pdf_hash passend): das Siegel deckt es auf.
     $tausch = '%PDF-1.4 anders';
@@ -1249,8 +1276,14 @@ try {
     $korr = $kb['inhalt'];
     $korr['kreise'][0]['leitung']['querschnitt'] = '4';
     pruefe($speichern($k1, $korr)['ok'], 'Korrektur gespeichert');
+    // Die Korrektur bekommt ein Projekt aus Rentalmanagement (wie nach „Übernehmen“: der alte Eventworx-Verweis ist weg).
+    Database::update('berichte', $k1, ['rm_host' => 'https://rental.example', 'rm_projekt_id' => '412', 'rm_nummer' => 'P-1042', 'rm_am' => '2026-06-02T08:00:00+00:00',
+        'rm_firma_id' => '87', 'ewx_host' => '', 'ewx_id' => '', 'ewx_art' => '', 'ewx_nummer' => '', 'ewx_am' => null, 'ewx_kunde_ref' => '']);
     $r = BerichtService::prueferUnterschreiben($k1, $version($k1), ['anfrage' => $anfrage(), 'striche' => unterschriftStriche()] + $prueferDaten);
     $kb = BerichtService::find($k1);
+    gleich([$kb['inhalt']['kopf']['rental'] ?? null, isset($kb['inhalt']['kopf']['eventworx'])], [['host' => 'https://rental.example', 'projekt_id' => '412',
+        'nummer' => 'P-1042', 'abgerufen_am' => '2026-06-02T08:00:00+00:00'], false], 'eingefroren: kopf.rental mit Adresse, Projekt, Nummer und Zeit – ohne die Firma, ohne kopf.eventworx');
+    gleich(BerichtService::integritaet($k1, true), ['ok' => true, 'eingefroren' => true, 'befunde' => [], 'hinweise' => []], 'mit kopf.rental: PDF neu erzeugt dieselben Bytes');
     pruefe($r['ok'] && $kb['nummer'] === $nummer1 . '-K1' && ($kb['inhalt']['vorgaenger']['nummer'] ?? '') === $nummer1
         && ($kb['inhalt']['vorgaenger']['inhalt_hash'] ?? '') === BerichtService::find($u1)['inhalt_hash'] && ($kb['inhalt']['vorgaenger']['grund'] ?? '') === 'Querschnitt nachgetragen',
         'Korrektur unterschrieben: Nummer …-K1, Vorgänger im Inhalt');
@@ -1312,14 +1345,18 @@ try {
         BerichtService::fuerKunde($kundeAnders)], [[$k1, $u1], [$k1, $u1], [], []], 'fuerKunde: abgeschlossene und ersetzte Fassung, je Standort, nicht beim anderen Kunden');
     pruefe(BerichtService::sichtbarFuerKunde(BerichtService::find($u1), $kundeMuster) && !BerichtService::sichtbarFuerKunde(BerichtService::find($k1), $kundeAnders)
         && !BerichtService::sichtbarFuerKunde(BerichtService::find($k1), 0), 'sichtbarFuerKunde: nur der zugeordnete Kunde');
-    // Eine Korrektur übernimmt Kunde und Eventworx-Verweis samt Kunden-Kennung; als Entwurf sieht der Kunde sie nicht.
+    // Eine Korrektur übernimmt Kunde und Verweis auf Rentalmanagement (samt Firma) – ebenso einen alten
+    // Eventworx-Verweis samt Kunden-Kennung; als Entwurf sieht der Kunde sie nicht.
     Database::update('berichte', $k1, ['ewx_host' => 'firma.eventworx.biz', 'ewx_id' => '64f0c0de00000000000a1042', 'ewx_art' => 'order', 'ewx_nummer' => 'AU-1042',
-        'ewx_kunde_ref' => '65c3716b43f4c400000a0001']);
+        'ewx_kunde_ref' => '65c3716b43f4c400000a0001', 'rm_host' => 'https://rental.example', 'rm_projekt_id' => '412', 'rm_nummer' => 'P-1042', 'rm_firma_id' => '87',
+        'rm_am' => '2026-06-01T08:00:00+00:00']);
     alsBenutzer($benutzer['technik']);
     $kn = (int) (BerichtService::korrektur($k1, 'Kunde bleibt zugeordnet')['id'] ?? 0);
     $knb = BerichtService::find($kn) ?? [];
-    gleich([$knb['kunde_id'] ?? null, $knb['ewx_kunde_ref'] ?? null, $knb['ewx_nummer'] ?? null], [$kundeMuster, '65c3716b43f4c400000a0001', 'AU-1042'],
-        'Korrektur übernimmt Kunde und Eventworx-Verweis mit Kunden-Kennung');
+    gleich([$knb['kunde_id'] ?? null, $knb['ewx_kunde_ref'] ?? null, $knb['ewx_nummer'] ?? null, $knb['rm_host'] ?? null, $knb['rm_projekt_id'] ?? null,
+        $knb['rm_nummer'] ?? null, $knb['rm_firma_id'] ?? null, $knb['rm_am'] ?? null],
+        [$kundeMuster, '65c3716b43f4c400000a0001', 'AU-1042', 'https://rental.example', '412', 'P-1042', '87', '2026-06-01T08:00:00+00:00'],
+        'Korrektur übernimmt Kunde, Verweis auf Rentalmanagement (mit Firma) und alten Eventworx-Verweis (mit Kunden-Kennung)');
     pruefe(!BerichtService::sichtbarFuerKunde($knb, $kundeMuster) && $ids(BerichtService::fuerKunde($kundeMuster)) === [$k1, $u1], 'die offene Korrektur (Entwurf) sieht der Kunde nicht');
     alsBenutzer($benutzer['admin']);
     $r = BerichtService::kundeZuordnen($kn, $kundeAnders, true);
@@ -1488,9 +1525,11 @@ try {
             'CLI berichte:aufbewahrung --ausfuehren löscht samt PDF, Audit mit Nummer');
     }
     if (App\Support\Config::isDemo()) {
-        [$code, $aus] = $cli('eventworx:pruefen');
-        pruefe($code === 0 && str_contains($aus, 'Demo-Modus'), 'CLI eventworx:pruefen im Demo-Modus');
+        [$code, $aus] = $cli('rental:pruefen');
+        pruefe($code === 0 && str_contains($aus, 'Demo-Modus'), 'CLI rental:pruefen im Demo-Modus');
     }
+    [$code, $aus] = $cli('eventworx:pruefen');
+    pruefe(!str_contains($aus, 'Eventworx'), 'CLI eventworx:pruefen gibt es nicht mehr (nur die Hilfe)');
 
     // ================================================== Vorgaben und Leseansicht
     $textKunde = Einstellungen::VORGABEN['berichte.text_kunde'];

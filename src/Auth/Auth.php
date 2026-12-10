@@ -276,8 +276,8 @@ final class Auth
      * Endet eine Sitzung, ohne zerstört zu werden – Kennwort zurückgesetzt,
      * Höchstdauer, Ende des Zugangs oder seines Kunden –, vergisst user() nur
      * die Anmeldung; alles andere bliebe stehen und ginge an jeden, der sich
-     * danach in diesem Browser anmeldet: Formulareingaben, Eventworx-Treffer
-     * und geladene Vorgänge, die Rückfrage einer Zuordnung, die Auswahl der
+     * danach in diesem Browser anmeldet: Formulareingaben, geladene Projekte
+     * aus Rentalmanagement, die Rückfrage einer Zuordnung, die Auswahl der
      * Auswertung, die Sperre des Kundenmodus – einem Kundenzugang etwa, was
      * das Personal zuletzt eingegeben hat. Meldet sich dasselbe Konto wieder
      * an, bleibt alles (auch die Bremse des Kundenmodus). Ist nicht bekannt,

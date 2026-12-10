@@ -112,29 +112,39 @@ try {
     // speichert – nur Standort, nur sehen –, prüft kundenbereich.php).
     pruefe(!BenutzerService::freigabeFuerKunde(1, ['site_id' => 1, 'gueltig_ab' => '2026-01-01', 'gueltig_bis' => '2026-01-02',
         'daten_wie_gueltig' => 1])['ok'], 'Kunden-Freigabe ohne „Alle Standorte …“ abgelehnt');
-    // Der Kundenbereich fragt Eventworx nie – Dateien aus Eventworx übernimmt eine Person.
-    foreach (['src/Controllers/KundenbereichController.php', 'src/Kunden/Kundenbereich.php', 'src/Kunden/KundenSicht.php'] as $datei) {
+    // Der Kundenbereich fragt Rentalmanagement nie (auch Eventworx nicht, das es nicht mehr gibt).
+    foreach (['src/Controllers/KundenbereichController.php', 'src/Kunden/Kundenbereich.php', 'src/Kunden/KundenSicht.php',
+        ...array_map(static fn (string $d): string => substr($d, strlen(dirname(__DIR__)) + 1), glob(dirname(__DIR__) . '/resources/views/kundenbereich/*.php') ?: [])] as $datei) {
         if (is_file(dirname(__DIR__) . '/' . $datei)) {
-            pruefe(!str_contains((string) file_get_contents(dirname(__DIR__) . '/' . $datei), 'Eventworx::'), $datei . ' fragt Eventworx nicht');
+            $quelle = (string) file_get_contents(dirname(__DIR__) . '/' . $datei);
+            pruefe(!str_contains($quelle, 'Rentalmanagement::') && !str_contains($quelle, 'Eventworx::'), $datei . ' fragt Rentalmanagement nicht');
         }
     }
-    // Eventworx nur lesend: jede Anfrage ein GET; die Lese-Probe hat keinen eigenen Netzweg und keinen Download;
-    // wer auf Eventworx wartet (Kundenverwaltung), hält die Sitzung nicht.
-    $ewxQuelle = (string) file_get_contents(dirname(__DIR__) . '/src/Services/Eventworx.php');
-    preg_match_all('/Http::anfrage\(\s*([^,]+),/', $ewxQuelle, $m);
-    gleich($m[1], ["'GET'"], 'Eventworx: genau ein Netzweg, und der mit GET');
-    $probeQuelle = (string) file_get_contents(dirname(__DIR__) . '/src/Services/EventworxProbe.php');
-    pruefe(!str_contains($probeQuelle, 'Http::') && preg_match(\App\Services\EventworxProbe::PFADE, 'file/0123456789abcdef01234567') !== 1
-        && preg_match(\App\Services\EventworxProbe::PFADE, 'stock/update') !== 1 && preg_match(\App\Services\EventworxProbe::PFADE, 'file/delete/0123456789abcdef01234567') !== 1,
-        'Lese-Probe: kein eigener Netzweg, kein Download, kein update/delete');
-    foreach (['src/Controllers/KundenController.php' => ['KundenService::eventworxSuchen', 'KundenService::vorgangVerknuepfen'],
-        'src/Controllers/PruefnachweiseController.php' => ['Pruefnachweise::eventworxKandidaten', 'Pruefnachweise::eventworxUebernehmen']] as $datei => $aufrufe) {
+    pruefe(!is_file(dirname(__DIR__) . '/src/Services/Eventworx.php') && !is_file(dirname(__DIR__) . '/src/Services/EventworxProbe.php'), 'kein Eventworx-Client mehr');
+    // Rentalmanagement nur lesend: genau ein Netzweg, und der mit GET; wer darauf wartet, hält die Sitzung nicht.
+    $rmQuelle = (string) file_get_contents(dirname(__DIR__) . '/src/Services/Rentalmanagement.php');
+    preg_match_all('/Http::anfrage\(\s*([^,]+),/', $rmQuelle, $m);
+    gleich($m[1], ["'GET'"], 'Rentalmanagement: genau ein Netzweg, und der mit GET');
+    pruefe(preg_match_all('/Http::/', $rmQuelle) === 2 && !preg_match('/\b(curl_|file_get_contents\(\s*\$url|fsockopen|stream_socket_client)/', $rmQuelle),
+        'Rentalmanagement: kein Netz an Http vorbei');
+    foreach (['src/Controllers/KundenController.php' => ['KundenService::rentalSuchen'],
+        'src/Controllers/EinstellungenController.php' => ['Rentalmanagement::pruefen', 'Rentalmanagement::abgleichen']] as $datei => $aufrufe) {
         $quelle = (string) file_get_contents(dirname(__DIR__) . '/' . $datei);
         foreach ($aufrufe as $aufruf) {
-            $zeilen = array_values(array_filter(explode("\n", $quelle), static fn (string $z): bool => str_contains($z, $aufruf . '(')));
-            pruefe($zeilen !== [] && array_filter($zeilen, static fn (string $z): bool => !str_contains($z, 'ohneSitzungssperre(')) === [],
+            // Aufrufe, nicht Kommentare
+            $zeilen = array_values(array_filter(explode("\n", $quelle), static fn (string $z): bool => str_contains($z, $aufruf . '(')
+                && !str_starts_with(ltrim($z), '*') && !str_starts_with(ltrim($z), '//')));
+            pruefe($zeilen !== [] && array_filter($zeilen, static fn (string $z): bool => !str_contains($z, 'ohneSitzungssperre(') && !str_contains($z, 'ohneSperre(')) === [],
                 $datei . ': ' . $aufruf . ' nur ohne Sitzungssperre');
         }
+    }
+    // Im Berichtsformular: Suche und Projekt geben die Sitzung frei, bevor sie warten.
+    $bc = (string) file_get_contents(dirname(__DIR__) . '/src/Controllers/BerichtController.php');
+    foreach (['rentalSuche', 'rentalProjekt'] as $methode) {
+        $teil = preg_match('/function ' . $methode . '\(.*?\n    \}/s', $bc, $t) === 1 ? $t[0] : '';
+        $frei = strpos($teil, 'Session::freigeben()');
+        $netz = min(array_filter([strpos($teil, 'Rentalmanagement::projekt('), strpos($teil, 'Rentalmanagement::abgleichenWennFaellig(')], static fn ($x): bool => $x !== false) ?: [PHP_INT_MAX]);
+        pruefe($frei !== false && $frei < $netz, 'BerichtController::' . $methode . ' gibt die Sitzung frei, bevor er auf Rentalmanagement wartet');
     }
     gleich(Response::sichererDateiname("Muster Events GmbH & Co. KG \"ü\"\r\nX.pdf"), 'Muster-Events-GmbH-Co.-KG-X.pdf',
         'Dateiname in Content-Disposition nur ASCII ohne Anführungszeichen und Zeilenumbruch');
@@ -203,7 +213,7 @@ try {
     Settings::forget('kundenbereich.einrichtung_stunden');
     $datenschutzVorher === null ? Settings::forget('kundenbereich.datenschutz') : Settings::put('kundenbereich.datenschutz', $datenschutzVorher);
     alsBenutzer($benutzer['verwalter']);
-    // Texte aus Antworten (Eventworx, Bewertung, Prüfen) nur per textContent – nie als HTML.
+    // Texte aus Antworten (Rentalmanagement, Bewertung, Prüfen) nur per textContent – nie als HTML.
     $js = dirname(__DIR__) . '/public/assets/js/';
     foreach (array_merge(glob($js . 'bericht*.js') ?: [], [$js . 'unterschrift.js']) as $datei) {
         $quelle = (string) file_get_contents($datei);

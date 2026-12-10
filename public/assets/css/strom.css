@@ -751,7 +751,7 @@ tr.abweichung-zeile td { background: var(--warning-light); }
 .chip-wahl input:focus-visible + span { outline: 3px solid var(--primary); outline-offset: 1px; }
 .chip-wahl small { font-size: .7rem; color: var(--danger); font-weight: 600; }
 
-/* Kunde: Freitext | Eventworx | aus früherem Bericht */
+/* Kunde: Freitext | Rentalmanagement | aus früherem Bericht */
 .reiter { display: flex; gap: .2rem; border-bottom: 1px solid var(--border); margin-bottom: .8rem; overflow-x: auto; scrollbar-width: none; }
 .reiter-knopf {
     flex: 0 0 auto; min-height: 44px; padding: .5rem .85rem; border: 0; border-bottom: 3px solid transparent; background: none;
@@ -759,15 +759,15 @@ tr.abweichung-zeile td { background: var(--warning-light); }
 }
 .reiter-knopf[aria-selected="true"] { color: var(--primary); border-bottom-color: var(--primary); }
 .reiter-knopf.grau { opacity: .55; }
-.ewx-suche { display: flex; gap: .5rem; }
-.ewx-suche input, .ewx-suche select { flex: 1; min-width: 0; }
-.ewx-treffer { list-style: none; padding: 0; margin: .4rem 0 0; display: grid; gap: .4rem; }
-.ewx-treffer button {
+.quelle-suche { display: flex; gap: .5rem; }
+.quelle-suche input, .quelle-suche select { flex: 1; min-width: 0; }
+.quelle-treffer { list-style: none; padding: 0; margin: .4rem 0 0; display: grid; gap: .4rem; }
+.quelle-treffer button {
     display: grid; gap: .1rem; width: 100%; min-height: var(--ziel); padding: .55rem .8rem; text-align: left; cursor: pointer;
     border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font: inherit; color: var(--text);
 }
-.ewx-treffer button:hover, .ewx-treffer button:focus-visible { border-color: var(--primary); }
-.ewx-verweis {
+.quelle-treffer button:hover, .quelle-treffer button:focus-visible { border-color: var(--primary); }
+.quelle-verweis {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .8rem;
     margin-top: .8rem; padding: .5rem .7rem; border-radius: 8px; background: var(--info-light); font-size: .84rem;
 }
@@ -791,7 +791,7 @@ tr.abweichung-zeile td { background: var(--warning-light); }
 .pruef-fehler button::after { content: ' →'; }
 .pruef-warnungen .check { padding: .35rem 0; font-size: .86rem; }
 
-/* Dialog (Übernahme aus Eventworx) */
+/* Dialog (Übernahme aus Rentalmanagement) */
 .bericht-dialog {
     width: min(42rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); padding: 0; border: 0; border-radius: var(--radius);
     box-shadow: 0 12px 40px rgba(15, 23, 42, .35); color: var(--text);
@@ -802,12 +802,13 @@ tr.abweichung-zeile td { background: var(--warning-light); }
 .bericht-dialog-kopf h2 { margin: 0; }
 .bericht-dialog-inhalt { padding: .8rem 1rem; overflow-y: auto; }
 .bericht-dialog-fuss { padding: .7rem 1rem; border-top: 1px solid var(--border); background: var(--surface-alt); }
-.ewx-gruppe { border: 1px solid var(--border); border-radius: 8px; padding: .5rem .7rem; margin-bottom: .5rem; }
-.ewx-gruppe .check { font-weight: 650; margin-bottom: .3rem; }
-.ewx-vergleich { display: grid; grid-template-columns: minmax(6rem, 10rem) minmax(0, 1fr); gap: .15rem .7rem; font-size: .8rem; margin: 0; }
-.ewx-vergleich dt { color: var(--text-muted); }
-.ewx-vergleich dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
-.ewx-alt { display: block; color: var(--text-muted); text-decoration: line-through; }
+.quelle-gruppe { border: 1px solid var(--border); border-radius: 8px; padding: .5rem .7rem; margin-bottom: .5rem; }
+.quelle-gruppe .check { font-weight: 650; margin-bottom: .3rem; }
+.quelle-gruppe select { width: 100%; margin-bottom: .4rem; }
+.quelle-vergleich { display: grid; grid-template-columns: minmax(6rem, 10rem) minmax(0, 1fr); gap: .15rem .7rem; font-size: .8rem; margin: 0; }
+.quelle-vergleich dt { color: var(--text-muted); }
+.quelle-vergleich dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.quelle-alt { display: block; color: var(--text-muted); text-decoration: line-through; }
 
 /* Neuer Bericht: Anlagen als Kacheln, nach Speisung eingerückt */
 .bericht-anlagen .port { padding-left: calc(.5rem + min(var(--tiefe, 0), 3) * .9rem); }
@@ -914,6 +915,6 @@ body.kundenmodus { background: var(--bg); }
     .kreis-kopf { grid-template-columns: 3.3rem minmax(0, 1fr); }
     .kreis-kopf .bewertung { grid-column: 1 / -1; margin-top: 0; justify-self: start; }
     .bericht-filter input[type=search] { min-width: 0; }
-    .ewx-vergleich { grid-template-columns: 1fr; }
+    .quelle-vergleich { grid-template-columns: 1fr; }
     .bericht-ansicht .tabelle-karten td:empty { display: none; }
 }

@@ -56,6 +56,8 @@ final class DemoSeed
             // Der Kundenbereich vorneweg: Abrufe, Nachweise mit ihren Dateien, Vorgänge.
             // Danach die Geräteprüfung (Kindtabellen zuerst, vor kunden, inventar und
             // pruefgeraete, auf die sie verweisen) – auch ihre Nummernzähler.
+            // Die Merkliste aus Rentalmanagement (Demo: aus Beispieldaten) mit ihrem Stand.
+            Rentalmanagement::merklisteLeeren();
             foreach (['kunden_abrufe', 'pruefnachweise', 'pruefnachweis_dateien', 'kunden_vorgaenge',
                 'gp_bericht_pdf', 'gp_berichte', 'gp_bericht_nummern', 'gp_unterschriften', 'gp_pruefungen', 'gp_importe', 'gp_exporte',
                 'gp_vorlagen', 'gp_kunden_zuordnung', 'gp_prueflinge', 'gp_pruefablaeufe',
@@ -535,11 +537,11 @@ final class DemoSeed
      *  1. abgeschlossen: Aggregat 1 und „Licht Gelände“ (am Aggregat), mit
      *     Messwerten, einer Zeile „Abschaltung durch RCD“, Unterschriften
      *     von Prüfer und Kunde und gespeichertem PDF; Kundendaten aus dem
-     *     Eventworx-Auftrag AU-1042 der Demo (mit Verweis);
+     *     Projekt P-1042 in Rentalmanagement (Beispieldaten, mit Verweis);
      *  2. vom Prüfer unterschrieben: „Kasse Einlass“ – wartet auf den Kunden
      *     (Kundenmodus zum Ausprobieren);
      *  3. Entwurf: Foodtruck-Verteiler und Catering, halb ausgefüllt, ohne
-     *     Kunde (Eventworx-Suche zum Ausprobieren).
+     *     Kunde (Suche in Rentalmanagement zum Ausprobieren).
      *
      * Die Unterschriften sind feste, erfundene Strichlisten
      * (resources/demo); jeder Bericht bekommt eigene Striche, sonst greift
@@ -622,8 +624,8 @@ final class DemoSeed
             }
             return $punkte;
         };
-        $speichern = static function (int $id, array $inhalt, string $ewx = ''): void {
-            $r = BerichtService::speichern($id, (int) BerichtService::find($id)['version'], (string) json_encode($inhalt, JSON_UNESCAPED_UNICODE), $ewx);
+        $speichern = static function (int $id, array $inhalt, string $rm = ''): void {
+            $r = BerichtService::speichern($id, (int) BerichtService::find($id)['version'], (string) json_encode($inhalt, JSON_UNESCAPED_UNICODE), $rm);
             if (!$r['ok']) {
                 throw new \RuntimeException('Demo-Bericht: ' . $r['message']);
             }
@@ -651,22 +653,28 @@ final class DemoSeed
         $ids = [];
         Auth::alsBenutzer($technik);
         try {
-            // ---- 1: abgeschlossen – Kundendaten aus dem Eventworx-Auftrag AU-1042
-            // (im Demo-Modus ohne Netz), übernommen wie im Formular: Verweis
-            // vorgemerkt, beim Speichern mit Kennung des Kunden in Eventworx.
+            // ---- 1: abgeschlossen – Kundendaten aus dem Projekt P-1042 in
+            // Rentalmanagement (im Demo-Modus ohne Netz, aus der Merkliste der
+            // Beispieldaten), übernommen wie im Formular: Verweis vorgemerkt,
+            // beim Speichern mit der Firma des Projekts. Ort und
+            // Anlagenverantwortlichen liefert Rentalmanagement nicht – von Hand.
             $id = $ids['abgeschlossen'] = $anlegen([$anlagen['aggregat'], $anlagen['licht']]);
             $i = BerichtService::find($id)['inhalt'];
-            $ewx = Eventworx::vorgang((string) Eventworx::demo()[0]['id']);
-            $g = $ewx['gruppen'];
+            $abgleich = Rentalmanagement::abgleichen();
+            if (!$abgleich['ok']) {
+                throw new \RuntimeException('Demo-Merkliste: ' . $abgleich['message']);
+            }
+            $rm = Rentalmanagement::projekt('412');
+            $g = $rm['gruppen'];
+            $ap = $rm['ansprechpartner'][0];
             $i['kopf']['veranstaltung'] = $g['veranstaltung']['veranstaltung'];
             $i['kopf']['auftrag_nr'] = $g['veranstaltung']['auftrag_nr'];
             $i['kopf']['projekt_nr'] = $g['veranstaltung']['projekt_nr'];
             $i['kopf']['zeitraum'] = $g['zeitraum']['zeitraum'];
-            $i['kopf']['projektleiter_kunde'] = $g['ansprechpartner']['projektleiter_kunde'];
+            $i['kopf']['projektleiter_kunde'] = 'Erika Musterfrau';
             $i['kopf']['kunde'] = ['firma' => $g['kunde']['firma'], 'anschrift' => $g['kunde']['anschrift'], 'kundennummer' => $g['kunde']['kundennummer'],
-                'ansprechpartner' => $g['ansprechpartner']['ansprechpartner'], 'telefon' => $g['ansprechpartner']['telefon'], 'email' => $g['ansprechpartner']['email'],
-                'quelle' => 'eventworx'];
-            BerichtService::eventworxMerken($id, $ewx['verweis']);
+                'ansprechpartner' => $ap['ansprechpartner'], 'telefon' => $ap['telefon'], 'email' => $ap['email'], 'quelle' => 'rental'];
+            BerichtService::rentalMerken($id, $rm['verweis']);
             $i['kopf']['ort'] = 'Musterstadt';
             $i['kopf']['anlage'] = ['bezeichnung' => 'Aggregat 1 (G-100-07) mit Verteiler „Licht Gelände“ (PD32-12)', 'details' => 'Stromerzeuger 100 kVA, Unterverteilung PD 32/16',
                 'aufstellort' => 'Festivalgelände Nordwiese, Technikfläche'];
@@ -683,7 +691,7 @@ final class DemoSeed
             $i['ergebnis'] = ['entspricht' => 'ja', 'maengelfrei' => 'ja', 'instand_bis' => '', 'plakette' => 'ja', 'plakette_nr' => 'P-2026-0117',
                 'naechste' => \App\Berichte\BerichtSchema::NAECHSTE, 'errichter' => '1'];
             $i['bemerkungen'] = 'Prüfung nach dem Aufbau im Beisein des Kunden. Abgang X1 (Powerlock) nicht belegt.';
-            $speichern($id, $i, (string) $ewx['verweis']['id']);
+            $speichern($id, $i, (string) $rm['verweis']['projekt_id']);
             $unterschreiben($id, $striche('pruefer'));
             $r = BerichtService::kundeUnterschreiben($id, ['striche' => $striche('kunde'), 'name' => 'Max Mustermann', 'funktion' => 'Produktionsleitung',
                 'ort' => 'Musterstadt', 'bestaetigungen' => ['erhalten', 'eingewiesen', 'uebernommen'], 'vorbehalte' => '', 'anfrage' => $anfrage(),
@@ -733,15 +741,15 @@ final class DemoSeed
      *    das Festivalgelände während des Sommerfestivals, Messdaten nur der
      *    Festivalwoche. Ihm zugeordnet: der abgeschlossene Übergabebericht
      *    (sichtbar) und der vom Prüfer unterschriebene (erscheint erst nach
-     *    dem Abschluss). Mit dem Eventworx-Auftrag AU-1042 verknüpft; daraus
-     *    ein übernommener Prüfnachweis, dazu drei von Hand – zwei
-     *    freigegeben (einer läuft bald ab), einer noch Entwurf.
+     *    dem Abschluss). Mit der Firma „Muster Events GmbH & Co. KG“
+     *    (KO-1004) in Rentalmanagement verknüpft; vier Prüfnachweise von Hand
+     *    – drei freigegeben (einer läuft bald ab), einer noch Entwurf.
      *  - Stadtmarketing Musterstadt e. V. (K-10031, Zugang „stadtmarketing“)
      *    hat dasselbe Gelände erst für den Herbstmarkt in einem Monat – bis
      *    dahin steht es nur unter „Demnächst“, und von Muster Events sieht
      *    er nie etwas.
      *
-     * Kunden, Zugänge, Freigaben, die Verknüpfung mit dem Vorgang und die
+     * Kunden, Zugänge, Freigaben, die Verknüpfung mit der Firma und die
      * Zuordnung der Berichte legt die Demo direkt an (wie die Konten oben);
      * in der Oberfläche ist das die Kundenverwaltung mit „Kunden pflegen“.
      * Die Prüfnachweise hinterlegt „technik“ über Pruefnachweise, wie in der
@@ -784,23 +792,17 @@ final class DemoSeed
             ]);
         };
         $freigabe($muster, $jetzt - 3 * 86400, $jetzt + 10 * 86400, $jetzt + 7 * 86400, 'Sommerfestival 2026');
-        // Wie das Angebot AN-1050-01 in Eventworx (Herbstmarkt in 30 Tagen, zwei Tage).
+        // Wie das Projekt P-1050 in Rentalmanagement (Herbstmarkt in 30 Tagen, drei Tage).
         $freigabe($stadt, $jetzt + 29 * 86400, $jetzt + 40 * 86400, $jetzt + 33 * 86400, 'Herbstmarkt Musterstadt');
 
-        // Der Eventworx-Auftrag AU-1042 – wie KundenService::vorgangVerknuepfen
-        // nach der Bestätigung: der Kunde bekommt die Kennung des Kunden in Eventworx.
-        $ewx = Eventworx::vorgang((string) Eventworx::demo()[0]['id']);
-        $verweis = $ewx['verweis'];
-        $tag = static fn (?string $iso): ?string => $iso === null ? null : Zeit::anzeige($iso, 'Y-m-d');
-        $vorgang = Database::insert('kunden_vorgaenge', [
-            'kunde_id' => $muster, 'ewx_host' => (string) $verweis['host'], 'ewx_id' => (string) $verweis['id'],
-            'ewx_art' => (string) $verweis['art'], 'ewx_nummer' => (string) $verweis['nummer'], 'ewx_kunde_ref' => (string) $verweis['kunde_ref'],
-            'titel' => (string) $ewx['gruppen']['veranstaltung']['veranstaltung'],
-            'von' => $tag($ewx['gruppen']['zeitraum']['von']), 'bis' => $tag($ewx['gruppen']['zeitraum']['bis']),
-            'verknuepft_von' => null, 'verknuepft_am' => gmdate('c'),
-        ]);
-        Database::update('kunden', $muster, ['ewx_host' => (string) $verweis['host'], 'ewx_kunde_ref' => (string) $verweis['kunde_ref'],
-            'ewx_kunde_name' => (string) $ewx['gruppen']['kunde']['firma'], 'updated_at' => gmdate('c')]);
+        // Die Firma KO-1004 in Rentalmanagement – wie KundenService::rentalVerknuepfen:
+        // Berichte zu ihren Projekten erscheinen als Vorschlag (hier schon zugeordnet).
+        $firma = Rentalmanagement::firma('87');
+        if ($firma === null) {
+            throw new \RuntimeException('Demo-Kunde: die Firma KO-1004 fehlt in der Merkliste.');
+        }
+        Database::update('kunden', $muster, ['rm_host' => Rentalmanagement::adresse(), 'rm_firma_id' => (string) $firma['rm_id'],
+            'rm_firma_name' => (string) $firma['name'], 'updated_at' => gmdate('c')]);
 
         // Die Berichte zum Sommerfestival – wie BerichtService::kundeZuordnen, je
         // Fassung mit Ereignis. Den vom Prüfer unterschriebenen sieht der Kunde
@@ -817,8 +819,8 @@ final class DemoSeed
         $norm = 'DIN EN 50699 (VDE 0702)';
         Auth::alsBenutzer($technik);
         try {
-            $hand = static function (string $datei, array $angaben, bool $freigeben) use ($muster, $siteId, $vorgang, $norm): void {
-                $angaben += ['norm' => $norm, 'ergebnis' => 'bestanden', 'site_id' => (string) $siteId, 'vorgang_id' => (string) $vorgang,
+            $hand = static function (string $datei, array $angaben, bool $freigeben) use ($muster, $siteId, $norm): void {
+                $angaben += ['norm' => $norm, 'ergebnis' => 'bestanden', 'site_id' => (string) $siteId,
                     'inventarnummer' => '', 'seriennummer' => '', 'hinweis' => ''];
                 $r = Pruefnachweise::pdfAnlegen($muster, self::nachweisPdf($angaben), $datei, $angaben, $freigeben);
                 if (!$r['ok']) {
@@ -834,20 +836,10 @@ final class DemoSeed
             $hand('Pruefprotokoll V32-25.pdf', ['bezeichnung' => 'Verlängerung CEE 32 A, 25 m', 'inventarnummer' => 'V32-25-03',
                 'geprueft_am' => $datum('-5 days'), 'naechste_pruefung' => $datum('-5 days +1 year')], false);
 
-            // Aus Eventworx: das Sammelprotokoll am Auftrag – gezeigt, gemerkt,
-            // übernommen. Das zweite Protokoll dort bleibt zum Ausprobieren.
-            $sammel = (string) Eventworx::demoDateien()[0]['id'];
-            $k = Pruefnachweise::eventworxKandidaten($muster, $vorgang);
-            if (!$k['ok'] || !in_array($sammel, array_column($k['dateien'], 'id'), true)) {
-                throw new \RuntimeException('Demo-Prüfnachweis aus Eventworx: ' . ($k['message'] !== '' ? $k['message'] : 'die Datei fehlt am Auftrag'));
-            }
-            Pruefnachweise::dateienMerken($muster, $vorgang, $k['dateien']);
-            $r = Pruefnachweise::eventworxUebernehmen($muster, $vorgang, [$sammel], ['bezeichnung' => '', 'norm' => $norm,
-                'ergebnis' => 'bestanden', 'geprueft_am' => $datum('-6 days'), 'naechste_pruefung' => $datum('-6 days +1 year'), 'site_id' => (string) $siteId,
-                'inventarnummer' => '', 'seriennummer' => '', 'hinweis' => ''], true);
-            if (!$r['ok']) {
-                throw new \RuntimeException('Demo-Prüfnachweis aus Eventworx: ' . $r['message']);
-            }
+            // Ein Sammelprotokoll für mehrere Geräte derselben Lieferung.
+            $hand('DGUV V3 Pruefprotokolle Verteiler und Kabel 2026.pdf', ['bezeichnung' => 'Sammelnachweis 3 Geräte (Unterverteiler PD32-15, Verlängerungen V63-25-01 und V16-10-07)',
+                'geprueft_am' => $datum('-6 days'), 'naechste_pruefung' => $datum('-6 days +1 year'),
+                'hinweis' => 'Gilt für alle drei Geräte der Lieferung zum Sommerfestival.'], true);
         } finally {
             Auth::alsBenutzer(null);
         }
