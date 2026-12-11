@@ -1357,6 +1357,9 @@ switch ($befehl) {
         Audit::akteur('cli');
         SsoKonten::loesen((int) $konto['id']);
         $aus('Verknüpfung von ' . $konto['username'] . ' gelöst.');
+        if (SsoEinstellungen::nameVerknuepfen()) {
+            $aus('Hinweis: ' . SsoKonten::T_NIE_WIEDER_NAME);
+        }
         if ((int) $konto['nur_sso'] === 1) {
             $aus('Hinweis: Das Konto meldet sich nur über SSO an – ohne Verknüpfung kommt es erst wieder herein, wenn es sich neu verbindet'
                 . ($konto['kunde_id'] === null ? ' oder „nur SSO“ am Konto aus ist und ein Kennwort hat (bin/power user:password).' : '.'));

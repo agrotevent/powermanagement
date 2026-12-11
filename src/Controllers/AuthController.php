@@ -141,8 +141,10 @@ final class AuthController extends Controller
             'seit'          => $weg === 'sso' ? (int) Session::get('angemeldet', 0) : null,
             'nur_sso'       => Schutz::nurSso($user),
             'verbinden'     => Anmeldung::verbindenFehler() === null,
-            // „Vorhandene Konten über den Benutzernamen verknüpfen“ (nur für den Hinweis beim Verbinden).
-            'ueber_name'    => Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME),
+            // „Vorhandene Konten über den Benutzernamen verknüpfen“ (nur für den Hinweis beim Verbinden) –
+            // ein gelöstes Konto verknüpft sie nie wieder.
+            'ueber_name'    => Einstellungen::nameVerknuepfen() && ($user['sso_geloest_am'] ?? null) === null,
+            'name_an'       => Einstellungen::nameVerknuepfen(),
             // Kennwort eben bestätigt: der Link zum Anmeldedienst (sonst erst das Formular).
             'verbinden_bereit' => Anmeldung::verbindenBestaetigt(),
             // Verwaltungskonten: anmelden über SSO erst mit „Verwaltung per SSO“.

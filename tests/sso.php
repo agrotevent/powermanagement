@@ -96,6 +96,14 @@ declare(strict_types=1);
  *    verknüpft); Verbinden im Profil unberührt; Schreibsperre an der Tür und
  *    während des Wartens, Einstellung während des Wartens aus → nichts
  *    verknüpft; der Hinweis in der Liste der Anfragen (Grund bzw. „frei“).
+ *    Rechte beim Einschalten nur mit eigenen Konten (P.2b, zurückgerollt):
+ *    Verwalter ohne „*“, Verwaltungskonten mit sso.admins, „alles +
+ *    schalten“, deaktiviert, befristeter Verwalter; die MySQL-Kollation
+ *    nachgestellt (P.6); eine neue Verbindung – auch von einem Konto nur mit
+ *    sso.manage, auch auf der Kommandozeile – schaltet die Option aus, über
+ *    den neuen Anmeldedienst nur Anfragen (P.16); gebunden an Aussteller und
+ *    Client-ID (P.17); nach dem Lösen nie wieder (P.18, name_geloest,
+ *    sso:loesen, Migration 022), von Hand weiter.
  */
 
 require __DIR__ . '/hilfen/instanz.php';
@@ -2592,7 +2600,8 @@ foreach ([Einstellungen::ANLEGEN, Einstellungen::ADMINS, Einstellungen::MFA, Ein
     Settings::put($s, '0');
 }
 Settings::put(Einstellungen::PFLICHTGRUPPEN, '[]');
-$nameAn = static fn (): bool => Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME);
+/** Wirkt die Option (Schalter an und an die jetzige Verbindung gebunden)? */
+$nameAn = static fn (): bool => Einstellungen::nameVerknuepfen();
 $anfrageZu = static fn (string $subjekt): ?array => Database::first('SELECT * FROM sso_anfragen WHERE subjekt = ?', [$subjekt]);
 $identitaeten = static fn (int $userId): int => (int) Database::scalar('SELECT COUNT(*) FROM sso_identitaeten WHERE user_id = ?', [$userId]);
 $nameGrund = static function (string $subjekt): ?string {
@@ -2652,6 +2661,75 @@ alsBenutzer($verwalter);
 pruefe($optionen(true)['ok'] && $nameAn(), 'P.2: schon an – unverändert gespeichert, ohne die Rechte des Einschaltens');
 alsBenutzer(null);
 gleich($nameGrund($subEva), 'frei', 'P.2: die Liste der Anfragen: die nächste Anmeldung verknüpft sie selbst');
+
+// P.2b Die Rechte beim Einschalten im Einzelnen – nur mit eigenen Konten: Alle
+// übrigen Konten des Personals bekommen in einer zurückgerollten Transaktion
+// vorübergehend eine Identität (dann zählen sie nicht).
+$nurDiese = static function (array $konten, int $als, bool $admins, ?Closure $dazu = null): ?string {
+    $ergebnis = null;
+    try {
+        Database::transaktion(static function () use ($konten, $als, $admins, $dazu, &$ergebnis): void {
+            foreach (Database::select('SELECT id FROM users WHERE kunde_id IS NULL AND id NOT IN (SELECT user_id FROM sso_identitaeten)') as $u) {
+                if (!in_array((int) $u['id'], $konten, true)) {
+                    Database::insert('sso_identitaeten', ['user_id' => (int) $u['id'], 'schluessel' => Konten::schluessel('https://tmp.example.test/', 'tmp-' . $u['id']),
+                        'aussteller' => 'https://tmp.example.test/', 'subjekt' => 'tmp-' . $u['id'], 'weg' => 'cli', 'name_dort' => '', 'angelegt_von' => 'cli',
+                        'angelegt_am' => gmdate('c')]);
+                }
+            }
+            if ($dazu !== null) {
+                $dazu();
+            }
+            alsBenutzer($als);
+            $ergebnis = Einstellungen::nameVerknuepfenRechtFehler($admins);
+            throw new RuntimeException('zurückrollen');
+        });
+    } catch (RuntimeException $e) {
+        if ($e->getMessage() !== 'zurückrollen') {
+            throw $e;
+        }
+    }
+    alsBenutzer(null);
+    Settings::vergessen();
+    return $ergebnis;
+};
+alsBenutzer($admin);
+$rolleNurBenutzer = (int) BenutzerService::rolleSpeichern(null, $kennung . '-nurbenutzer', 'Prüfung', ['system.users.manage'])['id'];
+alsBenutzer(null);
+$p2b = static function (string $name, string $rolle) use ($kennung, $pw): int {
+    return BenutzerService::anlegen($kennung . '-p2b-' . $name, $pw, $rolle, false);
+};
+$pBv = $p2b('bv', 'kunde');
+Database::insert('user_roles', ['user_id' => $pBv, 'role_id' => $rolleNurBenutzer, 'gueltig_ab' => null, 'gueltig_bis' => null]);
+$pLeicht = $p2b('leicht', 'kunde');
+$pAdm = $p2b('adm', 'admin');
+$pAusK = $p2b('aus', 'planung');
+Database::update('users', $pAusK, ['is_active' => 0]);
+$pBefr = $p2b('befr', 'kunde');
+Database::insert('user_roles', ['user_id' => $pBefr, 'role_id' => $rolleNurBenutzer, 'gueltig_ab' => null, 'gueltig_bis' => Zeit::iso(time() + 86400)]);
+$pDauer = $p2b('dauer', 'kunde');
+Database::insert('user_roles', ['user_id' => $pDauer, 'role_id' => $rolleNurBenutzer, 'gueltig_ab' => null, 'gueltig_bis' => null]);
+gleich($nurDiese([$pBv, $pLeicht, $pAdm], $pBv, false), null,
+    'P.2b: ein Verwalter ohne alle Rechte, der jedes so verknüpfbare Konto verwalten darf, darf einschalten (das Verwaltungskonto zählt ohne „Verwaltung per SSO“ nicht)');
+$angenommen = null;
+$nurDiese([$pBv, $pLeicht, $pAdm], $pBv, false, static function () use (&$angenommen, $pBv): void {
+    Settings::put(Einstellungen::VERKNUEPFEN_NAME, '0');
+    alsBenutzer($pBv);
+    $angenommen = Einstellungen::optionenSpeichern(['verknuepfen_name' => true]);
+});
+pruefe(($angenommen['ok'] ?? false) === true, 'P.2b: … und schaltet über optionenSpeichern ein (zurückgerollt)');
+pruefe(str_contains((string) $nurDiese([$pBv, $pLeicht, $pAdm], $pBv, true), '„' . $kennung . '-p2b-adm“'),
+    'P.2b: mit „Verwaltung per SSO“ zählt das Verwaltungskonto – der Verwalter darf dann nicht einschalten');
+pruefe(str_contains((string) $nurDiese([$pBv, $pLeicht, $pAdm], $pBv, false, static function () use ($pLeicht): void {
+    Database::insert('freigaben', ['subject_type' => 'user', 'subject_id' => $pLeicht, 'ziel_art' => 'alles', 'ziel_kanal' => '', 'darf_bearbeiten' => 1,
+        'darf_steuern' => 1, 'created_at' => gmdate('c')]);
+}), '„' . $kennung . '-p2b-leicht“'), 'P.2b: ein Konto mit einer Freigabe „alles + schalten“ → abgelehnt (darfVerwalten, nicht nur die Rechte)');
+pruefe(str_contains((string) $nurDiese([$pBv, $pLeicht, $pAusK], $pBv, false), '„' . $kennung . '-p2b-aus“'),
+    'P.2b: ein deaktiviertes Konto mit Rechten, die der Verwalter nicht hat, zählt mit → abgelehnt');
+gleich($nurDiese([$pBefr, $pDauer], $pBefr, false), null, 'P.2b: befristeter Verwalter, beide Konten Verwaltungskonten, „Verwaltung per SSO“ aus → zählen nicht');
+pruefe(str_contains((string) $nurDiese([$pBefr, $pDauer], $pBefr, true), '„' . $kennung . '-p2b-dauer“'),
+    'P.2b: befristeter Verwalter neben einem, der unbefristet Benutzer verwaltet („Verwaltung per SSO“ an) → abgelehnt');
+pruefe($nameAn(), 'P.2b: die Einstellung danach unverändert');
+
 
 // P.3 An → verknüpft (Weg, Audit, Anfrage weg), ohne Groß/Klein
 $auditsVorher = $verknuepftAudits();
@@ -2716,6 +2794,19 @@ foreach ([$kennung . '-jurgen2', $kennung . '-jurge', $kennung . '-jürgen', $ke
     $r = $ablauf($person('sub-p-aehnlich-' . $j . '-' . $kennung, $aehnlich));
     pruefe($r['code'] === 'kein_konto' && $identitaeten($pAehnlich) === 0, 'P.6: „' . $aehnlich . '“ ist nicht „' . $kennung . '-jurgen“');
 }
+// Unter MySQL vergleicht LOWER(username) = LOWER(?) auch ohne Akzente
+// (utf8mb4_*_ci) – hier nachgestellt; dort entscheidet nur der Vergleich in PHP.
+$pdoP = Database::pdo();
+$ohneAkzent = static fn (?string $t): ?string => $t === null ? null
+    : mb_strtolower((string) preg_replace('/\p{Mn}+/u', '', (string) \Normalizer::normalize($t, \Normalizer::FORM_D)));
+method_exists($pdoP, 'createFunction') ? $pdoP->createFunction('LOWER', $ohneAkzent, 1) : $pdoP->sqliteCreateFunction('LOWER', $ohneAkzent, 1);
+$nachgestellt = (int) Database::scalar('SELECT COUNT(*) FROM users WHERE LOWER(username) = LOWER(?)', [$kennung . '-jürgen']);
+$k = Konten::kontoUeberName($kennung . '-jürgen', '', []);
+$kGross = Konten::kontoUeberName(strtoupper($kennung) . '-JURGEN', '', []);
+Database::trennen();
+pruefe($nachgestellt === 1, 'P.6: nachgestellte Kollation wie MySQL: „…-jürgen“ trifft in SQL „…-jurgen“');
+pruefe($k['user'] === null && $k['grund'] === null, 'P.6: … trotzdem kein Konto: „' . $kennung . '-jürgen“ ist nicht „' . $kennung . '-jurgen“ (der Vergleich in PHP)');
+pruefe((int) ($kGross['user']['id'] ?? 0) === $pAehnlich && $kGross['grund'] === null, 'P.6: … ohne Groß/Klein findet sie das Konto');
 // Über die E-Mail-Adresse nie: anderer Name, dieselbe bestätigte Adresse.
 Database::update('users', $pAehnlich, ['email' => 'jurgen-' . $kennung . '@example.com']);
 $r = $ablauf($person('sub-p-mail-' . $kennung, 'jemand-' . $kennung, [], ['email' => 'jurgen-' . $kennung . '@example.com']));
@@ -2903,14 +2994,134 @@ pruefe($r['ok'] && Auth::id() === $pSperre && $identitaeten($pSperre) === 1, 'P.
 $abmelden();
 Http::$attrappe = $idp->http();
 
-// P.16 Ausgeschaltet: wie bisher, auch der Hinweis in der Liste fehlt
+// P.16 Ein anderer Anmeldedienst: Eine neue Verbindung schaltet die Option aus
+// (Formular, Kommandozeile, „In Authentik einrichten“ – tests/sso-authentik.php
+// E.4) – auch, wenn umstellt, wer nur „SSO einrichten“ hat. Die Vorbedingung
+// gilt für den bisherigen Anmeldedienst.
+/** Ein ganzer Ablauf wie $ablauf, aber bei einem anderen Anmeldedienst. */
+$ablaufBei = static function (OidcAttrappe $dienst, array $benutzer) use ($abfrage, $ip): array {
+    $dienst->benutzer($benutzer);
+    $dienst->zuruecksetzen();
+    $url = Anmeldung::starten('anmelden', null, false);
+    $a = $dienst->bearbeiten('GET', (string) parse_url($url, PHP_URL_PATH), $abfrage($url), [], []);
+    $r = Anmeldung::rueckruf($abfrage((string) ($a['kopf']['Location'] ?? '')), $ip);
+    $dienst->zuruecksetzen();
+    return $r;
+};
+alsBenutzer($admin);
+$rolleNurSso = (int) BenutzerService::rolleSpeichern(null, $kennung . '-nursso', 'Prüfung', ['sso.manage'])['id'];
+alsBenutzer(null);
+$pNurSso = BenutzerService::anlegen($kennung . '-pnursso', $pw, 'kunde', false);
+Database::execute('DELETE FROM user_roles WHERE user_id = ?', [$pNurSso]);
+Database::insert('user_roles', ['user_id' => $pNurSso, 'role_id' => $rolleNurSso, 'gueltig_ab' => null, 'gueltig_bis' => null]);
+pruefe($nameAn(), 'P.16: Option an (für die bisherige Verbindung)');
+// Ohne Zuordnungen von Gruppen fragt verbindungRechtFehler() nichts – wie bei einer Einrichtung ohne Gruppen.
+$zuordnungenVorher = Database::select('SELECT * FROM sso_zuordnungen ORDER BY id');
+Database::execute('DELETE FROM sso_zuordnungen');
+alsBenutzer($pNurSso);
+gleich(Einstellungen::verbindungRechtFehler(), null, 'P.16: ohne Zuordnungen darf er die Verbindung umstellen');
+pruefe(Einstellungen::nameVerknuepfenRechtFehler() !== null, 'P.16: wer nur „SSO einrichten“ hat, dürfte die Option nicht einschalten');
+$idp2 = OidcAttrappe::einrichten($instanzOrdner . '/oidc2', 'https://idp2.example.test', ['https://pm.example.test/login/sso/rueckruf'],
+    ['https://pm.example.test/login']);
+$client2 = $idp2->client();
+$r = Einstellungen::verbindungSpeichern($idp2->aussteller(), $client2['id'], $client2['secret'], 'Authentik');
+pruefe($r['ok'] && !empty($r['warnung']) && str_contains($r['message'], Einstellungen::T_NAME_AUS) && !Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME)
+    && !$nameAn() && Settings::get(Einstellungen::VERKNUEPFEN_NAME_FUER) === null,
+    'P.16: anderer Aussteller (nur „SSO einrichten“) → gespeichert, die Option ist aus, mit Meldung (' . $r['message'] . ')');
+gleich($letztesAudit('einstellungen.sso'), ['aussteller' => $idp2->aussteller(), 'client_id' => $client2['id'], 'secret' => 'gesetzt',
+    'schalter' => ['verknuepfen_name' => false]], 'P.16: Audit einstellungen.sso nennt den Schalter');
+pruefe(!$optionen(true)['ok'] && !$nameAn(), 'P.16: wieder einschalten nur mit den Rechten dafür');
+Http::$attrappe = $idp2->http();
+pruefe(Einstellungen::einschalten()['ok'] && Einstellungen::aktiv(), 'P.16: den neuen Anmeldedienst geprüft und eingeschaltet (nur „SSO einrichten“)');
+alsBenutzer(null);
+$pNeuDienst = BenutzerService::anlegen($kennung . '-pneudienst', $pw, 'planung', false);
+$subNeuDienst = 'sub-p-neudienst-' . $kennung;
+$r = $ablaufBei($idp2, $person($subNeuDienst, $kennung . '-pneudienst'));
+pruefe($r['code'] === 'kein_konto' && $identitaeten($pNeuDienst) === 0 && Auth::id() === null
+    && ($anfrageZu($subNeuDienst)['aussteller'] ?? null) === $idp2->aussteller(),
+    'P.16: Anmeldung mit dem Namen eines Kontos hier über den neuen Anmeldedienst → nur eine Anfrage, nicht verknüpft');
+$r = $ablaufBei($idp2, $person('sub-p-neudienst-eva-' . $kennung, $kennung . '-pmail2'));
+pruefe($r['code'] === 'kein_konto', 'P.16: … auch kein anderes vorhandenes Konto');
+// Die Kommandozeile (sso:einrichten ruft verbindungSpeichern mit $kommandozeile) schaltet sie genauso aus.
+alsBenutzer($admin);
+pruefe($optionen(true)['ok'] && $nameAn(), 'P.16: für den neuen Anmeldedienst eingeschaltet (mit den Rechten dafür)');
+alsBenutzer(null);
+$r = Einstellungen::verbindungSpeichern($iss, $client['id'], $client['secret'], 'Authentik', true);
+pruefe($r['ok'] && str_contains($r['message'], Einstellungen::T_NAME_AUS) && !$nameAn(), 'P.16: zurück auf der Kommandozeile → wieder aus, mit Meldung');
+Http::$attrappe = $idp->http();
+pruefe(Einstellungen::einschalten()['ok'], 'P.16: der bisherige Anmeldedienst wieder an');
+foreach ($zuordnungenVorher as $z) {
+    Database::insert('sso_zuordnungen', $z);
+}
+alsBenutzer($admin);
+pruefe($optionen(true)['ok'] && $nameAn(), 'P.16: die Option wieder an');
+alsBenutzer(null);
+
+// P.17 Gebunden an Aussteller und Client-ID: Ändert sich die Verbindung an
+// verbindungSpeichern vorbei, wirkt die Option nicht.
+$clientVorher = Einstellungen::clientId();
+Settings::put(Einstellungen::CLIENT_ID, $clientVorher . '-anders');
+$pBind = BenutzerService::anlegen($kennung . '-pbind', $pw, 'planung', false);
+pruefe(Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME) && !$nameAn() && Einstellungen::zustand()['schalter']['verknuepfen_name'] === false,
+    'P.17: Client-ID an der Oberfläche vorbei geändert → die Option wirkt nicht (der Schalter steht noch)');
+gleich($code(static fn () => Konten::aufloesen(['sub' => 'sub-p-bind-' . $kennung, 'preferred_username' => $kennung . '-pbind'], [])), 'kein_konto',
+    'P.17: … eine unbekannte Anmeldung gleichen Namens wird eine Anfrage');
+pruefe($identitaeten($pBind) === 0, 'P.17: … nicht verknüpft');
+Settings::put(Einstellungen::CLIENT_ID, $clientVorher);
+pruefe($nameAn(), 'P.17: dieselbe Verbindung wieder → die Option wirkt');
+
+// P.18 Nach dem Lösen nie wieder von selbst – nur noch von Hand
+$pLoes = BenutzerService::anlegen($kennung . '-ploes', $pw, 'planung', false);
+$subLoes = 'sub-p-loes-' . $kennung;
+$r = $ablauf($person($subLoes, $kennung . '-ploes'));
+pruefe($r['ok'] && (Konten::identitaet($pLoes)['weg'] ?? null) === 'benutzername', 'P.18: über den Benutzernamen verknüpft');
+$abmelden();
+pruefe(Database::scalar('SELECT sso_geloest_am FROM users WHERE id = ?', [$pLoes]) === null, 'P.18: nie gelöst (users.sso_geloest_am leer)');
+pruefe(Konten::loesen($pLoes) && Database::scalar('SELECT sso_geloest_am FROM users WHERE id = ?', [$pLoes]) !== null, 'P.18: gelöst – vermerkt');
+$r = $ablauf($person($subLoes, $kennung . '-ploes'));
+pruefe($r['code'] === 'name_geloest' && $r['meldung'] === Konten::T_KEIN_KONTO && $identitaeten($pLoes) === 0 && Auth::id() === null
+    && ($anfrageZu($subLoes)['grund'] ?? null) === 'name_geloest', 'P.18: dieselbe Anmeldung danach → nicht wieder verknüpft, Anfrage mit Grund name_geloest');
+gleich($nameGrund($subLoes), 'name_geloest', 'P.18: die Liste der Anfragen nennt den Grund');
+pruefe(str_contains(Konten::NAME_GRUENDE['name_geloest'], 'nur von Hand'), 'P.18: verständlicher Grund');
+$r = $ablauf($person('sub-p-loes2-' . $kennung, $kennung . '-ploes'));
+pruefe($r['code'] === 'name_geloest' && $identitaeten($pLoes) === 0, 'P.18: … und keine andere Anmeldung gleichen Namens');
+alsBenutzer($admin);
+$r = Konten::anfrageFreischalten((int) ($anfrageZu($subLoes)['id'] ?? 0), $pLoes);
+pruefe($r['ok'] && (Konten::identitaet($pLoes)['weg'] ?? null) === 'freischaltung', 'P.18: von Hand freischalten geht weiter');
+alsBenutzer(null);
+$r = $ablauf($person($subLoes, 'anders-' . $kennung));
+pruefe($r['ok'] && Auth::id() === $pLoes, 'P.18: … die Anmeldung danach über (iss, sub)');
+$abmelden();
+pruefe(Konten::loesen($pLoes) && Auth::attempt($kennung . '-ploes', $pw, $ip)['ok'], 'P.18: wieder gelöst, mit Kennwort angemeldet');
+$r = $ablauf($person('sub-p-loes3-' . $kennung, $kennung . '-ploes'), [], 'verbinden', $pLoes);
+pruefe($r['ok'] && (Konten::identitaet($pLoes)['weg'] ?? null) === 'profil', 'P.18: Verbinden im Profil geht weiter');
+$abmelden();
+// Die Kommandozeile (sso:loesen) vermerkt es genauso und sagt es.
+$pLoesCli = BenutzerService::anlegen($kennung . '-ploescli', $pw, 'planung', false);
+pruefe($ablauf($person('sub-p-loescli-' . $kennung, $kennung . '-ploescli'))['ok'] && $identitaeten($pLoesCli) === 1, 'P.18: noch ein Konto verknüpft');
+$abmelden();
+$p = proc_open([PHP_BINARY, APP_ROOT . '/bin/power', 'sso:loesen', $kennung . '-ploescli', '--ja'], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'],
+    2 => ['pipe', 'w']], $rohre, APP_ROOT, getenv());
+$cliLoes = is_resource($p) ? (string) stream_get_contents($rohre[1]) . (string) stream_get_contents($rohre[2]) : '';
+$rc = is_resource($p) ? proc_close($p) : -1;
+pruefe($rc === 0 && str_contains($cliLoes, Konten::T_NIE_WIEDER_NAME) && $identitaeten($pLoesCli) === 0
+    && Database::scalar('SELECT sso_geloest_am FROM users WHERE id = ?', [$pLoesCli]) !== null, 'P.18: bin/power sso:loesen vermerkt es und sagt es (' . trim($cliLoes) . ')');
+gleich($ablauf($person('sub-p-loescli-' . $kennung, $kennung . '-ploescli'))['code'], 'name_geloest', 'P.18: … danach nicht wieder verknüpft');
+// Migration 022 (MySQL-Form durch Lesen)
+$sql022 = (string) file_get_contents(APP_ROOT . '/database/migrations/022_sso_geloest.sql');
+pruefe((string) Database::scalar("SELECT name FROM migrations WHERE name = '022_sso_geloest.sql'") === '022_sso_geloest.sql'
+    && in_array('sso_geloest_am', array_column(Database::select('PRAGMA table_info(users)'), 'name'), true), 'P.18: Migration 022 angewandt (users.sso_geloest_am)');
+pruefe(preg_match('/^ALTER TABLE users ADD COLUMN sso_geloest_am \{\{TS\}\} NULL$/m', $sql022) === 1 && !preg_match('/^\s*--.*;--split/m', $sql022)
+    && stripos($sql022, 'DROP') === false, 'P.18: Migration 022 in der Form für SQLite und MySQL ({{TS}}, nur ADD COLUMN)');
+
+// P.19 Ausgeschaltet: wie bisher, auch der Hinweis in der Liste fehlt
 $pAus = BenutzerService::anlegen($kennung . '-paus', $pw, 'planung', false);
 alsBenutzer($planer);
-pruefe($optionen(false)['ok'] && !$nameAn(), 'P.16: wieder aus');
+pruefe($optionen(false)['ok'] && !$nameAn(), 'P.19: wieder aus');
 alsBenutzer(null);
 $r = $ablauf($person('sub-p-aus-' . $kennung, $kennung . '-paus'));
-pruefe($r['code'] === 'kein_konto' && $identitaeten($pAus) === 0, 'P.16: aus → Anfrage wie bisher');
-gleich($nameGrund($subEva2), null, 'P.16: aus → kein Hinweis zum Namen in der Liste der Anfragen');
+pruefe($r['code'] === 'kein_konto' && $identitaeten($pAus) === 0, 'P.19: aus → Anfrage wie bisher');
+gleich($nameGrund($subEva2), null, 'P.19: aus → kein Hinweis zum Namen in der Liste der Anfragen');
 Settings::put(Einstellungen::ADMINS, '0');
 
 // ================================================================ Geheimnisse

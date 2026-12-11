@@ -63,10 +63,13 @@ final class Konten
         'name_kunde'      => 'der Name gehört hier einem Kundenzugang – die werden nie verknüpft',
         'name_inaktiv'    => 'das Konto gleichen Namens ist deaktiviert oder außerhalb seines Zeitraums',
         'name_verknuepft' => 'das Konto gleichen Namens ist schon mit einer Anmeldung verknüpft',
+        'name_geloest'    => 'das Konto gleichen Namens war schon verknüpft und wurde gelöst – nur von Hand wieder verknüpfen',
         'name_verwaltung' => 'das Konto gleichen Namens hat Verwaltungsrechte – nur mit ‚Verwaltung per SSO‘',
         'name_notzugang'  => 'das Konto gleichen Namens ist der letzte Notzugang – erst einen weiteren anlegen',
         'name_email'      => 'die bestätigte E-Mail-Adresse dort passt nicht zu der des Kontos gleichen Namens',
     ];
+    /** Nach dem Lösen, solange „über den Benutzernamen verknüpfen“ an ist (Benutzerverwaltung, Profil, Kommandozeile). */
+    public const T_NIE_WIEDER_NAME = 'Über den Benutzernamen verknüpft die Anmeldung dieses Konto nie wieder von selbst – nur noch von Hand (Anmeldeanfrage freischalten oder im Profil verbinden).';
     public const T_ANFRAGE_KUNDE = 'Diese Anmeldung ist beim Anmeldedienst in einer Kundengruppe – sie wird bei der nächsten Anmeldung selbst ein Kundenzugang, nie ein Konto des Personals. Ist ihr Benutzername hier schon vergeben, ihn beim Anmeldedienst ändern oder hier freimachen.';
 
     // ------------------------------------------------------------ Identitäten
@@ -147,7 +150,8 @@ final class Konten
      * Für das erste Anmelden (aufloesenJetzt, Zweck „anmelden“ – nie beim
      * Verbinden oder Bestätigen) und den Hinweis in der Liste der Anfragen
      * (anfragen()). Danach gilt nur (iss, sub): Eine Umbenennung dort ändert
-     * nichts, und ein anderer mit diesem Namen bekommt das Konto nie.
+     * nichts, und ein anderer mit diesem Namen bekommt das Konto nie – auch
+     * nach dem Lösen nicht (Bedingung 3a).
      *
      * Verknüpfbar nur, wenn alles gilt:
      *   1. $name (nameDort(), nicht weiter getrimmt) ist nicht leer und passt
@@ -157,12 +161,17 @@ final class Konten
      *   2. Ein Konto des Personals (nie ein Kundenzugang), aktiv und im
      *      Zeitraum (is_active, Auth::zugangSperre – wie die Prüfkette).
      *   3. Das Konto hat keine SSO-Identität, bei keinem Aussteller.
+     *  3a. Seine Verknüpfung wurde nie gelöst (users.sso_geloest_am, loesen()):
+     *      Lösen trennt eine Anmeldung dort vom Konto hier – danach verknüpft
+     *      nur noch ein Mensch (Freischaltung, Profil, Kommandozeile).
      *   4. Keine der Gruppen ist einem Kunden zugeordnet – auch nicht, während
      *      „Kundenzugänge über Gruppen“ aus ist: Eine Kundengruppe verknüpft nie
      *      ein Konto des Personals.
      *   5. Ein Verwaltungskonto (Schutz::verwaltungskonto) nur mit `sso.admins`.
      *   6. Nie der letzte Notzugang (Schutz::letzterNotzugang, auch ohne
      *      „nur SSO“).
+     * Die Option selbst wirkt nur für den Anmeldedienst, für den sie
+     * eingeschaltet wurde (Einstellungen::nameVerknuepfen).
      *   7. Hat das Konto eine E-Mail-Adresse und bestätigt der Anmeldedienst
      *      eine ($email: nur eine bestätigte, sonst ''), sind beide ohne
      *      Groß/Klein gleich; fehlt eine, entscheidet der Name allein.
@@ -193,6 +202,7 @@ final class Konten
             Kundenbereich::istKundenzugang($user) => 'name_kunde',
             (int) $user['is_active'] !== 1 || Auth::zugangSperre($user) !== null => 'name_inaktiv',
             Database::scalar('SELECT id FROM sso_identitaeten WHERE user_id = ?', [(int) $user['id']]) !== false => 'name_verknuepft',
+            ($user['sso_geloest_am'] ?? null) !== null => 'name_geloest',
             !Einstellungen::schalter(Einstellungen::ADMINS) && Schutz::verwaltungskonto((int) $user['id']) => 'name_verwaltung',
             Schutz::letzterNotzugang((int) $user['id'], true) => 'name_notzugang',
             self::emailWeicht($user, $email) => 'name_email',
@@ -407,7 +417,10 @@ final class Konten
     /**
      * Die Verknüpfung lösen: alle Identitäten des Kontos und seine Rollen aus
      * Gruppen weg; laufende SSO-Sitzungen enden damit (Schutz::sitzungGilt).
-     * false, wenn es nichts zu lösen gab.
+     * Vermerkt users.sso_geloest_am – über den Benutzernamen verknüpft die
+     * Anmeldung dieses Konto danach nie wieder von selbst (kontoUeberName),
+     * nur noch ein Mensch. Gilt für jeden Weg (Benutzerverwaltung, Profil,
+     * bin/power sso:loesen). false, wenn es nichts zu lösen gab.
      */
     public static function loesen(int $userId): bool
     {
@@ -418,6 +431,7 @@ final class Konten
         Database::transaktion(static function () use ($userId): void {
             Database::execute('DELETE FROM sso_identitaeten WHERE user_id = ?', [$userId]);
             Database::execute("DELETE FROM user_roles WHERE user_id = ? AND quelle = 'sso'", [$userId]);
+            Database::execute('UPDATE users SET sso_geloest_am = ? WHERE id = ?', [Zeit::iso(Einstellungen::jetzt()), $userId]);
         });
         Zugriff::vergessen();
         Auth::rechteVergessen();
@@ -753,7 +767,7 @@ final class Konten
     public static function anfragen(): array
     {
         $konten = Database::select('SELECT id, username, email FROM users WHERE kunde_id IS NULL AND id NOT IN (SELECT user_id FROM sso_identitaeten)');
-        $ueberName = Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME);
+        $ueberName = Einstellungen::nameVerknuepfen();
         $out = [];
         foreach (Database::select('SELECT * FROM sso_anfragen ORDER BY letzte_am DESC, id DESC') as $a) {
             $a['gruppen'] = self::gruppenAus($a['gruppen'] ?? null);
@@ -1060,7 +1074,7 @@ final class Konten
         // Über den Benutzernamen an ein vorhandenes Konto (sso.verknuepfen_name):
         // nur eine unbekannte Identität und nie mit einer Kundengruppe, die
         // wirkt – die wird ein Kundenzugang (unten).
-        if ($user === null && $kunde === null && Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME)) {
+        if ($user === null && $kunde === null && Einstellungen::nameVerknuepfen()) {
             $k = self::kontoUeberName($name, self::bestaetigteEmail($claims), $gruppen);
             if ($k['grund'] !== null) {
                 // Eine Anfrage mit dem Grund für die Verwaltung; die Person liest

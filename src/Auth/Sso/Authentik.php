@@ -538,14 +538,18 @@ final class Authentik
                 return ['ok' => false, 'message' => 'Inzwischen hat jemand anderes getrennt oder neu eingerichtet – Seite neu laden.'];
             }
             Einstellungen::ausschalten();
+            // Ohne Verbindung gilt auch die Bestätigung für ihren Anmeldedienst nicht mehr.
+            $nameAus = Einstellungen::nameVerknuepfenAus();
             foreach ([Einstellungen::CLIENT_ID, Settings::GEHEIM_SSO_SECRET, Einstellungen::SECRET_FUER, Einstellungen::DISCOVERY, Einstellungen::DISCOVERY_AM,
                 Einstellungen::DISCOVERY_NEU_AM, Einstellungen::JWKS, Einstellungen::JWKS_AM, Einstellungen::JWKS_NEU_AM, Einstellungen::GEPRUEFT_AM,
                 Einstellungen::BEFUND, self::EINRICHTUNG] as $k) {
                 Settings::forget($k);
             }
-            Audit::log('einstellungen.sso', 'settings', '', ['authentik' => ['getrennt' => $e['slug'], 'provider' => $e['provider'], 'dort_geloescht' => $geloescht]]);
-            return ['ok' => true, 'warnung' => $notizen !== [], 'message' => 'Getrennt: Die Anmeldung über ' . Einstellungen::name() . ' ist aus, Client-ID und Secret sind entfernt'
+            Audit::log('einstellungen.sso', 'settings', '', ['authentik' => ['getrennt' => $e['slug'], 'provider' => $e['provider'], 'dort_geloescht' => $geloescht]]
+                + ($nameAus ? ['schalter' => ['verknuepfen_name' => false]] : []));
+            return ['ok' => true, 'warnung' => $notizen !== [] || $nameAus, 'message' => 'Getrennt: Die Anmeldung über ' . Einstellungen::name() . ' ist aus, Client-ID und Secret sind entfernt'
                 . ($dort !== '' ? ', ' . $dort : '') . '. Verknüpfte Konten und Gruppen-Zuordnungen bleiben.'
+                . ($nameAus ? ' ' . Einstellungen::T_NAME_AUS : '')
                 . ($notizen === [] ? '' : ' ' . implode(' ', $notizen))];
         });
     }

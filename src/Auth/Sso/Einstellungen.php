@@ -37,7 +37,7 @@ final class Einstellungen
         NUR_SSO = 'sso.nur_sso', KUNDEN = 'sso.kunden', RUECKKEHR = 'sso.abmelde_rueckkehr', INAKTIV_TAGE = 'sso.inaktiv_tage',
         MARKE = 'sso.marke', DISCOVERY = 'sso.discovery', DISCOVERY_AM = 'sso.discovery_am', JWKS = 'sso.jwks',
         JWKS_AM = 'sso.jwks_am', JWKS_NEU_AM = 'sso.jwks_neu_am', GEPRUEFT_AM = 'sso.geprueft_am', BEFUND = 'sso.befund',
-        DISCOVERY_NEU_AM = 'sso.discovery_neu_am', VERKNUEPFEN_NAME = 'sso.verknuepfen_name';
+        DISCOVERY_NEU_AM = 'sso.discovery_neu_am', VERKNUEPFEN_NAME = 'sso.verknuepfen_name', VERKNUEPFEN_NAME_FUER = 'sso.verknuepfen_name_fuer';
 
     public const VORGABE_NAME = 'Authentik';
     public const VORGABE_SCOPES = 'openid profile email';
@@ -47,6 +47,8 @@ final class Einstellungen
     public const SITZUNG_VORGABE = 43200;
     /** Zum Einschalten von „nur SSO“ einzutippen (ohne Groß/Klein). */
     public const NUR_SSO_EINTIPPEN = 'nur SSO';
+    /** Nach einer neuen Verbindung bzw. dem Trennen: die Option ist aus. */
+    public const T_NAME_AUS = '„Vorhandene Konten über den Benutzernamen verknüpfen“ ist aus – die Option galt für den bisherigen Anmeldedienst. Erst prüfen, dass beim neuen niemand seinen Benutzernamen selbst wählen oder ändern kann, dann unter „Anmeldung & Konten“ wieder einschalten (nur, wer jedes so verknüpfbare Konto verwalten darf).';
 
     /** Schalter, die optionenSpeichern() setzt (schutzSpeichern() und kundenSchalten() setzen die übrigen). */
     private const OPTIONEN_SCHALTER = ['anlegen' => self::ANLEGEN, 'verknuepfen_name' => self::VERKNUEPFEN_NAME, 'abmelde_rueckkehr' => self::RUECKKEHR];
@@ -286,6 +288,22 @@ final class Einstellungen
         return Settings::get($schluessel) === '1';
     }
 
+    /**
+     * Wirkt „Vorhandene Konten über den Benutzernamen verknüpfen“? Nur, wenn
+     * der Schalter an ist und für genau die jetzige Verbindung (Aussteller +
+     * Client-ID) eingeschaltet wurde (`sso.verknuepfen_name_fuer`, wie
+     * `sso.secret_fuer`): Die Vorbedingung – dort wählt niemand seinen
+     * Benutzernamen selbst – gilt für den Anmeldedienst, für den sie jemand
+     * bestätigt hat, nie still für einen anderen. Eine neue Verbindung
+     * schaltet die Option ohnehin aus (verbindungSpeichern); die Bindung hält
+     * auch, wenn die Verbindung an der Oberfläche vorbei wechselt.
+     */
+    public static function nameVerknuepfen(): bool
+    {
+        return self::schalter(self::VERKNUEPFEN_NAME)
+            && hash_equals(self::secretFuer(self::aussteller(), self::clientId()), (string) Settings::get(self::VERKNUEPFEN_NAME_FUER, ''));
+    }
+
     /** Tage ohne SSO-Anmeldung, nach denen „wartung“ ein nur_sso-Konto deaktiviert (0 = nie). */
     public static function inaktivTage(): int
     {
@@ -335,7 +353,7 @@ final class Einstellungen
             'befund'             => $befund,
             'schalter'           => [
                 'anlegen'           => self::schalter(self::ANLEGEN),
-                'verknuepfen_name'  => self::schalter(self::VERKNUEPFEN_NAME),
+                'verknuepfen_name'  => self::nameVerknuepfen(),
                 'admins'            => self::schalter(self::ADMINS),
                 'mfa_verwaltung'    => self::schalter(self::MFA),
                 'nur_sso'           => self::schalter(self::NUR_SSO),
@@ -362,6 +380,12 @@ final class Einstellungen
      * Client-ID, sind die Zwischenspeicher und die letzte Prüfung weg, SSO ist
      * aus und laufende SSO-Sitzungen enden (Marke); ein bisheriges Secret gilt
      * dann nicht mehr und wird entfernt, wenn kein neues mitkommt.
+     *
+     * Eine neue Verbindung schaltet „Vorhandene Konten über den Benutzernamen
+     * verknüpfen“ aus (mit Meldung und Audit) – auf jedem Weg, auch über die
+     * Kommandozeile und „In Authentik einrichten“: Die Vorbedingung gilt für
+     * den bisherigen Anmeldedienst, und wer umstellt, braucht nur `sso.manage`.
+     * Wieder an nur über optionenSpeichern() (nameVerknuepfenRechtFehler).
      *
      * Eine neue Verbindung, während es Zuordnungen von Gruppen gibt, nur von
      * jemandem, der jede davon selbst anlegen dürfte (Konten::
@@ -418,6 +442,7 @@ final class Einstellungen
 
         $stand = 'unverändert';
         $warnung = false;
+        $nameAus = false;
         $meldungen = ['Verbindung gespeichert.'];
         if ($neueVerbindung) {
             foreach ([self::DISCOVERY, self::DISCOVERY_AM, self::DISCOVERY_NEU_AM, self::JWKS, self::JWKS_AM, self::JWKS_NEU_AM, self::GEPRUEFT_AM, self::BEFUND] as $k) {
@@ -425,6 +450,11 @@ final class Einstellungen
             }
             Settings::put(self::AKTIV, '0');
             self::markeErneuern();
+            $nameAus = self::nameVerknuepfenAus();
+            if ($nameAus) {
+                $warnung = true;
+                $meldungen[] = self::T_NAME_AUS;
+            }
             if ($neuesSecret) {
                 self::secretSetzen($secret);
                 $stand = 'gesetzt';
@@ -460,7 +490,8 @@ final class Einstellungen
             $warnung = true;
             $meldungen[] = $hinweis;
         }
-        Audit::log('einstellungen.sso', 'settings', '', ['aussteller' => $aussteller, 'client_id' => $clientId, 'secret' => $stand]);
+        Audit::log('einstellungen.sso', 'settings', '', ['aussteller' => $aussteller, 'client_id' => $clientId, 'secret' => $stand]
+            + ($nameAus ? ['schalter' => ['verknuepfen_name' => false]] : []));
         $fremde = 0;
         try {
             $fremde = (int) Database::scalar('SELECT COUNT(*) FROM sso_identitaeten WHERE aussteller <> ?', [$aussteller]);
@@ -561,11 +592,15 @@ final class Einstellungen
                 $setzen[$schluessel] = self::wahr($o[$feld]) ? '1' : '0';
             }
         }
-        if (($setzen[self::VERKNUEPFEN_NAME] ?? '0') === '1' && !self::schalter(self::VERKNUEPFEN_NAME)) {
+        if (($setzen[self::VERKNUEPFEN_NAME] ?? '0') === '1' && !self::nameVerknuepfen()) {
             $fehler = self::nameVerknuepfenRechtFehler();
             if ($fehler !== null) {
                 return ['ok' => false, 'message' => $fehler];
             }
+        }
+        // An: gebunden an die jetzige Verbindung (nameVerknuepfen); aus: die Bindung weg.
+        if (isset($setzen[self::VERKNUEPFEN_NAME])) {
+            $setzen[self::VERKNUEPFEN_NAME_FUER] = $setzen[self::VERKNUEPFEN_NAME] === '1' ? self::secretFuer(self::aussteller(), self::clientId()) : '';
         }
         if (array_key_exists('inaktiv_tage', $o)) {
             $tage = is_int($o['inaktiv_tage']) ? (string) $o['inaktiv_tage'] : (is_string($o['inaktiv_tage']) ? trim($o['inaktiv_tage']) : '');
@@ -578,18 +613,33 @@ final class Einstellungen
             $setzen[self::INAKTIV_TAGE] = (string) (int) $tage;
         }
         foreach ($setzen as $schluessel => $wert) {
-            Settings::put($schluessel, $wert);
+            $schluessel === self::VERKNUEPFEN_NAME_FUER && $wert === '' ? Settings::forget($schluessel) : Settings::put($schluessel, $wert);
         }
         Audit::log('einstellungen.sso', 'settings', '', ['optionen' => [
             'scopes'            => self::scopes(),
             'gruppen_claim'     => self::gruppenClaim(),
             'pflichtgruppen'    => count(self::pflichtgruppen()),
             'anlegen'           => self::schalter(self::ANLEGEN),
-            'verknuepfen_name'  => self::schalter(self::VERKNUEPFEN_NAME),
+            'verknuepfen_name'  => self::nameVerknuepfen(),
             'abmelde_rueckkehr' => self::schalter(self::RUECKKEHR),
             'inaktiv_tage'      => self::inaktivTage(),
         ]]);
         return ['ok' => true, 'message' => 'Optionen der Anmeldung über SSO gespeichert.'];
+    }
+
+    /**
+     * „Vorhandene Konten über den Benutzernamen verknüpfen“ aus – bei einer
+     * neuen Verbindung (verbindungSpeichern) und beim Trennen von Authentik.
+     * true, wenn der Schalter an war (die Aufrufer melden und vermerken es).
+     */
+    public static function nameVerknuepfenAus(): bool
+    {
+        $war = self::schalter(self::VERKNUEPFEN_NAME);
+        if ($war) {
+            Settings::put(self::VERKNUEPFEN_NAME, '0');
+        }
+        Settings::forget(self::VERKNUEPFEN_NAME_FUER);
+        return $war;
     }
 
     /**

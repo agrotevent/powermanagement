@@ -102,7 +102,7 @@ final class SsoEinstellungenController extends Controller
             'verknuepfungen' => $verknuepfungen,
             'darfBenutzer'   => $darfBenutzer,
             // Warum der Angemeldete „über den Benutzernamen verknüpfen“ nicht einschalten darf (nur, solange es aus ist).
-            'nameRecht'      => Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME) ? null : Einstellungen::nameVerknuepfenRechtFehler(),
+            'nameRecht'      => Einstellungen::nameVerknuepfen() ? null : Einstellungen::nameVerknuepfenRechtFehler(),
             'stern'          => Auth::can('*'),
             'schutz'         => [
                 'vorbedingungen' => Schutz::nurSsoVorbedingungen(),

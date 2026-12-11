@@ -301,8 +301,10 @@ Drei Wege (dazu, wenn eingeschaltet, der [Benutzername](#vorhandene-konten-über
 
 Lösen geht im Profil (nicht für Konten „nur über SSO“) und in der
 Benutzerverwaltung bzw. unter *Verknüpfte Konten* („Lösen“, „Sitzungen
-beenden“). Kundenzugänge mit Kennwort werden nie verknüpft – auch nicht
-per Freischaltung.
+beenden“). Ein gelöstes Konto verknüpft die Option „über den
+Benutzernamen“ nie wieder von selbst, nur noch ein Mensch (siehe unten).
+Kundenzugänge mit Kennwort werden nie verknüpft – auch nicht per
+Freischaltung.
 
 ## Vorhandene Konten über den Benutzernamen verknüpfen
 
@@ -314,7 +316,8 @@ noch nicht kennt, beim **ersten** Anmelden selbst mit dem Konto, das genau
 so heißt wie der Benutzername bei Authentik (`preferred_username`, ohne
 Groß/Klein). Ab dann zählen nur noch Aussteller und Subjekt: Eine spätere
 Umbenennung in Authentik ändert nichts, und wer sich dort später so nennt,
-bekommt das Konto nie.
+bekommt das Konto nie – auch nicht, nachdem die Verknüpfung hier gelöst
+wurde (Bedingung 3).
 
 > **Nur einschalten, wenn in Authentik niemand seinen Benutzernamen selbst
 > wählen oder ändern kann** – unter *System → Einstellungen* „Benutzern
@@ -333,7 +336,12 @@ die Option (automatisch anlegen bzw. Anmeldeanfrage):
    E-Mail-Adresse).
 2. Es ist ein Konto des Personals – **nie ein Kundenzugang** – und aktiv und
    in seinem Zeitraum.
-3. Es ist noch mit **keiner** Anmeldung verknüpft (bei keinem Aussteller).
+3. Es ist noch mit **keiner** Anmeldung verknüpft (bei keinem Aussteller),
+   und seine Verknüpfung wurde **nie gelöst**: Lösen (Benutzerverwaltung,
+   *Verknüpfte Konten*, Profil, `sso:loesen`) trennt eine Anmeldung dort
+   vom Konto hier – danach verknüpft es nur noch ein Mensch (Freischaltung,
+   Verbinden im Profil, Kommandozeile). Die Meldung beim Lösen und das
+   Formular des Kontos sagen es.
 4. Die Anmeldung ist in **keiner Kundengruppe** (auch nicht, solange
    „Kundenzugänge über Gruppen“ aus ist) – eine Kundengruppe verknüpft nie
    ein Konto des Personals.
@@ -361,6 +369,16 @@ die nächste Anmeldung es inzwischen selbst verknüpft. Die Person beim
 Anmelden liest nur „Für diese Anmeldung gibt es hier noch kein Konto …“ –
 über die Konten hier erfährt sie nichts. Verbinden im Profil und Bestätigen
 nutzen den Namen nie; während eines Updates wird nichts verknüpft.
+
+Die Option gilt **nur für den Anmeldedienst, für den sie eingeschaltet
+wurde** (Aussteller und Client-ID): Eine neue Verbindung schaltet sie aus –
+im Formular *Verbindung*, auf der Kommandozeile (`sso:einrichten`), mit
+„In Authentik einrichten“ und beim Trennen –, mit Meldung und im Audit.
+Das gilt auch, wenn umstellt, wer nur „Anmeldung über SSO einrichten“
+hat: Die Vorbedingung oben gilt für den bisherigen Anmeldedienst. Danach
+wieder einschalten nur unter „Anmeldung & Konten“ mit den Rechten unten.
+Ändert sich die Verbindung an der Oberfläche vorbei, wirkt die Option
+nicht.
 
 **Einschalten** darf nur, wer „Benutzer verwalten“ hat und jedes Konto
 des Personals ohne Verknüpfung, das so verknüpft werden könnte, auch von
@@ -552,7 +570,9 @@ bin/power wartung                            abgelaufene Rollen aus Gruppen und 
 Authentik-Installation ändert (neuer Slug, anderer Issuer-Modus): Das
 Subjekt „hashed user ID“ gilt dort installationsweit. Bei einem anderen
 Anmeldedienst gehörten die Konten danach womöglich fremden Personen – dort
-lösen und neu verbinden. Ändert sich der Aussteller unter *Verbindung*,
+lösen und neu verbinden (ein gelöstes Konto verknüpft „Vorhandene Konten
+über den Benutzernamen verknüpfen“ nie wieder von selbst, und eine neue
+Verbindung schaltet die Option ohnehin aus). Ändert sich der Aussteller unter *Verbindung*,
 nennen Seite und `sso:zustand` die Verknüpfungen, die nun nicht mehr
 gelten.
 
@@ -656,7 +676,9 @@ Secret.
   Sitzung, um beim Abmelden einmal als `id_token_hint` im Link zu stehen.
 - **Benutzername**: Mit „Vorhandene Konten über den Benutzernamen
   verknüpfen“ entscheidet `preferred_username` einmal, beim ersten
-  Anmelden – danach nur Aussteller und Subjekt. Die E-Mail-Adresse
+  Anmelden – danach nur Aussteller und Subjekt; nie wieder nach dem Lösen
+  (`users.sso_geloest_am`, Migration 022), nur für die Verbindung, für die
+  die Option eingeschaltet wurde (`sso.verknuepfen_name_fuer`). Die E-Mail-Adresse
   verknüpft nie, sie kann eine Verknüpfung über den Namen nur verhindern.
 - **Gespeichert** wird je Verknüpfung: Aussteller, Subjekt, Weg, der Name
   dort und die Gruppen der letzten Anmeldung (Anzeige), Zeitpunkte. Je
@@ -694,7 +716,7 @@ OIDC-Tokens für `/api`, HS256/EdDSA/ES384 und verschlüsselte ID-Tokens.
 
 | Skript | prüft |
 |---|---|
-| `tests/sso.php` | ID-Token (RS256/ES256, `iss`/`aud`/`exp`/`iat`/`nonce`, `alg`-Verwechslung, Schlüsselwechsel), Discovery und Secret-Probe, Einstellungen, Verknüpfung über `iss`+`sub` (auch Groß/Klein), über den Benutzernamen nur mit der Option und allen Bedingungen (Rechte beim Einschalten, jede Bedingung einzeln, danach nur `iss`+`sub`, Prüfkette, Schreibsperre), Anfragen, automatische Konten, Gruppen → Rollen und Kunden, Prüfkette, Sitzung (auch Änderungen während des Wartens auf Authentik), nur SSO und Notzugang (auch Enddaten), Bestätigen (mit MFA-Pflicht; auch gescheitert zählt fürs Abmelden), Verwaltungsrechte (auch „PowerManagement aktualisieren“), Bremse, keine Geheimnisse, Kommandozeile, Wartung, `verbinden_ueber`/`ca_datei` mit echtem TLS, während eines Updates (nichts geschrieben, auch wenn das Update während des Wartens beginnt), Migration 017 nach der Sicherung und Zurückrollen, das Secret danach (eigene Instanz, OIDC-Attrappe) |
+| `tests/sso.php` | ID-Token (RS256/ES256, `iss`/`aud`/`exp`/`iat`/`nonce`, `alg`-Verwechslung, Schlüsselwechsel), Discovery und Secret-Probe, Einstellungen, Verknüpfung über `iss`+`sub` (auch Groß/Klein), über den Benutzernamen nur mit der Option und allen Bedingungen (Rechte beim Einschalten, jede Bedingung einzeln, danach nur `iss`+`sub`, Prüfkette, Schreibsperre, eine neue Verbindung schaltet sie aus, nie wieder nach dem Lösen), Anfragen, automatische Konten, Gruppen → Rollen und Kunden, Prüfkette, Sitzung (auch Änderungen während des Wartens auf Authentik), nur SSO und Notzugang (auch Enddaten), Bestätigen (mit MFA-Pflicht; auch gescheitert zählt fürs Abmelden), Verwaltungsrechte (auch „PowerManagement aktualisieren“), Bremse, keine Geheimnisse, Kommandozeile, Wartung, `verbinden_ueber`/`ca_datei` mit echtem TLS, während eines Updates (nichts geschrieben, auch wenn das Update während des Wartens beginnt), Migration 017 nach der Sicherung und Zurückrollen, das Secret danach (eigene Instanz, OIDC-Attrappe) |
 | `tests/sso-authentik.php` | Einrichten über die API von Authentik: Token verschlüsselt und an die Adresse gebunden, Provider und Anwendung wie verlangt, eine ganze Anmeldung danach, Fehlerfälle ohne Reste (auch Update und Änderung während des Wartens – das neue Token geht nie an die alte Adresse –, Doppelklick, feste Pfadliste), Prüfen ergänzt den Grant-Typ (nicht während eines Updates), Gruppen als Vorschläge, Trennen löscht nur Eigenes (auch keine Anwendung mit Backchannel-Providern), keine Geheimnisse, über HTTP mit CSRF und Recht (eigene Instanz, OIDC-Attrappe mit API, zwei PHP-Server) |
 | `tests/sso-web.php` | im Browser-Ablauf: Anmeldung, `state` einmalig, Login-CSRF, HEAD verbraucht nichts, neue Sitzung, Abmelden mit `end_session`, Verbinden (erst das Kennwort), Anfrage, über den Benutzernamen verknüpfen (Warnung, Rechte, Hinweis in der Liste), Einstellungsseite, nur SSO, Bestätigen für Kundenmodus und Token, Kundenzugang, während eines Updates (Hinweise, nichts geschrieben, Abmelden danach mit `prompt=login`, danach neu) (eigene Instanz, zwei PHP-Server) |
 | `tests/update.php` | `sso:*` als root abgelehnt (Wächter in `bin/power`), auch der Notausgang |

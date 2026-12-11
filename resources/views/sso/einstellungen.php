@@ -297,9 +297,10 @@ $gruppenListe = static function (array $gruppen): string {
                 Vorhandene Konten über den Benutzernamen verknüpfen</label>
             <p class="help">Meldet sich jemand zum ersten Mal an und heißt bei <?= View::e($name) ?> genau wie ein Konto hier (ohne Groß/Klein), wird die
                 Anmeldung mit diesem Konto verknüpft – danach zählt nur noch die Kennung dort, eine spätere Umbenennung ändert nichts. Nie für
-                Kundenzugänge, Mitglieder einer Kundengruppe, schon verknüpfte, deaktivierte oder abgelaufene Konten und den letzten Notzugang, nie bei
-                abweichender bestätigter E-Mail-Adresse; sonst wird es eine Anmeldeanfrage mit dem Grund. Einschalten darf nur, wer Benutzer verwalten
-                und jedes so verknüpfbare Konto auch von Hand freischalten dürfte.</p>
+                Kundenzugänge, Mitglieder einer Kundengruppe, schon verknüpfte, einmal gelöste, deaktivierte oder abgelaufene Konten und den letzten
+                Notzugang, nie bei abweichender bestätigter E-Mail-Adresse; sonst wird es eine Anmeldeanfrage mit dem Grund. Einschalten darf nur, wer
+                Benutzer verwalten und jedes so verknüpfbare Konto auch von Hand freischalten dürfte. Gilt nur für diesen Anmeldedienst – eine neue
+                Verbindung schaltet die Option aus.</p>
             <p class="notice warn">Nur einschalten, wenn bei <?= View::e($name) ?> niemand seinen Benutzernamen selbst wählen oder ändern kann – auch nicht
                 bei einer Selbstregistrierung (Authentik: „Benutzern erlauben, ihren Benutzernamen zu ändern“ aus). Sonst übernimmt, wer sich dort wie
                 ein Konto hier nennt, dieses Konto. Verwaltungskonten nur mit „Verwaltung per SSO“.</p>
@@ -610,7 +611,7 @@ $gruppenListe = static function (array $gruppen): string {
                                 <button class="btn btn-sm" type="submit" name="aktion" value="sitzungen"
                                         data-confirm="Die laufenden Sitzungen von <?= View::e((string) $v['username']) ?> über <?= View::e($name) ?> beenden?">SSO-Sitzungen beenden</button>
                                 <button class="btn btn-sm btn-ghost" type="submit" name="aktion" value="loesen"
-                                        data-confirm="Die Verknüpfung von <?= View::e((string) $v['username']) ?> lösen? Seine Sitzungen über <?= View::e($name) ?> und Rollen aus Gruppen enden.">Lösen</button>
+                                        data-confirm="Die Verknüpfung von <?= View::e((string) $v['username']) ?> lösen? Seine Sitzungen über <?= View::e($name) ?> und Rollen aus Gruppen enden.<?= $ueberName ? ' Über den Benutzernamen wird das Konto danach nie wieder von selbst verknüpft – nur von Hand.' : '' ?>">Lösen</button>
                             </form>
                         <?php endif; ?>
                     </td>

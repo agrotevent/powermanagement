@@ -134,7 +134,7 @@ $ssoRollen = array_values(array_filter($roles, static fn (array $r): bool => ($r
                     Was sichtbar ist, regeln weiter die Freigaben hier.</p>
                 <?php if (!$sso['nur_sso']): ?>
                     <form method="post" action="/profil/sso/loesen" class="mt"
-                          data-confirm="Die Verknüpfung mit <?= View::e($sso['name']) ?> lösen?<?= $sso['weg'] === 'sso' ? ' Diese Sitzung endet, danach mit Kennwort anmelden.' : '' ?>">
+                          data-confirm="Die Verknüpfung mit <?= View::e($sso['name']) ?> lösen?<?= $sso['weg'] === 'sso' ? ' Diese Sitzung endet, danach mit Kennwort anmelden.' : '' ?><?= !empty($sso['name_an']) ? ' Über den Benutzernamen verknüpft es sich danach nie wieder von selbst – nur von Hand (etwa hier im Profil).' : '' ?>">
                         <?= Csrf::field() ?>
                         <button class="btn" type="submit">Verknüpfung lösen</button>
                     </form>

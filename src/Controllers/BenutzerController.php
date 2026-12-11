@@ -60,6 +60,8 @@ final class BenutzerController extends Controller
                 // Notzugang ist abgeleitet und heißt nur bei „nur SSO“ so.
                 'notzugaenge'  => $nurSsoGlobal ? array_map('intval', array_column(Schutz::notzugaenge(), 'id')) : [],
                 'anfragen'     => Auth::can('sso.manage') ? (int) Database::scalar('SELECT COUNT(*) FROM sso_anfragen') : 0,
+                // „Vorhandene Konten über den Benutzernamen verknüpfen“ – gelöste Konten verknüpft sie nie wieder.
+                'ueber_name'   => Einstellungen::nameVerknuepfen(),
             ],
             'identitaet'  => $identitaet === null ? null : $identitaet + [
                 'anderer_aussteller' => !hash_equals(Einstellungen::aussteller(), (string) $identitaet['aussteller']),
@@ -126,7 +128,8 @@ final class BenutzerController extends Controller
                 => ['ok' => false, 'message' => 'Dieses Konto ist mit keiner Anmeldung bei ' . $name . ' verknüpft.'],
             $aktion === 'loesen' => Konten::loesen($id)
                 ? ['ok' => true, 'message' => 'Verknüpfung von „' . $konto['username'] . '“ gelöst; seine Sitzungen über ' . $name . ' sind beendet.'
-                    . ((int) $konto['nur_sso'] === 1 ? ' Das Konto meldet sich nur über SSO an – ohne Verknüpfung erst wieder mit einem Kennwort (Häkchen „nur über SSO“ aus).' : '')]
+                    . ((int) $konto['nur_sso'] === 1 ? ' Das Konto meldet sich nur über SSO an – ohne Verknüpfung erst wieder mit einem Kennwort (Häkchen „nur über SSO“ aus).' : '')
+                    . (Einstellungen::nameVerknuepfen() ? ' ' . Konten::T_NIE_WIEDER_NAME : '')]
                 : ['ok' => false, 'message' => 'Es gab nichts zu lösen.'],
             $aktion === 'sitzungen' => (static function () use ($id, $konto, $name): array {
                 Konten::sitzungenBeenden($id);

@@ -25,10 +25,12 @@ declare(strict_types=1);
  *      nicht; Abmelden danach wie aus einer SSO-Sitzung; Lösen im Profil.
  *   7. Anmeldeanfrage: unbekannte Person → Anfrage → freischalten → Anmeldung.
  *  7b. Über den Benutzernamen verknüpfen: Häkchen mit Warnung, einschalten nur
- *      mit den Rechten (sonst Hinweis und Meldung), ohne Token nichts; eine
- *      Anmeldung mit gleichem Namen wird verknüpft (Meldung, Profil), eine
- *      zweite Identität eine Anfrage mit Grund in der Liste; ausschalten
- *      jeder mit „SSO einrichten“.
+ *      mit den Rechten (sonst Hinweis und Meldung als Flash), ohne Token
+ *      nichts; eine Anmeldung mit gleichem Namen wird verknüpft (Meldung,
+ *      Profil), eine zweite Identität eine Anfrage mit Grund in der Liste;
+ *      Lösen in der Benutzerverwaltung sagt „nie wieder von selbst“, dieselbe
+ *      Anmeldung danach wird eine Anfrage; ausschalten jeder mit „SSO
+ *      einrichten“.
  *   8. Einstellungsseite: Rechte, Secret nie im HTML, „Prüfen“, ohne Token
  *      ändert keine neue Route etwas; Lösen und Sitzungen beenden in der
  *      Benutzerverwaltung; die Schutz-Karte ohne alle Rechte nur lesend, ihr
@@ -567,7 +569,7 @@ pruefe(Database::scalar('SELECT id FROM sso_anfragen WHERE id = ?', [$boese]) ==
 // zweite Identität mit diesem Namen eine Anfrage mit Grund.
 $nameSchalter = static function () use ($frisch): bool {
     $frisch();
-    return \App\Auth\Sso\Einstellungen::schalter(\App\Auth\Sso\Einstellungen::VERKNUEPFEN_NAME);
+    return \App\Auth\Sso\Einstellungen::nameVerknuepfen();
 };
 $optionenKarte = static fn (string $html): string => (string) strstr((string) strstr($html, 'id="optionen"'), 'id="gruppen"', true);
 $optionenFelder = ['scopes' => 'openid profile email', 'gruppen_claim' => 'groups', 'pflichtgruppen' => '', 'inaktiv_tage' => '0'];
@@ -581,7 +583,8 @@ $svn = $kennwortAnmelden($kennung . '-ssoverwalter', $pw);
 pruefe(str_contains($optionenKarte(browser('/system/sso', $svn)['text']), 'Einschalten geht für dich nicht: Vorhandene Konten über den Benutzernamen verknüpfen schaltet nur ein, wer Benutzer verwalten darf'),
     '7b: ohne „Benutzer verwalten“ sagt die Karte, warum Einschalten nicht geht');
 $r = $senden($svn, '/system/sso/optionen', $optionenFelder + ['verknuepfen_name' => '1'], '/system/sso');
-pruefe($r['status'] === 302 && $r['ziel'] === '/system/sso#optionen' && !$nameSchalter() && str_contains(browser('/system/sso', $svn)['text'], 'wer Benutzer verwalten darf'),
+pruefe($r['status'] === 302 && $r['ziel'] === '/system/sso#optionen' && !$nameSchalter()
+    && preg_match('#<div class="flash error">[^<]*wer Benutzer verwalten darf#u', browser('/system/sso', $svn)['text']) === 1,
     '7b: einschalten ohne „Benutzer verwalten“ → abgelehnt, mit Meldung');
 $r = browser('/system/sso/optionen', $adminDose, 'POST', $optionenFelder + ['verknuepfen_name' => '1']);
 pruefe($r['status'] === 302 && !$nameSchalter(), '7b: ohne Token → nicht eingeschaltet');
@@ -607,12 +610,30 @@ $seite = browser('/system/sso', $adminDose);
 pruefe(str_contains($seite['text'], 'Nicht selbst über den Benutzernamen verknüpft:') && str_contains($seite['text'], 'das Konto gleichen Namens ist schon mit einer Anmeldung verknüpft.')
     && str_contains($seite['text'], 'nicht über den Benutzernamen verknüpft'), '7b: die Liste der Anfragen nennt beim Vorschlag den Grund');
 gleich(phpMeldung($seite['text']), null, '13: /system/sso mit Hinweis zum Namen ohne PHP-Meldung');
+// Lösen in der Benutzerverwaltung: über den Namen nie wieder von selbst – die Meldung und das Formular sagen es.
+$r = $senden($adminDose, '/system/benutzer/' . $namens . '/sso', ['aktion' => 'loesen'], '/system/benutzer?id=' . $namens);
+$seite = browser('/system/benutzer?id=' . $namens, $adminDose);
+pruefe($r['status'] === 302 && Konten::identitaet($namens) === null
+    && str_contains($seite['text'], '<div class="flash success">Verknüpfung von „' . $kennung . '-namens“ gelöst') && str_contains($seite['text'], Konten::T_NIE_WIEDER_NAME),
+    '7b: Lösen in der Benutzerverwaltung – die Meldung sagt: über den Benutzernamen nie wieder von selbst');
+pruefe(str_contains($seite['text'], 'Verknüpfung gelöst am') && str_contains($seite['text'], 'nie wieder von selbst verknüpft, nur von Hand'),
+    '7b: … das Formular des Kontos auch');
+gleich(phpMeldung($seite['text']), null, '13: /system/benutzer?id= (gelöst) ohne PHP-Meldung');
+$idp->benutzer($person('sub-namens-' . $kennung, $kennung . '-namens'));
+$u3 = $dose();
+[, , $rueck] = $ssoAnmelden($u3);
+pruefe($rueck !== null && $rueck['ziel'] === '/login' && str_contains(browser('/login', $u3)['text'], 'noch kein Konto') && Konten::identitaet($namens) === null,
+    '7b: dieselbe Anmeldung danach → nicht wieder verknüpft, „noch kein Konto“');
+pruefe(str_contains(browser('/system/sso', $adminDose)['text'], 'war schon verknüpft und wurde gelöst'), '7b: die Liste der Anfragen nennt den Grund');
 $r = $senden($svn, '/system/sso/optionen', $optionenFelder, '/system/sso');
 pruefe($r['status'] === 302 && !$nameSchalter(), '7b: ausschalten darf jeder mit „SSO einrichten“');
 pruefe(!str_contains(browser('/system/sso', $adminDose)['text'], 'Nicht selbst über den Benutzernamen verknüpft:'), '7b: aus → kein Hinweis mehr in der Liste');
-$senden($adminDose, '/system/sso/anfrage/' . (int) Database::scalar('SELECT id FROM sso_anfragen WHERE subjekt = ?', ['sub-namens2-' . $kennung]) . '/verwerfen', [], '/system/sso');
+foreach (['sub-namens-', 'sub-namens2-'] as $vorn) {
+    $senden($adminDose, '/system/sso/anfrage/' . (int) Database::scalar('SELECT id FROM sso_anfragen WHERE subjekt = ?', [$vorn . $kennung]) . '/verwerfen', [], '/system/sso');
+}
 $abmelden($svn);
 $abmelden($u);
+$abmelden($u3);
 
 // ================================================================ 8. Benutzerverwaltung: Lösen, Sitzungen beenden
 $seite = browser('/system/benutzer', $adminDose);
