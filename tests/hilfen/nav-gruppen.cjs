@@ -158,6 +158,15 @@ async function anmelden(browser, ohneApp, viewport = { width: 1280, height: 900 
             // Andere Seite: deren Gruppe offen, „Übersicht“ (dort nur als Gruppe der Seite offen) wieder zu.
             await seite.goto(basis + '/anlagen?art=tank');
             m.anlagen = await zustand(seite);
+            // Safari/WebKit schickt das „toggle“ der vom Server offenen Gruppe der Seite erst nach
+            // DOMContentLoaded – hier nachgestellt: es darf nichts merken.
+            m.vorSpaetemToggle = await gemerkt(seite);
+            await seite.evaluate(() => {
+                const aktiv = document.querySelector('details[data-nav-gruppe] [data-nav-aktiv]');
+                if (aktiv) { aktiv.closest('details').dispatchEvent(new Event('toggle')); }
+            });
+            await kurz(seite);
+            m.nachSpaetemToggle = await gemerkt(seite);
             await titel(seite, 'System').click();
             await kurz(seite);
             await seite.reload();

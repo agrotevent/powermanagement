@@ -602,13 +602,16 @@ document.addEventListener('DOMContentLoaded', function () {
      * nicht ungefragt wieder länger. Gemerkt wird nur die Gruppe, die sich
      * ändert, nicht der ganze Stand: „toggle“ kommt auch, wenn das Skript
      * nach der Leiste Gruppen nach dem gemerkten Stand öffnet – das ändert
-     * ihn nicht, und die Gruppe der Seite (immer offen) kommt nicht mit
-     * hinein. Schmal gestellt sind alle offen, weil es keine Überschriften
-     * gibt – das ist kein Wunsch und wird nicht gemerkt.
+     * ihn nicht. Die Gruppe der Seite steht vom Server her offen; ihr
+     * „toggle“ vom Laden kommt in Safari/WebKit erst nach DOMContentLoaded
+     * an (in Chromium davor) – Öffnen der Gruppe der Seite wird deshalb nie
+     * gemerkt, nur ihr Zuklappen. Schmal gestellt sind alle offen, weil es
+     * keine Überschriften gibt – das ist kein Wunsch und wird nicht gemerkt.
      */
     document.querySelectorAll('details[data-nav-gruppe]').forEach(function (gruppe) {
         gruppe.addEventListener('toggle', function () {
             if (window.PMMenue && window.PMMenue.schmal()) { return; }
+            if (gruppe.open && gruppe.querySelector('[data-nav-aktiv]')) { return; }
             try {
                 var offen = JSON.parse(localStorage.getItem('menue-gruppen') || 'null');
                 if (!Array.isArray(offen)) { offen = []; }

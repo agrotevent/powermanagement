@@ -394,6 +394,8 @@ try {
             'Browser mit app.js: „System“ auf, „Kunden“ auf und wieder zu – gemerkt nur „System“ (nicht die Gruppe der Seite), nach dem Neuladen derselbe Stand');
         pruefe(($navMit['anlagen'] ?? null) === $offen('Anlagen', 'System') && ($navMit['zugeklappt'] ?? null) === $offen('Anlagen'),
             'Browser mit app.js: auf einer anderen Seite deren Gruppe und „System“ offen; „System“ zugeklappt bleibt nach dem Neuladen zu');
+        pruefe(($navMit['vorSpaetemToggle'] ?? null) === [$system] && ($navMit['nachSpaetemToggle'] ?? null) === [$system],
+            'Browser mit app.js: ein spätes „toggle“ der Gruppe der Seite (Safari/WebKit nach DOMContentLoaded) merkt nichts');
         pruefe(($navMit['schmal'] ?? null) === $alle && ($navMit['schmalVerborgen'] ?? null) === [] && ($navMit['schmalGemerkt'] ?? null) === [$system]
             && ($navMit['schmalNeu'] ?? null) === $alle && ($navMit['schmalNeuVerborgen'] ?? null) === [],
             'Browser mit app.js, schmal gestellt: alle Gruppen offen und alle Einträge zu sehen (auch nach dem Neuladen), gemerkt bleibt „System“');
