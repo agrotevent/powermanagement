@@ -28,7 +28,9 @@ use App\Support\Response;
  * (Konten::zuordnungFehler), Kundengruppen und `sso.kunden` nur mit
  * `kunden.manage` und nur für Kunden, deren Zugänge man ausgeben dürfte,
  * Anmeldeanfragen freischalten nur an Konten, die man verwalten darf, neue
- * Konten nur mit vergebbaren Rollen. Verknüpfungen lösen und SSO-Sitzungen
+ * Konten nur mit vergebbaren Rollen, „Vorhandene Konten über den
+ * Benutzernamen verknüpfen“ einschalten nur mit `system.users.manage` und nur,
+ * wer jedes so verknüpfbare Konto verwalten darf. Verknüpfungen lösen und SSO-Sitzungen
  * beenden geht über die Benutzerverwaltung (BenutzerController::sso –
  * `system.users.manage` und darfVerwalten), bei Kundenzugängen über die
  * Kundenseite (KundenController::zugang – `kunden.manage`).
@@ -99,6 +101,8 @@ final class SsoEinstellungenController extends Controller
             'konten'         => $konten,
             'verknuepfungen' => $verknuepfungen,
             'darfBenutzer'   => $darfBenutzer,
+            // Warum der Angemeldete „über den Benutzernamen verknüpfen“ nicht einschalten darf (nur, solange es aus ist).
+            'nameRecht'      => Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME) ? null : Einstellungen::nameVerknuepfenRechtFehler(),
             'stern'          => Auth::can('*'),
             'schutz'         => [
                 'vorbedingungen' => Schutz::nurSsoVorbedingungen(),
@@ -202,7 +206,12 @@ final class SsoEinstellungenController extends Controller
         $this->redirect(self::ZIEL);
     }
 
-    /** Scopes, Gruppen-Claim, Pflichtgruppen, automatische Anlage, Rücksprung, Tage ohne Anmeldung. */
+    /**
+     * Scopes, Gruppen-Claim, Pflichtgruppen, automatische Anlage, Verknüpfung
+     * über den Benutzernamen (einschalten nur mit den Rechten aus
+     * Einstellungen::nameVerknuepfenRechtFehler – optionenSpeichern prüft
+     * es), Rücksprung, Tage ohne Anmeldung.
+     */
     public function optionen(Request $request): void
     {
         $r = Einstellungen::optionenSpeichern([
@@ -210,6 +219,7 @@ final class SsoEinstellungenController extends Controller
             'gruppen_claim'     => self::feld('gruppen_claim'),
             'pflichtgruppen'    => self::feld('pflichtgruppen'),
             'anlegen'           => self::feld('anlegen') === '1',
+            'verknuepfen_name'  => self::feld('verknuepfen_name') === '1',
             'abmelde_rueckkehr' => self::feld('abmelde_rueckkehr') === '1',
             'inaktiv_tage'      => self::feld('inaktiv_tage'),
         ]);

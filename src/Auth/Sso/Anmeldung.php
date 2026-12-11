@@ -546,7 +546,12 @@ final class Anmeldung
         Logger::info('sso', ['schritt' => 'rueckruf', 'grund' => 'ok', 'zweck' => 'anmelden']);
         $ziel = Kundenbereich::istKundenzugang($user) ? Auth::landingPath() : ($v['ziel'] ?? null);
         return ['ok' => true, 'code' => 'ok', 'zweck' => 'anmelden', 'ziel' => is_string($ziel) ? $ziel : Auth::landingPath(),
-            'meldung' => $r['angelegt'] ? 'Willkommen – das Konto wurde über ' . Einstellungen::name() . ' angelegt.' : '',
+            'meldung' => match (true) {
+                $r['angelegt']   => 'Willkommen – das Konto wurde über ' . Einstellungen::name() . ' angelegt.',
+                $r['verknuepft'] => 'Über den Benutzernamen mit dem Konto „' . $user['username'] . '“ verknüpft – ab jetzt meldest du dich hier auch über '
+                    . Einstellungen::name() . ' an.',
+                default          => '',
+            },
             'user' => $user, 'angelegt' => $r['angelegt']];
     }
 

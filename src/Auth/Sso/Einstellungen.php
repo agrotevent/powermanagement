@@ -5,6 +5,7 @@ namespace App\Auth\Sso;
 
 use App\Auth\Auth;
 use App\Auth\Zugriff;
+use App\Services\BenutzerService;
 use App\Services\UpdateService;
 use App\Support\Audit;
 use App\Support\Config;
@@ -36,7 +37,7 @@ final class Einstellungen
         NUR_SSO = 'sso.nur_sso', KUNDEN = 'sso.kunden', RUECKKEHR = 'sso.abmelde_rueckkehr', INAKTIV_TAGE = 'sso.inaktiv_tage',
         MARKE = 'sso.marke', DISCOVERY = 'sso.discovery', DISCOVERY_AM = 'sso.discovery_am', JWKS = 'sso.jwks',
         JWKS_AM = 'sso.jwks_am', JWKS_NEU_AM = 'sso.jwks_neu_am', GEPRUEFT_AM = 'sso.geprueft_am', BEFUND = 'sso.befund',
-        DISCOVERY_NEU_AM = 'sso.discovery_neu_am';
+        DISCOVERY_NEU_AM = 'sso.discovery_neu_am', VERKNUEPFEN_NAME = 'sso.verknuepfen_name';
 
     public const VORGABE_NAME = 'Authentik';
     public const VORGABE_SCOPES = 'openid profile email';
@@ -48,7 +49,7 @@ final class Einstellungen
     public const NUR_SSO_EINTIPPEN = 'nur SSO';
 
     /** Schalter, die optionenSpeichern() setzt (schutzSpeichern() und kundenSchalten() setzen die übrigen). */
-    private const OPTIONEN_SCHALTER = ['anlegen' => self::ANLEGEN, 'abmelde_rueckkehr' => self::RUECKKEHR];
+    private const OPTIONEN_SCHALTER = ['anlegen' => self::ANLEGEN, 'verknuepfen_name' => self::VERKNUEPFEN_NAME, 'abmelde_rueckkehr' => self::RUECKKEHR];
     private const ADRESSE_ZEILE = "'url' => 'https://strom.example.de'";
 
     /** Für Prüfskripte: Zeitsprünge (Sekunden seit 1970). */
@@ -334,6 +335,7 @@ final class Einstellungen
             'befund'             => $befund,
             'schalter'           => [
                 'anlegen'           => self::schalter(self::ANLEGEN),
+                'verknuepfen_name'  => self::schalter(self::VERKNUEPFEN_NAME),
                 'admins'            => self::schalter(self::ADMINS),
                 'mfa_verwaltung'    => self::schalter(self::MFA),
                 'nur_sso'           => self::schalter(self::NUR_SSO),
@@ -505,8 +507,13 @@ final class Einstellungen
 
     /**
      * Optionen der Anmeldung: scopes, gruppen_claim, pflichtgruppen (Liste
-     * oder eine je Zeile), anlegen, abmelde_rueckkehr, inaktiv_tage. Was in
-     * $o fehlt, bleibt. Erst wird alles geprüft, dann geschrieben.
+     * oder eine je Zeile), anlegen, verknuepfen_name, abmelde_rueckkehr,
+     * inaktiv_tage. Was in $o fehlt, bleibt. Erst wird alles geprüft, dann
+     * geschrieben.
+     *
+     * `verknuepfen_name` (Vorgabe aus) einschalten nur mit
+     * nameVerknuepfenRechtFehler() = null – ausschalten darf jeder mit
+     * `sso.manage` (weniger Zugang gibt jeder).
      *
      * @return array{ok:bool,message:string}
      */
@@ -554,6 +561,12 @@ final class Einstellungen
                 $setzen[$schluessel] = self::wahr($o[$feld]) ? '1' : '0';
             }
         }
+        if (($setzen[self::VERKNUEPFEN_NAME] ?? '0') === '1' && !self::schalter(self::VERKNUEPFEN_NAME)) {
+            $fehler = self::nameVerknuepfenRechtFehler();
+            if ($fehler !== null) {
+                return ['ok' => false, 'message' => $fehler];
+            }
+        }
         if (array_key_exists('inaktiv_tage', $o)) {
             $tage = is_int($o['inaktiv_tage']) ? (string) $o['inaktiv_tage'] : (is_string($o['inaktiv_tage']) ? trim($o['inaktiv_tage']) : '');
             if ($tage === '') {
@@ -572,10 +585,51 @@ final class Einstellungen
             'gruppen_claim'     => self::gruppenClaim(),
             'pflichtgruppen'    => count(self::pflichtgruppen()),
             'anlegen'           => self::schalter(self::ANLEGEN),
+            'verknuepfen_name'  => self::schalter(self::VERKNUEPFEN_NAME),
             'abmelde_rueckkehr' => self::schalter(self::RUECKKEHR),
             'inaktiv_tage'      => self::inaktivTage(),
         ]]);
         return ['ok' => true, 'message' => 'Optionen der Anmeldung über SSO gespeichert.'];
+    }
+
+    /**
+     * Darf der Angemeldete „Vorhandene Konten über den Benutzernamen
+     * verknüpfen“ einschalten? null = ja, sonst die Meldung mit dem ersten
+     * Konto, das er nicht dürfte.
+     *
+     * Die Einstellung verknüpft ohne einen Menschen – also nur, wer jede so
+     * mögliche Verknüpfung auch von Hand freischalten dürfte (wie
+     * Konten::anfrageFreischalten): „Benutzer verwalten“ und
+     * BenutzerService::darfVerwalten() für jedes Konto des Personals ohne
+     * SSO-Identität. Gezählt wird vorsichtig: auch deaktivierte und
+     * abgelaufene Konten und der letzte Notzugang (sie können später
+     * verknüpfbar werden). Verwaltungskonten (Schutz::verwaltungskonto) nur,
+     * wenn „Verwaltung per SSO“ an ist ($admins: der Wert, der gelten soll) –
+     * sonst verknüpft die Anmeldung sie nie. „Verwaltung per SSO“ schaltet
+     * nur ein, wer alle Rechte hat (schutzSpeichern) – der dürfte jedes Konto
+     * des Personals verwalten; darum fragt das Einschalten dort nicht noch
+     * einmal.
+     */
+    public static function nameVerknuepfenRechtFehler(?bool $admins = null): ?string
+    {
+        if (!Auth::can('system.users.manage')) {
+            return 'Vorhandene Konten über den Benutzernamen verknüpfen schaltet nur ein, wer Benutzer verwalten darf – so, wie er jede dieser Verknüpfungen auch von Hand freischalten dürfte.';
+        }
+        $admins ??= self::schalter(self::ADMINS);
+        foreach (Database::select(
+            'SELECT id, username FROM users WHERE kunde_id IS NULL AND id NOT IN (SELECT user_id FROM sso_identitaeten) ORDER BY username'
+        ) as $u) {
+            $id = (int) $u['id'];
+            if (!$admins && Schutz::verwaltungskonto($id)) {
+                continue;
+            }
+            if (!BenutzerService::darfVerwalten($id)) {
+                return 'Über den Benutzernamen verknüpfen schaltet nur ein, wer jedes Konto, das so verknüpft werden könnte, auch von Hand freischalten dürfte'
+                    . ' – das Konto „' . $u['username'] . '“ hat Rechte oder Freigaben, die du nicht vergeben darfst.'
+                    . ($admins ? ' Mit „Verwaltung per SSO“ zählen auch die Verwaltungskonten.' : '');
+            }
+        }
+        return null;
     }
 
     /**

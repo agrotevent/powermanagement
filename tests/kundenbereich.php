@@ -868,7 +868,7 @@ try {
     $ssoIss = 'https://idp.example.test/application/o/' . $kennung . '/';
     gleich(SsoSchutz::darfPerSso($lokal), 'kunde_lokal', 'SSO: ein lokaler Kundenzugang ist nie über SSO angemeldet');
     gleich($ssoCode(static fn () => SsoSchutz::pruefkette($lokal, ['sub' => 'x'], [], null, [])), 'kunde_lokal', 'SSO: die Prüfkette lehnt den lokalen Kundenzugang ab');
-    foreach (['profil', 'freischaltung', 'cli'] as $weg) {
+    foreach (['profil', 'freischaltung', 'benutzername', 'cli'] as $weg) {
         gleich($ssoCode(static fn () => SsoKonten::verknuepfen($zugaenge['kw'], $ssoIss, 'sub-' . $kennung, $weg, '', [])), 'kunde_lokal',
             'SSO: lokalen Kundenzugang verknüpfen (' . $weg . ') → abgelehnt');
     }

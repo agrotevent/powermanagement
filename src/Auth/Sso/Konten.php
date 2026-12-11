@@ -15,15 +15,20 @@ use App\Support\Zeit;
  * der Anmeldung, Rollen aus Gruppen, Zuordnungen und Anmeldeanfragen.
  *
  * Verknüpft wird nur über Aussteller (iss) und Subjekt (sub) – Benutzername
- * und E-Mail-Adresse kann man beim Anmeldedienst ändern, sie verknüpfen nie
- * von selbst. Gelesen wird über `schluessel` = sha256(iss "\n" sub); danach
- * werden Aussteller und Subjekt in PHP exakt verglichen (unter MySQL
- * verglichen `utf8mb4_*_ci`-Spalten sonst ohne Groß/Klein – „AbC“ träfe „abc“).
+ * und E-Mail-Adresse kann man beim Anmeldedienst ändern. Die E-Mail-Adresse
+ * verknüpft nie von selbst, der Benutzername nur mit `sso.verknuepfen_name`
+ * (Vorgabe aus) und nur beim ersten Anmelden einer unbekannten Identität
+ * (kontoUeberName); danach zählt auch dort nur (iss, sub). Gelesen wird über
+ * `schluessel` = sha256(iss "\n" sub); danach werden Aussteller und Subjekt
+ * in PHP exakt verglichen (unter MySQL verglichen `utf8mb4_*_ci`-Spalten
+ * sonst ohne Groß/Klein – „AbC“ träfe „abc“).
  *
- * Erstverknüpfung auf drei Wegen: selbst im Profil (weg profil), Freischaltung
- * einer Anmeldeanfrage durch die Verwaltung (freischaltung) oder automatische
+ * Erstverknüpfung auf vier Wegen: selbst im Profil (weg profil), Freischaltung
+ * einer Anmeldeanfrage durch die Verwaltung (freischaltung), automatische
  * Anlage (anlage, nur mit `sso.anlegen` und einer zugeordneten Gruppe bzw.
- * einer Kundengruppe mit `sso.kunden`). Die Kommandozeile heißt cli.
+ * einer Kundengruppe mit `sso.kunden`) oder über den Benutzernamen an ein
+ * vorhandenes Konto (benutzername, nur mit `sso.verknuepfen_name`). Die
+ * Kommandozeile heißt cli.
  *
  * Gruppen → Rollen als user_roles mit quelle = 'sso' und gueltig_bis = Ende
  * der SSO-Sitzung; jede SSO-Anmeldung setzt sie neu, eine Kennwort-Anmeldung
@@ -37,7 +42,7 @@ final class Konten
     public const MAX_ZUORDNUNGEN = 200, MAX_ANFRAGEN = 200, ANFRAGE_TAGE = 30, MAX_GRUPPEN_GESPEICHERT = 50;
     /** So viele Gruppen aus einem Token werden höchstens angesehen. */
     public const MAX_GRUPPEN = 1000;
-    public const WEGE = ['profil', 'freischaltung', 'anlage', 'cli'];
+    public const WEGE = ['profil', 'freischaltung', 'anlage', 'benutzername', 'cli'];
     public const ARTEN = ['rolle', 'kunde'];
 
     public const T_KEIN_KONTO = 'Für diese Anmeldung gibt es hier noch kein Konto. Die Verwaltung kann sie unter ‚Anmeldung (SSO)‘ freischalten – bitte Bescheid geben.';
@@ -46,6 +51,22 @@ final class Konten
     public const T_KUNDE_NIE = 'Kundenzugänge werden nie mit einer SSO-Anmeldung verknüpft – sie melden sich mit Benutzername und Kennwort an.';
     public const T_KUNDEN_PFLEGEN = 'Gruppen Kunden zuordnen darf nur, wer Kunden pflegen darf.';
     public const T_ALLE_RECHTE = 'Die Rolle mit allen Rechten ordnet nur zu, wer selbst alle Rechte hat – und erst mit ‚Verwaltung per SSO‘.';
+    /**
+     * Warum eine unbekannte Identität nicht über den Benutzernamen verknüpft
+     * wurde (kontoUeberName) – Schlüssel als sso_anfragen.grund (höchstens
+     * 16 Zeichen), Texte nur für die Verwaltung. Die Person beim Anmelden
+     * liest nur T_KEIN_KONTO: Sie erfährt nichts über die Konten hier.
+     */
+    public const NAME_GRUENDE = [
+        'name_kundengr'   => 'in einer Kundengruppe – die verknüpft nie ein Konto des Personals',
+        'name_mehrere'    => 'mehrere Konten heißen so (ohne Groß/Klein)',
+        'name_kunde'      => 'der Name gehört hier einem Kundenzugang – die werden nie verknüpft',
+        'name_inaktiv'    => 'das Konto gleichen Namens ist deaktiviert oder außerhalb seines Zeitraums',
+        'name_verknuepft' => 'das Konto gleichen Namens ist schon mit einer Anmeldung verknüpft',
+        'name_verwaltung' => 'das Konto gleichen Namens hat Verwaltungsrechte – nur mit ‚Verwaltung per SSO‘',
+        'name_notzugang'  => 'das Konto gleichen Namens ist der letzte Notzugang – erst einen weiteren anlegen',
+        'name_email'      => 'die bestätigte E-Mail-Adresse dort passt nicht zu der des Kontos gleichen Namens',
+    ];
     public const T_ANFRAGE_KUNDE = 'Diese Anmeldung ist beim Anmeldedienst in einer Kundengruppe – sie wird bei der nächsten Anmeldung selbst ein Kundenzugang, nie ein Konto des Personals. Ist ihr Benutzername hier schon vergeben, ihn beim Anmeldedienst ändern oder hier freimachen.';
 
     // ------------------------------------------------------------ Identitäten
@@ -109,10 +130,75 @@ final class Konten
         return $out;
     }
 
-    /** preferred_username aus geprüften Claims – nur zur Anzeige und als Vorschlag (≤ 190, ohne Steuerzeichen). */
+    /**
+     * preferred_username aus geprüften Claims (≤ 190, ohne Steuerzeichen) –
+     * zur Anzeige, als Vorschlag und für die Verknüpfung über den
+     * Benutzernamen (kontoUeberName).
+     */
     public static function nameDort(array $claims): string
     {
         return self::text($claims['preferred_username'] ?? null, 190);
+    }
+
+    /**
+     * Verknüpfung über den Benutzernamen (`sso.verknuepfen_name`, Vorgabe
+     * aus): Zu welchem vorhandenen Konto gehört eine noch unbekannte
+     * Identität über ihren Namen beim Anmeldedienst – und wenn nicht, warum?
+     * Für das erste Anmelden (aufloesenJetzt, Zweck „anmelden“ – nie beim
+     * Verbinden oder Bestätigen) und den Hinweis in der Liste der Anfragen
+     * (anfragen()). Danach gilt nur (iss, sub): Eine Umbenennung dort ändert
+     * nichts, und ein anderer mit diesem Namen bekommt das Konto nie.
+     *
+     * Verknüpfbar nur, wenn alles gilt:
+     *   1. $name (nameDort(), nicht weiter getrimmt) ist nicht leer und passt
+     *      ohne Groß/Klein genau zu genau einem Konto – die Abfrage wählt nur
+     *      vor (MySQL vergliche auch ohne Akzente), strcasecmp entscheidet;
+     *      nie über die E-Mail-Adresse, keine Ähnlichkeit.
+     *   2. Ein Konto des Personals (nie ein Kundenzugang), aktiv und im
+     *      Zeitraum (is_active, Auth::zugangSperre – wie die Prüfkette).
+     *   3. Das Konto hat keine SSO-Identität, bei keinem Aussteller.
+     *   4. Keine der Gruppen ist einem Kunden zugeordnet – auch nicht, während
+     *      „Kundenzugänge über Gruppen“ aus ist: Eine Kundengruppe verknüpft nie
+     *      ein Konto des Personals.
+     *   5. Ein Verwaltungskonto (Schutz::verwaltungskonto) nur mit `sso.admins`.
+     *   6. Nie der letzte Notzugang (Schutz::letzterNotzugang, auch ohne
+     *      „nur SSO“).
+     *   7. Hat das Konto eine E-Mail-Adresse und bestätigt der Anmeldedienst
+     *      eine ($email: nur eine bestätigte, sonst ''), sind beide ohne
+     *      Groß/Klein gleich; fehlt eine, entscheidet der Name allein.
+     * Danach gelten die Prüfkette und alle Schranken der Anmeldung wie für ein
+     * verknüpftes Konto (aufloesenJetzt, in derselben Transaktion).
+     *
+     * @param list<string> $gruppen
+     * @return array{user:?array, grund:?string} user: das Konto gleichen
+     *   Namens, wenn es genau eins gibt; grund: null = verknüpfbar (bzw. ohne
+     *   Konto gleichen Namens: user null), sonst ein Schlüssel aus NAME_GRUENDE
+     */
+    public static function kontoUeberName(string $name, string $email, array $gruppen): array
+    {
+        if ($name === '') {
+            return ['user' => null, 'grund' => null];
+        }
+        $treffer = array_values(array_filter(
+            Database::select('SELECT * FROM users WHERE LOWER(username) = LOWER(?) ORDER BY id', [$name]),
+            static fn (array $u): bool => strcasecmp((string) $u['username'], $name) === 0
+        ));
+        if ($treffer === []) {
+            return ['user' => null, 'grund' => null];
+        }
+        $user = count($treffer) === 1 ? $treffer[0] : null;
+        $grund = match (true) {
+            self::inKundengruppe($gruppen) => 'name_kundengr',
+            $user === null => 'name_mehrere',
+            Kundenbereich::istKundenzugang($user) => 'name_kunde',
+            (int) $user['is_active'] !== 1 || Auth::zugangSperre($user) !== null => 'name_inaktiv',
+            Database::scalar('SELECT id FROM sso_identitaeten WHERE user_id = ?', [(int) $user['id']]) !== false => 'name_verknuepft',
+            !Einstellungen::schalter(Einstellungen::ADMINS) && Schutz::verwaltungskonto((int) $user['id']) => 'name_verwaltung',
+            Schutz::letzterNotzugang((int) $user['id'], true) => 'name_notzugang',
+            self::emailWeicht($user, $email) => 'name_email',
+            default => null,
+        };
+        return ['user' => $user, 'grund' => $grund];
     }
 
     // ------------------------------------------------------------ Auflösen bei der Anmeldung
@@ -194,8 +280,13 @@ final class Konten
      * prüfen, dass SSO an und die Einrichtung dieselbe ist – sonst wird
      * nichts angelegt und keine Rolle geschrieben (SsoFehler einrichtung).
      *
+     * Eine unbekannte Identität wird – mit `sso.verknuepfen_name` – zuerst
+     * über den Benutzernamen an ein vorhandenes Konto verknüpft
+     * (kontoUeberName); scheitert danach die Prüfkette, ist mit der
+     * Transaktion auch die Verknüpfung weg.
+     *
      * @param list<string> $gruppen
-     * @return array{user:array, identitaet:array, angelegt:bool, rollen:array{hinzu:list<int>,weg:list<int>}}
+     * @return array{user:array, identitaet:array, angelegt:bool, verknuepft:bool, rollen:array{hinzu:list<int>,weg:list<int>}}
      * @throws SsoFehler
      */
     public static function aufloesen(array $claims, array $gruppen, ?string $marke = null): array
@@ -296,9 +387,9 @@ final class Konten
             throw new SsoFehler('notzugang', Schutz::T_LETZTER_NOTZUGANG);
         }
         $von = match ($weg) {
-            'anlage' => 'sso',
-            'cli'    => 'cli',
-            default  => Auth::name(),
+            'anlage', 'benutzername' => 'sso',
+            'cli'                    => 'cli',
+            default                  => Auth::name(),
         };
         return Database::insert('sso_identitaeten', [
             'user_id'      => $userId,
@@ -652,15 +743,26 @@ final class Konten
      * Konto des Personals gleichen Namens (ohne Groß/Klein) oder mit gleicher,
      * beim Anmeldedienst bestätigter E-Mail-Adresse.
      *
+     * Mit `sso.verknuepfen_name` dazu `name_grund`: warum die Anmeldung nicht
+     * selbst über den Benutzernamen verknüpft wurde – nach dem Stand jetzt
+     * (ein Schlüssel aus NAME_GRUENDE), 'frei', wenn es inzwischen ginge (die
+     * nächste Anmeldung verknüpft sie), null ohne Konto gleichen Namens.
+     *
      * @return list<array<string,mixed>>
      */
     public static function anfragen(): array
     {
         $konten = Database::select('SELECT id, username, email FROM users WHERE kunde_id IS NULL AND id NOT IN (SELECT user_id FROM sso_identitaeten)');
+        $ueberName = Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME);
         $out = [];
         foreach (Database::select('SELECT * FROM sso_anfragen ORDER BY letzte_am DESC, id DESC') as $a) {
             $a['gruppen'] = self::gruppenAus($a['gruppen'] ?? null);
             $a['kundengruppe'] = self::kundengruppeIn($a['gruppen']);
+            $a['name_grund'] = null;
+            if ($ueberName && !$a['kundengruppe']) {
+                $k = self::kontoUeberName((string) $a['name_dort'], (int) $a['email_bestaetigt'] === 1 ? (string) $a['email'] : '', $a['gruppen']);
+                $a['name_grund'] = $k['grund'] ?? ($k['user'] !== null ? 'frei' : null);
+            }
             $a['vorschlag'] = null;
             foreach ($konten as $k) {
                 $name = (string) $a['name_dort'] !== '' && strcasecmp((string) $k['username'], (string) $a['name_dort']) === 0;
@@ -939,7 +1041,7 @@ final class Konten
 
     // ------------------------------------------------------------ intern
 
-    /** @param list<string> $gruppen @return array{user:array, identitaet:array, angelegt:bool, rollen:array} */
+    /** @param list<string> $gruppen @return array{user:array, identitaet:array, angelegt:bool, verknuepft:bool, rollen:array} */
     private static function aufloesenJetzt(array $claims, array $gruppen): array
     {
         $iss = Einstellungen::aussteller();
@@ -954,6 +1056,24 @@ final class Konten
         $kunde = self::kundeFuer($gruppen, $name);
         $ziel = self::zielRollen($gruppen, $uebergangen);
         $angelegt = false;
+        $ueberName = false;
+        // Über den Benutzernamen an ein vorhandenes Konto (sso.verknuepfen_name):
+        // nur eine unbekannte Identität und nie mit einer Kundengruppe, die
+        // wirkt – die wird ein Kundenzugang (unten).
+        if ($user === null && $kunde === null && Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME)) {
+            $k = self::kontoUeberName($name, self::bestaetigteEmail($claims), $gruppen);
+            if ($k['grund'] !== null) {
+                // Eine Anfrage mit dem Grund für die Verwaltung; die Person liest
+                // dasselbe wie ohne Konto – über die Konten hier erfährt sie nichts.
+                throw new SsoFehler($k['grund'], self::T_KEIN_KONTO, true, $name);
+            }
+            if ($k['user'] !== null) {
+                $identId = self::verknuepfen((int) $k['user']['id'], $iss, $sub, 'benutzername', $name, $gruppen);
+                $user = BenutzerService::find((int) $k['user']['id']);
+                $ident = Database::first('SELECT * FROM sso_identitaeten WHERE id = ?', [$identId]);
+                $ueberName = true;
+            }
+        }
         if ($user === null) {
             if ($kunde !== null && $ziel !== []) {
                 throw new SsoFehler('gemischt', Schutz::T_GEMISCHT, false, $name);
@@ -1008,10 +1128,14 @@ final class Konten
             Audit::log('sso.konto_angelegt', 'user', (string) $userId, ['user_id' => $userId, 'rollen' => array_map('intval', array_keys($ziel)),
                 'kunde_id' => $kunde !== null ? (int) $kunde['id'] : null]);
         }
+        if ($ueberName) {
+            Audit::log('sso.verknuepft', 'user', (string) $userId, ['user_id' => $userId, 'weg' => 'benutzername']);
+        }
         return [
             'user'       => (array) BenutzerService::find($userId),
             'identitaet' => (array) Database::first('SELECT * FROM sso_identitaeten WHERE id = ?', [(int) $ident['id']]),
             'angelegt'   => $angelegt,
+            'verknuepft' => $ueberName,
             'rollen'     => $rollen,
         ];
     }
@@ -1037,6 +1161,32 @@ final class Konten
     {
         return preg_match('/^[A-Za-z0-9._@-]{2,64}$/', $name) === 1
             && Database::first('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [$name]) === null;
+    }
+
+    /**
+     * Ist eine der Gruppen einem Kunden zugeordnet – gleich, ob
+     * „Kundenzugänge über Gruppen“ gerade an ist (kontoUeberName, Bedingung 4)?
+     *
+     * @param list<string> $gruppen
+     */
+    private static function inKundengruppe(array $gruppen): bool
+    {
+        if ($gruppen === []) {
+            return false;
+        }
+        foreach (Database::select("SELECT gruppe FROM sso_zuordnungen WHERE art = 'kunde'") as $z) {
+            if (in_array((string) $z['gruppe'], $gruppen, true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Hat das Konto eine E-Mail-Adresse, und weicht die bestätigte vom Anmeldedienst ($email, sonst '') davon ab (ohne Groß/Klein)? */
+    private static function emailWeicht(array $user, string $email): bool
+    {
+        $hier = trim((string) ($user['email'] ?? ''));
+        return $hier !== '' && $email !== '' && mb_strtolower($hier) !== mb_strtolower($email);
     }
 
     private static function gruppeGueltig(string $g): bool

@@ -293,10 +293,15 @@ final class Schutz
      * Notzugang und gibt es außer ihm keinen dauerhaften, ist es der letzte –
      * zwei Notzugänge mit Enddatum lassen sich also nicht nacheinander
      * auslaufen lassen.
+     *
+     * $auchOhneNurSso: auch, wenn „nur SSO“ aus ist – für die Verknüpfung über
+     * den Benutzernamen (Konten::kontoUeberName): Sie entscheidet ohne einen
+     * Menschen und nimmt den letzten Notzugang nie, ob „nur SSO“ an ist oder
+     * erst später angeht.
      */
-    public static function letzterNotzugang(int $userId): bool
+    public static function letzterNotzugang(int $userId, bool $auchOhneNurSso = false): bool
     {
-        if (!Einstellungen::schalter(Einstellungen::NUR_SSO)) {
+        if (!$auchOhneNurSso && !Einstellungen::schalter(Einstellungen::NUR_SSO)) {
             return false;
         }
         $user = BenutzerService::find($userId);
@@ -369,6 +374,18 @@ final class Schutz
             }
         }
         return ['verwaltend' => $verwaltend, 'verknuepft' => $verknuepft];
+    }
+
+    /**
+     * Ist dieses Konto ein Verwaltungskonto im Sinn der Prüfkette – ohne die
+     * Rollen aus Gruppen: eines der Rechte in VERWALTEND aus einer Rolle von
+     * Hand (gleich welcher Zeitraum) oder die Systemrolle? Für die
+     * Verknüpfung über den Benutzernamen (Konten::kontoUeberName) und das
+     * Recht, sie einzuschalten (Einstellungen::nameVerknuepfenRechtFehler).
+     */
+    public static function verwaltungskonto(int $userId): bool
+    {
+        return self::verwaltend(self::handRechte($userId)) || self::hatSystemrolle($userId);
     }
 
     /**

@@ -79,6 +79,23 @@ declare(strict_types=1);
  *    Sicherung auf einer Datenbank ohne 017 (018 angewandt), Zurückrollen
  *    (db_zuruecklegen), noch einmal migrieren; das Secret übersteht Update
  *    und Zurückrollen.
+ * P. Über den Benutzernamen verknüpfen (`sso.verknuepfen_name`, Vorgabe aus):
+ *    aus → Anfrage wie bisher; einschalten nur mit „Benutzer verwalten“ und
+ *    darfVerwalten für jedes so verknüpfbare Konto (sonst nichts gespeichert),
+ *    ausschalten jeder; an → verknüpft (Weg benutzername, Audit nur ID und
+ *    Weg, Anfrage weg, ohne Groß/Klein); danach nur über (iss, sub), auch mit
+ *    anderem Namen dort; eine zweite Identität gleichen Namens übernimmt
+ *    nichts (auch nicht mit Anlage); kein Treffer, leerer oder fehlender Name,
+ *    Ähnliches und dieselbe E-Mail-Adresse → wie bisher; zwei Konten, die
+ *    sich nur in Groß/Klein unterscheiden; nie Kundenzugang, Kundengruppe (an
+ *    und aus), Konto mit Identität (auch anderer Aussteller), deaktiviert,
+ *    abgelaufen, noch nicht gültig; Verwaltungskonto nur mit sso.admins; der
+ *    letzte Notzugang nie (auch ohne „nur SSO“, mit Grund), mit einem zweiten
+ *    schon; E-Mail bestätigt und abweichend nie, gleich ja, fehlt → Name;
+ *    MFA-Pflicht und Pflichtgruppe nach der Verknüpfung (gescheitert → nichts
+ *    verknüpft); Verbinden im Profil unberührt; Schreibsperre an der Tür und
+ *    während des Wartens, Einstellung während des Wartens aus → nichts
+ *    verknüpft; der Hinweis in der Liste der Anfragen (Grund bzw. „frei“).
  */
 
 require __DIR__ . '/hilfen/instanz.php';
@@ -2560,6 +2577,341 @@ pruefe(Einstellungen::secret() === $secret && Einstellungen::secretZustand() ===
     'O.7: nach dem Zurückrollen gilt das Secret der Sicherung – entschlüsselt, an dieselbe Verbindung gebunden');
 $aufDb($instanzDb);
 pruefe(Einstellungen::aktiv() && Einstellungen::secret() === $client['secret'], 'O.7: zurück auf der Datenbank der Instanz');
+
+// ================================================================ P. Über den Benutzernamen verknüpfen (sso.verknuepfen_name)
+// Nur beim ersten Anmelden einer unbekannten Identität, nur mit der
+// Einstellung (Vorgabe aus) und nur, wenn alle Bedingungen gelten
+// (Konten::kontoUeberName); sonst wie bisher (Anfrage bzw. Anlage). Danach
+// zählt nur (iss, sub).
+$abmelden();
+alsBenutzer(null);
+UpdateService::anfrageAbmelden();
+Http::$attrappe = $idp->http();
+$idp->zuruecksetzen();
+foreach ([Einstellungen::ANLEGEN, Einstellungen::ADMINS, Einstellungen::MFA, Einstellungen::NUR_SSO, Einstellungen::KUNDEN] as $s) {
+    Settings::put($s, '0');
+}
+Settings::put(Einstellungen::PFLICHTGRUPPEN, '[]');
+$nameAn = static fn (): bool => Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME);
+$anfrageZu = static fn (string $subjekt): ?array => Database::first('SELECT * FROM sso_anfragen WHERE subjekt = ?', [$subjekt]);
+$identitaeten = static fn (int $userId): int => (int) Database::scalar('SELECT COUNT(*) FROM sso_identitaeten WHERE user_id = ?', [$userId]);
+$nameGrund = static function (string $subjekt): ?string {
+    foreach (Konten::anfragen() as $a) {
+        if ($a['subjekt'] === $subjekt) {
+            return $a['name_grund'];
+        }
+    }
+    return 'keine Anfrage';
+};
+$verknuepftAudits = static fn (): int => (int) Database::scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'sso.verknuepft'");
+pruefe(!$nameAn() && Einstellungen::zustand()['schalter']['verknuepfen_name'] === false, 'P: Vorgabe aus');
+pruefe(!array_key_exists('sso.verknuepfen_name', Settings::OVERRIDABLE), 'P: sso.verknuepfen_name nicht in Settings::OVERRIDABLE');
+
+// P.1 Einstellung aus → Anfrage wie bisher
+$pEva = BenutzerService::anlegen($kennung . '-eva', $pw, 'planung', false);
+Database::update('users', $pEva, ['email' => $kennung . '-eva@example.com']);
+$subEva = 'sub-p-eva-' . $kennung;
+$r = $ablauf($person($subEva, $kennung . '-eva'));
+pruefe($r['code'] === 'kein_konto' && $r['meldung'] === Konten::T_KEIN_KONTO && Konten::identitaet($pEva) === null && Auth::id() === null
+    && ($anfrageZu($subEva)['grund'] ?? null) === 'kein_konto', 'P.1: Einstellung aus, Konto gleichen Namens → Anfrage wie bisher, nicht verknüpft');
+gleich($nameGrund($subEva), null, 'P.1: ohne die Einstellung kein Hinweis in der Liste der Anfragen');
+Settings::put(Einstellungen::ANLEGEN, '1');
+$gruppeP = 'pm-p-' . $kennung;
+alsBenutzer($admin);
+pruefe(Konten::zuordnungSpeichern($gruppeP, 'rolle', $rolleA)['ok'], 'P.1: Gruppe → Rolle für P');
+alsBenutzer(null);
+$r = $ablauf($person($subEva, $kennung . '-eva', [$gruppeP]));
+pruefe($r['code'] === 'name' && Konten::identitaet($pEva) === null && (int) Database::scalar('SELECT COUNT(*) FROM users WHERE LOWER(username) = ?', [$kennung . '-eva']) === 1,
+    'P.1: … mit Anlage und zugeordneter Gruppe → name wie bisher, kein zweites Konto');
+Settings::put(Einstellungen::ANLEGEN, '0');
+
+// P.2 Einschalten nur mit den Rechten jeder so möglichen Verknüpfung; ausschalten jeder
+$optionen = static fn (bool $an, array $mehr = []): array => Einstellungen::optionenSpeichern(['verknuepfen_name' => $an] + $mehr);
+alsBenutzer($planer);
+$r = $optionen(true);
+pruefe(!$r['ok'] && str_contains($r['message'], 'wer Benutzer verwalten darf') && !$nameAn(), 'P.2: ohne „Benutzer verwalten“ → abgelehnt');
+alsBenutzer($verwalter);
+$tageVorher = Einstellungen::inaktivTage();
+$r = $optionen(true, ['inaktiv_tage' => (string) ($tageVorher + 7)]);
+pruefe(!$r['ok'] && str_contains($r['message'], 'auch von Hand freischalten dürfte') && str_contains($r['message'], '„' . $kennung . '-')
+    && !$nameAn() && Einstellungen::inaktivTage() === $tageVorher,
+    'P.2: Benutzer verwalten, aber nicht jedes so verknüpfbare Konto (Rechte, die er nicht hat) → abgelehnt, auch die übrigen Optionen nicht gespeichert');
+pruefe(Einstellungen::nameVerknuepfenRechtFehler() !== null && str_contains((string) Einstellungen::nameVerknuepfenRechtFehler(true), 'Verwaltungskonten'),
+    'P.2: … mit „Verwaltung per SSO“ zählen auch die Verwaltungskonten');
+alsBenutzer($admin);
+gleich(Einstellungen::nameVerknuepfenRechtFehler(true), null, 'P.2: wer alle Rechte hat, dürfte jede Verknüpfung (auch mit „Verwaltung per SSO“)');
+$r = $optionen(true);
+pruefe($r['ok'] && $nameAn() && Einstellungen::zustand()['schalter']['verknuepfen_name'] === true, 'P.2: als Administrator eingeschaltet');
+gleich($letztesAudit('einstellungen.sso')['optionen']['verknuepfen_name'] ?? null, true, 'P.2: Audit einstellungen.sso nennt den Schalter');
+alsBenutzer($planer);
+pruefe($optionen(false)['ok'] && !$nameAn(), 'P.2: ausschalten darf auch, wer die Rechte dafür nicht hat (weniger Zugang gibt jeder)');
+pruefe($optionen(false)['ok'] && !$nameAn(), 'P.2: aus bleibt aus');
+alsBenutzer($admin);
+pruefe($optionen(true)['ok'] && $nameAn(), 'P.2: wieder an');
+alsBenutzer($verwalter);
+pruefe($optionen(true)['ok'] && $nameAn(), 'P.2: schon an – unverändert gespeichert, ohne die Rechte des Einschaltens');
+alsBenutzer(null);
+gleich($nameGrund($subEva), 'frei', 'P.2: die Liste der Anfragen: die nächste Anmeldung verknüpft sie selbst');
+
+// P.3 An → verknüpft (Weg, Audit, Anfrage weg), ohne Groß/Klein
+$auditsVorher = $verknuepftAudits();
+$r = $ablauf($person($subEva, strtoupper($kennung . '-eva')));
+$i = Konten::identitaet($pEva);
+pruefe($r['ok'] && Auth::id() === $pEva && Auth::anmeldeweg() === 'sso' && empty($r['angelegt']), 'P.3: an → angemeldet als das Konto gleichen Namens (andere Schreibweise)');
+pruefe(($i['weg'] ?? null) === 'benutzername' && ($i['subjekt'] ?? null) === $subEva && ($i['aussteller'] ?? null) === $iss && ($i['angelegt_von'] ?? null) === 'sso'
+    && ($i['name_dort'] ?? null) === strtoupper($kennung . '-eva'), 'P.3: verknüpft über (iss, sub) mit Weg benutzername');
+pruefe($anfrageZu($subEva) === null, 'P.3: die Anfrage zu dieser Anmeldung ist weg');
+gleich($letztesAudit('sso.verknuepft'), ['user_id' => $pEva, 'weg' => 'benutzername'], 'P.3: Audit sso.verknuepft – nur ID und Weg');
+gleich($verknuepftAudits(), $auditsVorher + 1, 'P.3: genau ein Audit-Eintrag');
+pruefe(str_contains($r['meldung'], 'Über den Benutzernamen mit dem Konto „' . $kennung . '-eva“ verknüpft'), 'P.3: die Meldung nach der Anmeldung sagt es');
+gleich($ssoRollen($pEva), [], 'P.3: ohne zugeordnete Gruppe keine Rolle aus Gruppen – die Rollen von Hand bleiben');
+$abmelden();
+
+// P.4 Danach nur über (iss, sub): zweites Anmelden, ein anderer Name dort – dasselbe Konto
+$r = $ablauf($person($subEva, 'ganz-anders-' . $kennung, [$gruppeP]));
+pruefe($r['ok'] && Auth::id() === $pEva && $identitaeten($pEva) === 1 && $verknuepftAudits() === $auditsVorher + 1, 'P.4: anderer Name dort → dasselbe Konto, keine zweite Verknüpfung');
+pruefe($ssoRollen($pEva) === [$rolleA] && (string) Database::scalar('SELECT name_dort FROM sso_identitaeten WHERE user_id = ?', [$pEva]) === 'ganz-anders-' . $kennung,
+    'P.4: Rollen aus Gruppen und Name dort wie bei jedem verknüpften Konto');
+$abmelden();
+
+// P.5 Eine zweite Identität mit demselben Namen: keine Übernahme, kein zweites Konto
+$subEva2 = 'sub-p-eva2-' . $kennung;
+$fehlVorher = $fehlschlaege();
+$r = $ablauf($person($subEva2, $kennung . '-eva'));
+pruefe($r['code'] === 'name_verknuepft' && $r['meldung'] === Konten::T_KEIN_KONTO && Auth::id() === null && $identitaeten($pEva) === 1
+    && Konten::identitaetFinden($iss, $subEva2) === null, 'P.5: zweite Identität gleichen Namens → nicht verknüpft, Meldung wie ohne Konto');
+pruefe(($anfrageZu($subEva2)['grund'] ?? null) === 'name_verknuepft' && $fehlschlaege() === $fehlVorher + 1 && ($letzterFehlschlag()['grund'] ?? null) === 'name_verknuepft',
+    'P.5: Anfrage mit eigenem Grund, Fehlschlag im Audit');
+gleich($nameGrund($subEva2), 'name_verknuepft', 'P.5: die Liste der Anfragen nennt den Grund');
+Settings::put(Einstellungen::ANLEGEN, '1');
+$r = $ablauf($person($subEva2, $kennung . '-eva', [$gruppeP]));
+pruefe($r['code'] === 'name_verknuepft' && (int) Database::scalar('SELECT COUNT(*) FROM users WHERE LOWER(username) = ?', [$kennung . '-eva']) === 1,
+    'P.5: … auch mit Anlage und zugeordneter Gruppe kein zweites Konto');
+Settings::put(Einstellungen::ANLEGEN, '0');
+// Auch eine Verknüpfung bei einem anderen Aussteller zählt.
+$pFremd = BenutzerService::anlegen($kennung . '-pfremd', $pw, 'planung', false);
+$issFremd = 'https://anders.example.test/application/o/x/';
+Database::insert('sso_identitaeten', ['user_id' => $pFremd, 'schluessel' => Konten::schluessel($issFremd, 'sub-fremd-' . $kennung), 'aussteller' => $issFremd,
+    'subjekt' => 'sub-fremd-' . $kennung, 'weg' => 'cli', 'name_dort' => '', 'angelegt_von' => 'cli', 'angelegt_am' => gmdate('c')]);
+$r = $ablauf($person('sub-p-fremd-' . $kennung, $kennung . '-pfremd'));
+pruefe($r['code'] === 'name_verknuepft' && $identitaeten($pFremd) === 1, 'P.5: Konto mit einer Identität bei einem anderen Aussteller → nicht verknüpft');
+
+// P.6 Kein Konto gleichen Namens bzw. leerer Name → wie bisher
+$r = $ablauf($person('sub-p-niemand-' . $kennung, $kennung . '-niemand'));
+pruefe($r['code'] === 'kein_konto' && ($anfrageZu('sub-p-niemand-' . $kennung)['grund'] ?? null) === 'kein_konto', 'P.6: kein Konto gleichen Namens → Anfrage wie bisher');
+gleich($nameGrund('sub-p-niemand-' . $kennung), null, 'P.6: … ohne Hinweis zum Namen');
+$r = $ablauf($person('sub-p-leer-' . $kennung, ''));
+pruefe($r['code'] === 'kein_konto' && ($anfrageZu('sub-p-leer-' . $kennung)['name_dort'] ?? null) === '', 'P.6: leerer Name → Anfrage wie bisher');
+$r = $ablauf($person('sub-p-ohne-' . $kennung, '', [], ['preferred_username' => null]));
+pruefe($r['code'] === 'kein_konto', 'P.6: ohne preferred_username → Anfrage wie bisher');
+Settings::put(Einstellungen::ANLEGEN, '1');
+$r = $ablauf($person('sub-p-neu-' . $kennung, $kennung . '-pneu', [$gruppeP]));
+pruefe($r['ok'] && !empty($r['angelegt']) && (Konten::identitaet((int) Auth::id())['weg'] ?? null) === 'anlage', 'P.6: kein Konto gleichen Namens, Anlage an → wie bisher angelegt');
+$abmelden();
+gleich($ablauf($person('sub-p-leer2-' . $kennung, '', [$gruppeP]))['code'], 'name', 'P.6: leerer Name, Anlage an → name wie bisher');
+Settings::put(Einstellungen::ANLEGEN, '0');
+// Keine Ähnlichkeit: ein Zeichen mehr, ein Präfix oder Akzente verknüpfen nichts.
+$pAehnlich = BenutzerService::anlegen($kennung . '-jurgen', $pw, 'planung', false);
+foreach ([$kennung . '-jurgen2', $kennung . '-jurge', $kennung . '-jürgen', $kennung . '-jurgen@example.com'] as $j => $aehnlich) {
+    $r = $ablauf($person('sub-p-aehnlich-' . $j . '-' . $kennung, $aehnlich));
+    pruefe($r['code'] === 'kein_konto' && $identitaeten($pAehnlich) === 0, 'P.6: „' . $aehnlich . '“ ist nicht „' . $kennung . '-jurgen“');
+}
+// Über die E-Mail-Adresse nie: anderer Name, dieselbe bestätigte Adresse.
+Database::update('users', $pAehnlich, ['email' => 'jurgen-' . $kennung . '@example.com']);
+$r = $ablauf($person('sub-p-mail-' . $kennung, 'jemand-' . $kennung, [], ['email' => 'jurgen-' . $kennung . '@example.com']));
+pruefe($r['code'] === 'kein_konto' && $identitaeten($pAehnlich) === 0, 'P.6: dieselbe bestätigte E-Mail-Adresse, anderer Name → nie verknüpft');
+// Mehrere Konten gleichen Namens (nur Groß/Klein verschieden) → keins.
+$pDop1 = BenutzerService::anlegen($kennung . '-dop', $pw, 'planung', false);
+$pDop2 = BenutzerService::anlegen(strtoupper($kennung) . '-DOP', $pw, 'planung', false);
+$r = $ablauf($person('sub-p-dop-' . $kennung, $kennung . '-Dop'));
+pruefe($r['code'] === 'name_mehrere' && $identitaeten($pDop1) === 0 && $identitaeten($pDop2) === 0, 'P.6: zwei Konten, die sich nur in Groß/Klein unterscheiden → keins, Grund name_mehrere');
+
+// P.7 Kundenzugang gleichen Namens → nie
+$pKz = KundenService::kontoErzeugen($kundeId, $kennung . '-pkz', '', $kennung . '-pkz@example.com', password_hash($pw, PASSWORD_DEFAULT), false);
+$r = $ablauf($person('sub-p-kz-' . $kennung, $kennung . '-pkz'));
+pruefe($r['code'] === 'name_kunde' && $identitaeten($pKz) === 0 && Auth::id() === null, 'P.7: Kundenzugang gleichen Namens → nie verknüpft (Grund name_kunde)');
+gleich($code(static fn () => Konten::verknuepfen($pKz, $iss, 'sub-p-kz-' . $kennung, 'benutzername', $kennung . '-pkz', [])), 'kunde_lokal',
+    'P.7: verknuepfen() nimmt auf diesem Weg auch selbst keinen Kundenzugang');
+
+// P.8 Kundengruppe → nie (ob sie gerade wirkt oder nicht)
+if (SsoKunden::verfuegbar()) {
+    alsBenutzer($admin);
+    pruefe(Einstellungen::kundenSchalten(true)['ok'], '(sso.kunden an)');
+    $kundeP = (int) KundenService::speichern(null, ['name' => 'Prüfung SSO P ' . $kennung, 'aktiv' => 1])['id'];
+    $kgP = 'pm-kunde-p-' . $kennung;
+    pruefe(Konten::zuordnungSpeichern($kgP, 'kunde', $kundeP)['ok'], 'P.8: Kundengruppe zugeordnet');
+    alsBenutzer(null);
+    $pFritz = BenutzerService::anlegen($kennung . '-fritz', $pw, 'planung', false);
+    $subFritz = 'sub-p-fritz-' . $kennung;
+    $r = $ablauf($person($subFritz, $kennung . '-fritz', [$kgP]));
+    pruefe($r['code'] === 'name' && $identitaeten($pFritz) === 0 && Database::scalar('SELECT id FROM users WHERE kunde_id = ?', [$kundeP]) === false,
+        'P.8: Kundengruppe (sso.kunden an) → kein Konto des Personals; der Kundenzugang scheitert am vergebenen Namen → Anfrage wie bisher');
+    pruefe($anfrageZu($subFritz) !== null && $nameGrund($subFritz) === null, 'P.8: … die Anfrage mit Kundengruppe hat keinen Hinweis zum Namen (sie wird ein Kundenzugang)');
+    Settings::put(Einstellungen::KUNDEN, '0');
+    $r = $ablauf($person($subFritz, $kennung . '-fritz', [$kgP]));
+    pruefe($r['code'] === 'name_kundengr' && $identitaeten($pFritz) === 0, 'P.8: … auch bei sso.kunden aus nie (Grund name_kundengr)');
+    gleich($nameGrund($subFritz), 'name_kundengr', 'P.8: die Liste der Anfragen nennt die Kundengruppe');
+}
+
+// P.9 Deaktiviert oder außerhalb des Zeitraums → nie
+$pInaktiv = BenutzerService::anlegen($kennung . '-pinaktiv', $pw, 'planung', false);
+Database::update('users', $pInaktiv, ['is_active' => 0]);
+$r = $ablauf($person('sub-p-inaktiv-' . $kennung, $kennung . '-pinaktiv'));
+pruefe($r['code'] === 'name_inaktiv' && $r['meldung'] === Konten::T_KEIN_KONTO && $identitaeten($pInaktiv) === 0,
+    'P.9: deaktiviert → nicht verknüpft, Anfrage (Grund name_inaktiv), die Meldung verrät das Konto nicht');
+foreach (['abgelaufen' => ['gueltig_bis' => Zeit::iso(time() - 60)], 'noch nicht gültig' => ['gueltig_ab' => Zeit::iso(time() + 3600)]] as $wie => $zeitraum) {
+    $pZeit = BenutzerService::anlegen($kennung . '-pzeit-' . count($zeitraum) . substr(md5($wie), 0, 4), $pw, 'planung', false);
+    Database::update('users', $pZeit, $zeitraum);
+    $nameZeit = (string) Database::scalar('SELECT username FROM users WHERE id = ?', [$pZeit]);
+    $r = $ablauf($person('sub-p-zeit-' . $pZeit . '-' . $kennung, $nameZeit));
+    pruefe($r['code'] === 'name_inaktiv' && $identitaeten($pZeit) === 0, 'P.9: ' . $wie . ' → nicht verknüpft');
+}
+
+// P.10 Verwaltungskonto nur mit „Verwaltung per SSO“
+$pVerw = BenutzerService::anlegen($kennung . '-pverw', $pw, 'kunde', false);
+Database::insert('user_roles', ['user_id' => $pVerw, 'role_id' => $rolleVerwalter, 'gueltig_ab' => Zeit::iso(time() + 86400), 'gueltig_bis' => null]);
+$subVerw = 'sub-p-verw-' . $kennung;
+$r = $ablauf($person($subVerw, $kennung . '-pverw'));
+pruefe($r['code'] === 'name_verwaltung' && $identitaeten($pVerw) === 0, 'P.10: Verwaltungskonto (Rolle erst ab morgen) ohne „Verwaltung per SSO“ → nicht verknüpft');
+pruefe(Schutz::verwaltungskonto($pVerw) && !Schutz::verwaltungskonto($pEva) && Schutz::verwaltungskonto($updater), 'P.10: Schutz::verwaltungskonto (auch nur system.update)');
+Settings::put(Einstellungen::ADMINS, '1');
+$r = $ablauf($person($subVerw, $kennung . '-pverw'));
+pruefe($r['ok'] && Auth::id() === $pVerw && (Konten::identitaet($pVerw)['weg'] ?? null) === 'benutzername' && $anfrageZu($subVerw) === null,
+    'P.10: mit „Verwaltung per SSO“ → verknüpft, Anfrage weg');
+$abmelden();
+
+// P.11 Der letzte Notzugang nie – mit eigenem Grund (auch ohne „nur SSO“)
+$andereNot = array_values(array_diff(array_map('intval', array_column(Schutz::notzugaenge(), 'id')), [$admin]));
+if ($andereNot !== []) {
+    Database::execute('UPDATE users SET is_active = 0 WHERE id IN (' . implode(',', $andereNot) . ')');
+}
+pruefe(!Einstellungen::schalter(Einstellungen::NUR_SSO) && Schutz::letzterNotzugang($admin, true) && !Schutz::letzterNotzugang($admin),
+    'P.11: der Administrator ist der letzte Notzugang („nur SSO“ aus)');
+$subNot = 'sub-p-not-' . $kennung;
+$r = $ablauf($person($subNot, $kennung . '-admin'));
+pruefe($r['code'] === 'name_notzugang' && $r['meldung'] === Konten::T_KEIN_KONTO && $identitaeten($admin) === 0 && ($anfrageZu($subNot)['grund'] ?? null) === 'name_notzugang',
+    'P.11: der letzte Notzugang → nicht verknüpft, Anfrage mit Grund name_notzugang');
+gleich($nameGrund($subNot), 'name_notzugang', 'P.11: die Liste der Anfragen nennt ihn');
+pruefe(str_contains(Konten::NAME_GRUENDE['name_notzugang'], 'letzte Notzugang'), 'P.11: verständlicher Grund');
+$pNot2 = BenutzerService::anlegen($kennung . '-pnot2', $pw, 'admin', false);
+gleich($nameGrund($subNot), 'frei', 'P.11: mit einem zweiten Notzugang ginge es');
+$r = $ablauf($person($subNot, $kennung . '-admin'));
+pruefe($r['ok'] && Auth::id() === $admin && (Konten::identitaet($admin)['weg'] ?? null) === 'benutzername' && Schutz::letzterNotzugang($pNot2, true),
+    'P.11: … dann verknüpft; der zweite ist jetzt der letzte');
+$abmelden();
+alsBenutzer($admin);
+pruefe(Konten::loesen($admin), '(Administrator wieder gelöst)');
+alsBenutzer(null);
+if ($andereNot !== []) {
+    Database::execute('UPDATE users SET is_active = 1 WHERE id IN (' . implode(',', $andereNot) . ')');
+}
+
+// P.12 E-Mail-Adresse: bestätigt und abweichend → nie; gleich → ja; fehlt eine → der Name
+$pMail = BenutzerService::anlegen($kennung . '-pmail', $pw, 'planung', false);
+Database::update('users', $pMail, ['email' => 'pmail-' . $kennung . '@example.com']);
+$subMail = 'sub-p-mail2-' . $kennung;
+$r = $ablauf($person($subMail, $kennung . '-pmail', [], ['email' => 'anders-' . $kennung . '@example.com']));
+pruefe($r['code'] === 'name_email' && $identitaeten($pMail) === 0 && ($anfrageZu($subMail)['grund'] ?? null) === 'name_email', 'P.12: bestätigte E-Mail-Adresse weicht ab → nicht verknüpft');
+gleich($nameGrund($subMail), 'name_email', 'P.12: die Liste der Anfragen nennt den Grund');
+$r = $ablauf($person($subMail, $kennung . '-pmail', [], ['email' => 'anders-' . $kennung . '@example.com', 'email_verified' => false]));
+pruefe($r['ok'] && Auth::id() === $pMail && $identitaeten($pMail) === 1, 'P.12: dieselbe abweichende Adresse unbestätigt → fehlt, der Name entscheidet');
+$abmelden();
+$pMail2 = BenutzerService::anlegen($kennung . '-pmail2', $pw, 'planung', false);
+$r = $ablauf($person('sub-p-mail3-' . $kennung, $kennung . '-pmail2', [], ['email' => 'irgendwas-' . $kennung . '@example.com']));
+pruefe($r['ok'] && Auth::id() === $pMail2, 'P.12: das Konto hat keine E-Mail-Adresse → der Name entscheidet');
+$abmelden();
+$pMail3 = BenutzerService::anlegen($kennung . '-pmail3', $pw, 'planung', false);
+Database::update('users', $pMail3, ['email' => 'Gleich-' . $kennung . '@Example.com']);
+$r = $ablauf($person('sub-p-mail4-' . $kennung, $kennung . '-pmail3', [], ['email' => 'gleich-' . $kennung . '@example.com']));
+pruefe($r['ok'] && Auth::id() === $pMail3, 'P.12: dieselbe Adresse (ohne Groß/Klein) bestätigt → verknüpft');
+$abmelden();
+$pMail4 = BenutzerService::anlegen($kennung . '-pmail4', $pw, 'planung', false);
+Database::update('users', $pMail4, ['email' => 'alt-' . $kennung . '@example.com']);
+$subMail5 = 'sub-p-mail5-' . $kennung;
+$ablauf($person($subMail5, $kennung . '-pmail4', [], ['email' => 'neu-' . $kennung . '@example.com']));
+Database::update('users', $pMail4, ['email' => 'neu-' . $kennung . '@example.com']);
+gleich($nameGrund($subMail5), 'frei', 'P.12: Adresse hier angepasst → die Liste sagt: die nächste Anmeldung verknüpft sie');
+
+// P.13 Die Prüfkette danach wie für ein verknüpftes Konto – scheitert sie, ist die Verknüpfung weg
+Settings::put(Einstellungen::MFA, '1');
+$pMfa = BenutzerService::anlegen($kennung . '-pmfa', $pw, 'kunde', false);
+Database::insert('user_roles', ['user_id' => $pMfa, 'role_id' => $rolleVerwalter, 'gueltig_ab' => null, 'gueltig_bis' => null]);
+$subMfa = 'sub-p-mfa-' . $kennung;
+$auditsVorher = $verknuepftAudits();
+$r = $ablauf($person($subMfa, $kennung . '-pmfa'));
+pruefe($r['code'] === 'mfa' && $identitaeten($pMfa) === 0 && Auth::id() === null && $anfrageZu($subMfa) === null && $verknuepftAudits() === $auditsVorher,
+    'P.13: MFA-Pflicht nicht erfüllt → nichts verknüpft, keine Anfrage, kein Audit sso.verknuepft');
+$r = $ablauf($person($subMfa, $kennung . '-pmfa', [], ['amr' => ['pwd', 'mfa']]));
+pruefe($r['ok'] && Auth::id() === $pMfa && $identitaeten($pMfa) === 1, 'P.13: mit zweitem Faktor → verknüpft');
+$abmelden();
+Settings::put(Einstellungen::MFA, '0');
+Settings::put(Einstellungen::PFLICHTGRUPPEN, json_encode(['pm-pflicht-' . $kennung]));
+$pPflicht = BenutzerService::anlegen($kennung . '-ppflicht', $pw, 'planung', false);
+$r = $ablauf($person('sub-p-pflicht-' . $kennung, $kennung . '-ppflicht'));
+pruefe($r['code'] === 'pflichtgruppe' && $identitaeten($pPflicht) === 0, 'P.13: Pflichtgruppe fehlt → nichts verknüpft');
+$r = $ablauf($person('sub-p-pflicht-' . $kennung, $kennung . '-ppflicht', ['pm-pflicht-' . $kennung]));
+pruefe($r['ok'] && $identitaeten($pPflicht) === 1, 'P.13: mit der Pflichtgruppe → verknüpft');
+$abmelden();
+Settings::put(Einstellungen::PFLICHTGRUPPEN, '[]');
+
+// P.14 Nur beim Anmelden: Verbinden im Profil verknüpft das angemeldete Konto, nie das gleichnamige
+$pVerb = BenutzerService::anlegen($kennung . '-pverb', $pw, 'planung', false);
+$pZiel = BenutzerService::anlegen($kennung . '-pziel', $pw, 'planung', false);
+pruefe(Auth::attempt($kennung . '-pverb', $pw, $ip)['ok'], 'P.14: mit Kennwort angemeldet');
+$r = $ablauf($person('sub-p-verb-' . $kennung, $kennung . '-pziel'), [], 'verbinden', $pVerb);
+pruefe($r['ok'] && (Konten::identitaet($pVerb)['weg'] ?? null) === 'profil' && $identitaeten($pZiel) === 0, 'P.14: Verbinden → das angemeldete Konto (Weg profil), nicht das gleichnamige');
+$abmelden();
+
+// P.15 Während der Schreibsperre eines Updates: nichts verknüpft
+$httpP = $idp->http();
+$waehrendP = null;
+Http::$attrappe = static function (string $m, string $url, array $o = []) use ($httpP, &$waehrendP): array {
+    if (str_contains($url, '/token/') && $waehrendP !== null) {
+        $w = $waehrendP;
+        $waehrendP = null;
+        $w();
+    }
+    return $httpP($m, $url, $o);
+};
+$pSperre = BenutzerService::anlegen($kennung . '-psperre', $pw, 'planung', false);
+$subSperre = 'sub-p-sperre-' . $kennung;
+UpdateService::anfrageAbmelden();
+$vorher = $stand();
+$r = $ablauf($person($subSperre, $kennung . '-psperre'), [], 'anmelden', null, static function (array $q) use ($sperre): array {
+    $sperre(true);
+    return $q;
+});
+pruefe($r['code'] === Anmeldung::UPDATE && $identitaeten($pSperre) === 0 && Auth::id() === null, 'P.15: Rückruf während der Sperre → nicht verknüpft, nicht angemeldet');
+gleich($stand(), $vorher, 'P.15: … nichts geschrieben (keine Identität, keine Anfrage, kein Audit)');
+$sperre(false);
+UpdateService::anfrageAbmelden();
+$vorher = $stand();
+$waehrendP = static fn () => $sperre(true);
+$r = $ablauf($person($subSperre, $kennung . '-psperre'));
+pruefe($r['code'] === Anmeldung::UPDATE && $identitaeten($pSperre) === 0 && Auth::id() === null, 'P.15: Sperre beginnt, während der Rückruf wartet → nicht verknüpft');
+gleich($stand(), $vorher, 'P.15: … nichts geschrieben');
+$sperre(false);
+UpdateService::anfrageAbmelden();
+// Die Einstellung geht aus, während der Rückruf wartet: frisch gelesen → eine Anfrage, keine Verknüpfung.
+$waehrendP = static fn () => Database::execute('UPDATE settings SET setting_value = ? WHERE setting_key = ?', ['0', Einstellungen::VERKNUEPFEN_NAME]);
+$r = $ablauf($person($subSperre, $kennung . '-psperre'));
+pruefe($r['code'] === 'kein_konto' && $identitaeten($pSperre) === 0, 'P.15: Einstellung aus, während der Rückruf wartet → Anfrage wie bisher, nicht verknüpft');
+Settings::vergessen();
+Settings::put(Einstellungen::VERKNUEPFEN_NAME, '1');
+$r = $ablauf($person($subSperre, $kennung . '-psperre'));
+pruefe($r['ok'] && Auth::id() === $pSperre && $identitaeten($pSperre) === 1, 'P.15: danach verknüpft');
+$abmelden();
+Http::$attrappe = $idp->http();
+
+// P.16 Ausgeschaltet: wie bisher, auch der Hinweis in der Liste fehlt
+$pAus = BenutzerService::anlegen($kennung . '-paus', $pw, 'planung', false);
+alsBenutzer($planer);
+pruefe($optionen(false)['ok'] && !$nameAn(), 'P.16: wieder aus');
+alsBenutzer(null);
+$r = $ablauf($person('sub-p-aus-' . $kennung, $kennung . '-paus'));
+pruefe($r['code'] === 'kein_konto' && $identitaeten($pAus) === 0, 'P.16: aus → Anfrage wie bisher');
+gleich($nameGrund($subEva2), null, 'P.16: aus → kein Hinweis zum Namen in der Liste der Anfragen');
+Settings::put(Einstellungen::ADMINS, '0');
 
 // ================================================================ Geheimnisse
 $audit = Database::select("SELECT username, action, target_id, details FROM audit_log WHERE action LIKE 'einstellungen.sso%'");

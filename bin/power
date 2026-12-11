@@ -1247,7 +1247,8 @@ switch ($befehl) {
         foreach ($z['befund'] as $b) {
             $aus('                 ' . ($b['ok'] ? '✓ ' : '✗ ') . $b['text']);
         }
-        $aus('Schalter:        anlegen ' . $janein($z['schalter']['anlegen']) . ', Verwaltung per SSO ' . $janein($z['schalter']['admins'])
+        $aus('Schalter:        anlegen ' . $janein($z['schalter']['anlegen']) . ', über den Benutzernamen verknüpfen ' . $janein($z['schalter']['verknuepfen_name'])
+            . ', Verwaltung per SSO ' . $janein($z['schalter']['admins'])
             . ', MFA-Pflicht ' . $janein($z['schalter']['mfa_verwaltung']) . ', nur SSO ' . $janein($z['schalter']['nur_sso'])
             . ', Kunden ' . $janein($z['schalter']['kunden']) . ', Rücksprung ' . $janein($z['schalter']['abmelde_rueckkehr']));
         $aus('Scopes:          ' . $z['scopes'] . '   Gruppen-Claim: ' . $z['gruppen_claim']

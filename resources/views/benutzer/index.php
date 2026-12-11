@@ -19,7 +19,8 @@ $identitaet = $identitaet ?? null;
 $ssoName = (string) $sso['name'];
 $ssoSpalte = $sso['eingerichtet'] || array_filter($alle, static fn (array $b): bool => $b['sso'] !== null || (int) ($b['nur_sso'] ?? 0) === 1) !== [];
 $ssoAbschnitt = $form !== null && ($sso['eingerichtet'] || $identitaet !== null || (int) ($form['nur_sso'] ?? 0) === 1);
-$wegText = ['profil' => 'selbst im Profil', 'freischaltung' => 'Freischaltung einer Anmeldeanfrage', 'anlage' => 'automatisch angelegt', 'cli' => 'Kommandozeile'];
+$wegText = ['profil' => 'selbst im Profil', 'freischaltung' => 'Freischaltung einer Anmeldeanfrage', 'anlage' => 'automatisch angelegt',
+    'benutzername' => 'beim ersten Anmelden über den Benutzernamen', 'cli' => 'Kommandozeile'];
 ?>
 <div class="toolbar-zeile">
     <a class="btn btn-sm btn-primary" href="/system/benutzer?neu=1">+ Neuer Benutzer</a>
