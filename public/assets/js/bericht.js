@@ -576,7 +576,9 @@
         if (!box) { return; }
         var n = befunde().length;
         var offen = zeilen().filter(function (z) {
-            return ['', 'fehlt'].indexOf(z.dataset.stufe || '') !== -1 || (z.dataset.stufe === 'manuell' && prueferWert(z) === 'auto');
+            // Ein fehlender Wert bleibt offen, auch neben einem Mangel – wie die Abschluss-Prüfung des Servers.
+            return ['', 'fehlt'].indexOf(z.dataset.stufe || '') !== -1 || z.querySelector('[data-meldungen] li.fehlt') !== null
+                || (z.dataset.stufe === 'manuell' && prueferWert(z) === 'auto');
         }).length;
         box.classList.toggle('nein', n > 0);
         if (n > 0) {

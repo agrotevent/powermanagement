@@ -28,28 +28,61 @@ try {
 </script>
 </head>
 <body>
+<?php
+/*
+ * Das Menü am Telefon und Tablet (unter 1000 px) öffnet ein Kästchen, kein
+ * Skript – es geht auch, wenn app.js nicht ankommt. Es steht vor .layout,
+ * damit app.css über „:checked ~ .layout“ die Leiste hereinschiebt, und ist
+ * nur fürs Auge versteckt: per Tastatur erreichbar (Leertaste), Vorleser
+ * sagen „Navigation anzeigen“ und ob es an ist. Geklickt wird auf die beiden
+ * <label>: den Knopf in der Kopfleiste und die Fläche neben dem offenen Menü.
+ * autocomplete="off": Der Browser stellt den Haken beim Zurückgehen sonst
+ * wieder her, und das Menü stünde ungefragt offen.
+ */
+?>
+<input type="checkbox" class="nav-offen" id="nav-offen" autocomplete="off" aria-label="Navigation anzeigen">
 <div class="layout">
-    <div class="nav-backdrop" id="nav-backdrop"></div>
+    <label class="nav-backdrop" id="nav-backdrop" for="nav-offen"></label>
     <?= View::partial('partials/nav', ['activePath' => $_SERVER['REQUEST_URI'] ?? '/']) ?>
+    <?php
+    /*
+     * Welche Gruppen der Seitenleiste (<details>) offen stehen – hier statt in
+     * app.js, damit nichts springt und es auch gilt, wenn app.js nicht ankommt.
+     * Schmal gestellt (nur ab 1000 px, siehe app.css) gibt es keine
+     * Überschriften: dann sind alle offen, und gemerkt wird das nicht. Breit
+     * die gemerkten (localStorage „menue-gruppen“, app.js merkt sie) und immer
+     * die der Seite. app.js ruft gruppen() beim Umschalten noch einmal auf.
+     */
+    ?>
     <script nonce="<?= \App\Support\View::e(\App\Support\View::nonce()) ?>">
-    try {
-        var offen = JSON.parse(localStorage.getItem('menue-gruppen') || 'null');
-        if (offen !== null) {
-            document.querySelectorAll('[data-nav-gruppe]').forEach(function (gruppe) {
-                if (gruppe.querySelector('[data-nav-aktiv]')) { return; }
-                var auf = offen.indexOf(gruppe.dataset.navGruppe) !== -1;
-                gruppe.classList.toggle('offen', auf);
-                var titel = gruppe.querySelector('.nav-group-title');
-                if (titel) { titel.setAttribute('aria-expanded', auf ? 'true' : 'false'); }
+    (function () {
+        var html = document.documentElement;
+        var eng = window.matchMedia ? window.matchMedia('(max-width: 1000px)') : null;
+        var schmal = function () { return html.classList.contains('menue-schmal') && !(eng && eng.matches); };
+        var gruppen = function () {
+            var alle = schmal();
+            var offen = null;
+            if (!alle) {
+                try { offen = JSON.parse(localStorage.getItem('menue-gruppen') || 'null'); } catch (e) { /* privater Modus */ }
+            }
+            document.querySelectorAll('details[data-nav-gruppe]').forEach(function (gruppe) {
+                var auf = alle || gruppe.querySelector('[data-nav-aktiv]') !== null
+                    || (Array.isArray(offen) && offen.indexOf(gruppe.dataset.navGruppe) !== -1);
+                if (gruppe.open !== auf) { gruppe.open = auf; }
             });
-        }
-    } catch (e) { /* privater Modus */ }
+        };
+        window.PMMenue = { schmal: schmal, gruppen: gruppen };
+        // Über die 1000 px hinweg (Tablet gedreht) wechselt schmal ↔ breit.
+        var gewechselt = function () { if (html.classList.contains('menue-schmal')) { gruppen(); } };
+        if (eng && eng.addEventListener) { eng.addEventListener('change', gewechselt); } else if (eng && eng.addListener) { eng.addListener(gewechselt); }
+        gruppen();
+    })();
     </script>
     <div class="main">
         <header class="topbar">
-            <button class="nav-toggle" type="button" id="nav-toggle" aria-label="Navigation anzeigen" aria-expanded="false">
+            <label class="nav-toggle" id="nav-toggle" for="nav-offen">
                 <span></span>
-            </button>
+            </label>
             <?php /* Das Logo in der Kopfleiste nur, solange die Seitenleiste zu ist (app.css, unter 1000 px). */ ?>
             <a class="topbar-logo" href="<?= View::e(\App\Auth\Auth::landingPath()) ?>">
                 <img class="logo-hell" src="<?= View::asset('/assets/img/setnetz-logo.svg') ?>" alt="Setnetz" width="70" height="28">

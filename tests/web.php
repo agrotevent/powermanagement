@@ -333,6 +333,97 @@ try {
         && substr_count($ciText, 'aria-current="page"') === 1, 'CI: aktiver Eintrag mit aria-current, nur einer');
     pruefe(str_contains($ciText, 'aria-label="Abmelden"><svg class="symbol"') && str_contains($ciText, '<span class="abmelden-wort">Abmelden</span>'),
         'CI: Abmelden mit Symbol, das Wort für Vorleseprogramme auch ohne Text');
+
+    // Gruppen der Seitenleiste als <details>: auf- und zuklappen kann der Browser selbst, auch
+    // wenn app.js nicht ankommt. Die Gruppe der Seite steht schon vom Server her offen.
+    $navGruppen = static function (string $html): array {
+        preg_match_all('#<details class="nav-group" data-nav-gruppe="g[0-9a-f]{8}"( open)?>\s*<summary class="nav-group-title"( data-nav-aktiv="1")?>'
+            . '\s*<span class="nav-text">([^<]+)</span>#u', $html, $m, PREG_SET_ORDER);
+        $gruppen = [];
+        foreach ($m as $t) {
+            $gruppen[$t[3]] = [$t[1] !== '', $t[2] !== ''];
+        }
+        return $gruppen;
+    };
+    $tankSeite = aufruf($basis, $admin['dose'], 'GET', '/anlagen?art=tank')['text'];
+    $gruppen = $navGruppen($tankSeite);
+    gleich(array_keys($gruppen), ['Übersicht', 'Anlagen', 'Auswertung', 'Messtechnik', 'Standorte', 'Kunden', 'System'],
+        'Leiste: jede Gruppe ein <details class="nav-group"> mit <summary class="nav-group-title">');
+    pruefe(substr_count($tankSeite, '<details class="nav-group"') === count($gruppen) && substr_count($tankSeite, '</details>') >= count($gruppen)
+        && !str_contains($tankSeite, '<button class="nav-group-title"') && !preg_match('#<summary class="nav-group-title"[^>]*aria-expanded#', $tankSeite),
+        'Leiste: kein <button class="nav-group-title"> und kein aria-expanded mehr (das liefert <summary>)');
+    pruefe(($gruppen['Anlagen'] ?? null) === [true, true] && ($gruppen['System'] ?? null) === [false, false] && ($gruppen['Übersicht'] ?? null) === [false, false]
+        && count(array_filter($gruppen, static fn (array $g): bool => $g[0])) === 1,
+        '/anlagen?art=tank: „Anlagen“ offen und als Gruppe der Seite markiert, „System“ und die anderen zu');
+    $gruppen = $navGruppen(aufruf($basis, $admin['dose'], 'GET', '/system/einstellungen')['text']);
+    pruefe(($gruppen['System'] ?? null) === [true, true] && ($gruppen['Anlagen'] ?? null) === [false, false], '/system/einstellungen: „System“ offen, „Anlagen“ zu');
+    pruefe(preg_match('#</nav>\s*<script nonce="[^"]+">(?:(?!</script>).)*details\[data-nav-gruppe\]#s', $tankSeite) === 1,
+        'Leiste: das Skript direkt danach (mit Nonce) stellt die Gruppen ein');
+    // Das Menü am Telefon schaltet ein Kästchen vor .layout über zwei <label> – ohne Skript.
+    pruefe(preg_match('#<body>\s*<input type="checkbox" class="nav-offen" id="nav-offen" autocomplete="off" aria-label="Navigation anzeigen">\s*'
+        . '<div class="layout">\s*<label class="nav-backdrop" id="nav-backdrop" for="nav-offen"></label>#', $tankSeite) === 1
+        && str_contains($tankSeite, '<label class="nav-toggle" id="nav-toggle" for="nav-offen">') && !str_contains($tankSeite, '<button class="nav-toggle"'),
+        'Menü am Telefon: Kästchen #nav-offen vor .layout, Knopf und Fläche daneben als <label> dafür');
+    // Im Browser (Chromium über Playwright): ohne app.js aufklappen und folgen, mit app.js merken, schmal alle offen.
+    $node = trim((string) shell_exec('command -v node 2>/dev/null'));
+    $nav = $node === '' ? ['uebersprungen' => 'node fehlt'] : (json_decode((string) shell_exec('PM_KENNWORT=' . escapeshellarg($kennwort) . ' '
+        . escapeshellarg($node) . ' ' . escapeshellarg(__DIR__ . '/hilfen/nav-gruppen.cjs') . ' ' . escapeshellarg($basis) . ' '
+        . escapeshellarg($kennung . '-admin') . ' 2>/dev/null'), true) ?? ['fehler' => ['keine Ausgabe']]);
+    if (isset($nav['uebersprungen'])) {
+        fwrite(STDOUT, '  (Seitenleiste im Browser übersprungen – ' . $nav['uebersprungen'] . ")\n");
+    } else {
+        // Offen/zu je Gruppe in der Reihenfolge der Leiste – nur die genannten offen.
+        $offen = static fn (string ...$namen): array => array_merge(array_fill_keys(['Übersicht', 'Anlagen', 'Auswertung', 'Messtechnik', 'Standorte',
+            'Kunden', 'System'], false), array_fill_keys($namen, true));
+        $alle = $offen('Übersicht', 'Anlagen', 'Auswertung', 'Messtechnik', 'Standorte', 'Kunden', 'System');
+        pruefe(($nav['fehler'] ?? ['?']) === [], 'Seitenleiste im Browser ohne Fehler ' . json_encode($nav['fehler'] ?? null, JSON_UNESCAPED_UNICODE));
+        $navOhne = $nav['ohneApp'] ?? [];
+        pruefe(($navOhne['appGeladen'] ?? true) === false && ($navOhne['vorher'] ?? null) === $offen('Übersicht') && ($navOhne['eintragVorher'] ?? true) === false,
+            'Browser ohne app.js: „System“ zugeklappt, „Einstellungen“ nicht zu sehen');
+        pruefe(($navOhne['nachher'] ?? null) === $offen('Übersicht', 'System') && ($navOhne['eintragNachher'] ?? false) === true
+            && ($navOhne['ziel'] ?? '') === '/system/einstellungen' && ($navOhne['zielZustand'] ?? null) === $offen('System'),
+            'Browser ohne app.js: Klick auf „System“ öffnet die Gruppe, „Einstellungen“ ist zu sehen und führt auf seine Seite');
+        pruefe(($navOhne['schmal'] ?? false) === true && ($navOhne['schmalZustand'] ?? null) === $alle && ($navOhne['schmalVerborgen'] ?? null) === []
+            && array_key_exists('schmalGemerkt', $navOhne) && $navOhne['schmalGemerkt'] === null,
+            'Browser ohne app.js, schmal gestellt: alle Gruppen offen, alle Einträge zu sehen, nichts gemerkt');
+        $navMit = $nav['mitApp'] ?? [];
+        $system = (string) ($navMit['systemSchluessel'] ?? '?');
+        pruefe(($navMit['appGeladen'] ?? false) === true && ($navMit['start'] ?? null) === $offen('Übersicht') && count($navMit['startVerborgen'] ?? []) > 20,
+            'Browser mit app.js: zu Beginn nur die Gruppe der Seite offen, die Einträge der anderen nicht zu sehen');
+        pruefe(($navMit['gemerkt'] ?? null) === [$system] && ($navMit['neuGeladen'] ?? null) === $offen('Übersicht', 'System'),
+            'Browser mit app.js: „System“ auf, „Kunden“ auf und wieder zu – gemerkt nur „System“ (nicht die Gruppe der Seite), nach dem Neuladen derselbe Stand');
+        pruefe(($navMit['anlagen'] ?? null) === $offen('Anlagen', 'System') && ($navMit['zugeklappt'] ?? null) === $offen('Anlagen'),
+            'Browser mit app.js: auf einer anderen Seite deren Gruppe und „System“ offen; „System“ zugeklappt bleibt nach dem Neuladen zu');
+        pruefe(($navMit['vorSpaetemToggle'] ?? null) === [$system] && ($navMit['nachSpaetemToggle'] ?? null) === [$system],
+            'Browser mit app.js: ein spätes „toggle“ der Gruppe der Seite (Safari/WebKit nach DOMContentLoaded) merkt nichts');
+        pruefe(($navMit['schmal'] ?? null) === $alle && ($navMit['schmalVerborgen'] ?? null) === [] && ($navMit['schmalGemerkt'] ?? null) === [$system]
+            && ($navMit['schmalNeu'] ?? null) === $alle && ($navMit['schmalNeuVerborgen'] ?? null) === [],
+            'Browser mit app.js, schmal gestellt: alle Gruppen offen und alle Einträge zu sehen (auch nach dem Neuladen), gemerkt bleibt „System“');
+        pruefe(($navMit['breit'] ?? null) === $offen('Anlagen', 'System') && ($navMit['breitGemerkt'] ?? null) === [$system]
+            && ($navMit['breitNeu'] ?? null) === $offen('Anlagen', 'System'),
+            'Browser mit app.js, wieder breit: der gemerkte Stand und die Gruppe der Seite');
+        pruefe(($navMit['eng'] ?? null) === $offen('Anlagen', 'System') && ($navMit['engZuWeit'] ?? null) === $alle && ($navMit['engZuWeitVerborgen'] ?? null) === []
+            && ($navMit['weitZuEng'] ?? null) === $offen('Anlagen', 'System') && ($navMit['engGemerkt'] ?? null) === [$system],
+            'Browser, „schmal“ gemerkt: unter 1000 px der breite Stand, breiter gezogen alle offen, wieder schmaler der gemerkte');
+        $zu = ['haken' => false, 'sichtbar' => false];
+        $auf = ['haken' => true, 'sichtbar' => true];
+        $navHandy = $nav['handyOhneApp'] ?? [];
+        pruefe(($navHandy['appGeladen'] ?? true) === false && ($navHandy['vorher'] ?? null) === $zu && ($navHandy['auf'] ?? null) === $auf
+            && ($navHandy['vorgelesen'] ?? false) === true,
+            'Telefon ohne app.js: das Menü ist zu, der Knopf öffnet es; vorgelesen als Kästchen „Navigation anzeigen“, angekreuzt');
+        pruefe(($navHandy['systemAuf'] ?? false) === true && ($navHandy['eintragSichtbar'] ?? false) === true && ($navHandy['ziel'] ?? '') === '/system/einstellungen'
+            && ($navHandy['danach'] ?? null) === $zu,
+            'Telefon ohne app.js: „System“ aufgeklappt, „Einstellungen“ angetippt – die Seite ist da, das Menü dort zu');
+        pruefe(($navHandy['nachFlaeche'] ?? null) === $zu, 'Telefon ohne app.js: die Fläche neben dem offenen Menü schließt es');
+        pruefe(($navHandy['fokus'] ?? '') === 'nav-offen' && ($navHandy['ring'] ?? false) === true && ($navHandy['nachLeertaste'] ?? null) === $auf
+            && ($navHandy['fokusImMenue'] ?? false) === true && ($navHandy['nachZweiterLeertaste'] ?? null) === $zu && ($navHandy['fokusZuImMenue'] ?? true) === false,
+            'Telefon ohne app.js, Tastatur: Tab aufs Kästchen (Ring am Knopf), Leertaste öffnet, Tab ins Menü; wieder zu, ist es nicht mehr in der Tabulatorfolge');
+        $navHandy = $nav['handyMitApp'] ?? [];
+        pruefe(($navHandy['appGeladen'] ?? false) === true && ($navHandy['auf'] ?? null) === $auf && ($navHandy['nachEscape'] ?? null) === $zu
+            && ($navHandy['tastaturEscape'] ?? null) === $zu && ($navHandy['fokusNachEscape'] ?? '') === 'nav-offen',
+            'Telefon mit app.js: Escape schließt das Menü, der Fokus aus dem Menü geht zurück aufs Kästchen');
+        pruefe(($navHandy['nachLink'] ?? null) === $zu, 'Telefon mit app.js: ein Eintrag schließt das Menü');
+    }
     foreach (['/dashboard' => $ciText, '/login' => aufruf($basis, $leer, 'GET', '/login')['text'],
         '/anlagen/' . $anlage . '/druck' => aufruf($basis, $admin['dose'], 'GET', '/anlagen/' . $anlage . '/druck')['text'],
         '/gibt-es-nicht' => aufruf($basis, $leer, 'GET', '/gibt-es-nicht')['text']] as $pfad => $text) {

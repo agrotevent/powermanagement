@@ -72,25 +72,28 @@ window.PMNetz = {
 }());
 
 document.addEventListener('DOMContentLoaded', function () {
-    // Navigation auf Tablet/Smartphone ein- und ausblenden.
-    var navToggle = document.getElementById('nav-toggle');
+    /*
+     * Navigation auf Tablet/Smartphone ein- und ausblenden.
+     *
+     * Auf und zu schaltet das Kästchen #nav-offen über seine beiden <label>
+     * (Knopf in der Kopfleiste, Fläche daneben) – ohne Skript, siehe
+     * layout/app.php. Hier nur, was ohne Skript nicht geht: Escape und ein
+     * Eintrag schließen das Menü. Den Zustand sagt das Kästchen selbst an.
+     */
+    var navOffen = document.getElementById('nav-offen');
     var sidebar = document.querySelector('.sidebar');
-    var backdrop = document.getElementById('nav-backdrop');
-    if (navToggle && sidebar) {
-        var setNav = function (open) {
-            sidebar.classList.toggle('open', open);
-            if (backdrop) { backdrop.classList.toggle('show', open); }
-            navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (navOffen && sidebar) {
+        var navSchliessen = function (fokusZurueck) {
+            if (!navOffen.checked) { return; }
+            navOffen.checked = false;
+            // Der Fokus im Menü stünde gleich im Unsichtbaren – zurück auf den Schalter.
+            if (fokusZurueck && sidebar.contains(document.activeElement)) { navOffen.focus(); }
         };
-        navToggle.addEventListener('click', function () {
-            setNav(!sidebar.classList.contains('open'));
-        });
-        if (backdrop) { backdrop.addEventListener('click', function () { setNav(false); }); }
         document.addEventListener('keydown', function (event) {
-            if (event.key === 'Escape') { setNav(false); }
+            if (event.key === 'Escape') { navSchliessen(true); }
         });
         sidebar.querySelectorAll('a').forEach(function (link) {
-            link.addEventListener('click', function () { setNav(false); });
+            link.addEventListener('click', function () { navSchliessen(false); });
         });
     }
 
@@ -565,6 +568,9 @@ document.addEventListener('DOMContentLoaded', function () {
      *
      * Die Klasse setzt schon der Kopf der Seite (siehe layout/app.php),
      * damit nichts springt; hier wird nur noch umgeschaltet und gemerkt.
+     * Schmal gestellt gibt es keine Überschriften – dann stehen alle
+     * Gruppen offen, breit wieder die gemerkten und die der Seite
+     * (PMMenue.gruppen() aus dem Skript nach der Leiste).
      */
     var menueSchalter = document.getElementById('menue-schalter');
     if (menueSchalter) {
@@ -579,6 +585,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 localStorage.setItem('menue', schmal ? 'schmal' : 'breit');
             } catch (e) { /* privater Modus: gilt dann nur für diese Seite */ }
             nachfuehrenMenue();
+            if (window.PMMenue) { window.PMMenue.gruppen(); }
             // Leaflet muss wissen, dass es mehr Platz hat – sonst bleibt
             // der Grundriss in der alten Breite stehen.
             window.dispatchEvent(new Event('resize'));
@@ -587,36 +594,38 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     /*
-     * Gruppen im Menü auf- und zuklappen.
+     * Gruppen im Menü merken.
      *
-     * Gemerkt wird, welche offen sind – nicht, welche zu sind. Kommt
-     * später eine Gruppe dazu, ist sie damit zugeklappt und macht die
-     * Leiste nicht ungefragt wieder länger.
+     * Auf- und zuklappen kann der Browser selbst (<details>, partials/nav.php);
+     * hier wird nur gemerkt, welche offen sind – nicht, welche zu sind. Kommt
+     * später eine Gruppe dazu, ist sie damit zugeklappt und macht die Leiste
+     * nicht ungefragt wieder länger. Gemerkt wird nur die Gruppe, die sich
+     * ändert, nicht der ganze Stand: „toggle“ kommt auch, wenn das Skript
+     * nach der Leiste Gruppen nach dem gemerkten Stand öffnet – das ändert
+     * ihn nicht. Die Gruppe der Seite steht vom Server her offen; ihr
+     * „toggle“ vom Laden kommt in Safari/WebKit erst nach DOMContentLoaded
+     * an (in Chromium davor) – Öffnen der Gruppe der Seite wird deshalb nie
+     * gemerkt, nur ihr Zuklappen. Schmal gestellt sind alle offen, weil es
+     * keine Überschriften gibt – das ist kein Wunsch und wird nicht gemerkt.
      */
-    var gruppen = document.querySelectorAll('[data-nav-gruppe]');
-    if (gruppen.length > 0) {
-        var merkeGruppen = function () {
-            var offen = [];
-            gruppen.forEach(function (gruppe) {
-                if (gruppe.classList.contains('offen')) {
-                    offen.push(gruppe.dataset.navGruppe);
-                }
-            });
+    document.querySelectorAll('details[data-nav-gruppe]').forEach(function (gruppe) {
+        gruppe.addEventListener('toggle', function () {
+            if (window.PMMenue && window.PMMenue.schmal()) { return; }
+            if (gruppe.open && gruppe.querySelector('[data-nav-aktiv]')) { return; }
             try {
+                var offen = JSON.parse(localStorage.getItem('menue-gruppen') || 'null');
+                if (!Array.isArray(offen)) { offen = []; }
+                var stelle = offen.indexOf(gruppe.dataset.navGruppe);
+                if (gruppe.open === (stelle !== -1)) { return; }
+                if (gruppe.open) {
+                    offen.push(gruppe.dataset.navGruppe);
+                } else {
+                    offen.splice(stelle, 1);
+                }
                 localStorage.setItem('menue-gruppen', JSON.stringify(offen));
             } catch (e) { /* privater Modus: gilt dann nur für diese Seite */ }
-        };
-
-        gruppen.forEach(function (gruppe) {
-            var titel = gruppe.querySelector('.nav-group-title');
-            if (!titel) { return; }
-            titel.addEventListener('click', function () {
-                var auf = gruppe.classList.toggle('offen');
-                titel.setAttribute('aria-expanded', auf ? 'true' : 'false');
-                merkeGruppen();
-            });
         });
-    }
+    });
 
     // Auswahlfelder mit Wirkung – als data-Attribut statt onchange="…": die
     // Content-Security-Policy lässt nur Skripte aus Dateien zu.
