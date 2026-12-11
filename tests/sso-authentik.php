@@ -333,12 +333,23 @@ $r = Authentik::trennen();
 pruefe(!$r['ok'] && str_contains($r['message'], 'keine Einrichtung'), 'E.3: ohne Einrichtung nichts zu trennen');
 
 // E.4 Ohne Token: nur hier getrennt, in Authentik bleibt alles (mit Hinweis).
-pruefe(Authentik::einrichten('pm-test', 'PowerManagement')['ok'], 'E.4: wieder eingerichtet (derselbe Slug)');
+// „Vorhandene Konten über den Benutzernamen verknüpfen“ gilt für den Anmeldedienst, für den
+// es eingeschaltet wurde: Einrichten (neue Client-ID) und Trennen schalten es aus.
+pruefe(Einstellungen::optionenSpeichern(['verknuepfen_name' => true, 'verbindung' => Einstellungen::verbindungStand()])['ok'] && Einstellungen::nameVerknuepfen(), 'E.4: über den Benutzernamen verknüpfen an');
+$r = Authentik::einrichten('pm-test', 'PowerManagement');
+pruefe($r['ok'], 'E.4: wieder eingerichtet (derselbe Slug)');
+pruefe(!empty($r['warnung']) && str_contains($r['message'], Einstellungen::T_NAME_AUS) && !Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME)
+    && !Einstellungen::nameVerknuepfen(), 'E.4: … eine neue Verbindung schaltet „über den Benutzernamen verknüpfen“ aus, mit Meldung');
 gleich(Einstellungen::aussteller(), $idpBasis . '/application/o/pm-test/', 'E.4: derselbe Aussteller – Verknüpfungen gelten weiter');
+pruefe(Einstellungen::optionenSpeichern(['verknuepfen_name' => true, 'verbindung' => Einstellungen::verbindungStand()])['ok'] && Einstellungen::nameVerknuepfen(), 'E.4: für die neue Verbindung wieder an');
 Authentik::zugangSpeichern($idpBasis, '-');
 $r = Authentik::trennen();
 pruefe($r['ok'] && !empty($r['warnung']) && str_contains($r['message'], 'von Hand') && Authentik::einrichtung() === null && count($idp->api()['provider']) === 1
     && isset($idp->api()['anwendungen']['pm-test']), 'E.4: ohne Token → hier getrennt, dort bleibt alles, mit Hinweis');
+pruefe(str_contains($r['message'], Einstellungen::T_NAME_AUS) && !Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME)
+    && Settings::get(Einstellungen::VERKNUEPFEN_NAME_FUER) === null, 'E.4: Trennen schaltet „über den Benutzernamen verknüpfen“ aus, mit Meldung');
+gleich(json_decode((string) Database::scalar("SELECT details FROM audit_log WHERE action = 'einstellungen.sso' ORDER BY id DESC LIMIT 1"), true)['schalter'] ?? null,
+    ['verknuepfen_name' => false], 'E.4: … und im Audit');
 // Aufräumen „von Hand“ (wie in Authentik):
 foreach (array_keys($idp->api()['provider']) as $x) {
     $idp->bearbeiten('DELETE', '/api/v3/providers/oauth2/' . $x . '/', [], [], ['Authorization' => 'Bearer ' . $apiToken]);

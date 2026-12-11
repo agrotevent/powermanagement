@@ -19,7 +19,8 @@ $identitaet = $identitaet ?? null;
 $ssoName = (string) $sso['name'];
 $ssoSpalte = $sso['eingerichtet'] || array_filter($alle, static fn (array $b): bool => $b['sso'] !== null || (int) ($b['nur_sso'] ?? 0) === 1) !== [];
 $ssoAbschnitt = $form !== null && ($sso['eingerichtet'] || $identitaet !== null || (int) ($form['nur_sso'] ?? 0) === 1);
-$wegText = ['profil' => 'selbst im Profil', 'freischaltung' => 'Freischaltung einer Anmeldeanfrage', 'anlage' => 'automatisch angelegt', 'cli' => 'Kommandozeile'];
+$wegText = ['profil' => 'selbst im Profil', 'freischaltung' => 'Freischaltung einer Anmeldeanfrage', 'anlage' => 'automatisch angelegt',
+    'benutzername' => 'beim ersten Anmelden über den Benutzernamen', 'cli' => 'Kommandozeile'];
 ?>
 <div class="toolbar-zeile">
     <a class="btn btn-sm btn-primary" href="/system/benutzer?neu=1">+ Neuer Benutzer</a>
@@ -70,10 +71,14 @@ $wegText = ['profil' => 'selbst im Profil', 'freischaltung' => 'Freischaltung ei
                         <button class="btn btn-sm" type="submit" form="sso-konto" name="aktion" value="sitzungen"
                                 data-confirm="Die laufenden Sitzungen dieses Kontos über <?= View::e($ssoName) ?> beenden?">SSO-Sitzungen beenden</button>
                         <button class="btn btn-sm btn-ghost" type="submit" form="sso-konto" name="aktion" value="loesen"
-                                data-confirm="Die Verknüpfung lösen? Sitzungen über <?= View::e($ssoName) ?> und Rollen aus Gruppen enden.">Verknüpfung lösen</button>
+                                data-confirm="Die Verknüpfung lösen? Sitzungen über <?= View::e($ssoName) ?> und Rollen aus Gruppen enden.<?= !empty($sso['ueber_name']) ? ' Über den Benutzernamen wird das Konto danach nie wieder von selbst verknüpft – nur von Hand.' : '' ?>">Verknüpfung lösen</button>
                     </div>
                 <?php else: ?>
                     <p class="small muted">Nicht verknüpft. Verbinden geht im Profil des Kontos (mit Kennwort angemeldet) oder über eine Anmeldeanfrage unter <em>Anmeldung (SSO)</em>.</p>
+                    <?php if (!empty($sso['ueber_name']) && !empty($form['sso_geloest_am'])): ?>
+                        <p class="small sso-geloest">Verknüpfung gelöst am <?= View::e(Zeit::anzeige((string) $form['sso_geloest_am'])) ?> – über den Benutzernamen
+                            wird dieses Konto nie wieder von selbst verknüpft, nur von Hand.</p>
+                    <?php endif; ?>
                 <?php endif; ?>
                 <input type="hidden" name="nur_sso_feld" value="1">
                 <label class="check mt"><input type="checkbox" name="nur_sso" value="1"<?= (int) ($form['nur_sso'] ?? 0) === 1 ? ' checked' : '' ?>> nur über <?= View::e($ssoName) ?> anmelden</label>

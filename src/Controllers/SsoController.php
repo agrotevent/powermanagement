@@ -255,11 +255,12 @@ final class SsoController extends Controller
             Auth::logout();
             Session::neu();
             Anmeldung::cookieNeuSetzen();
-            Flash::info('Verknüpfung gelöst – bitte mit Kennwort anmelden.');
+            Flash::info('Verknüpfung gelöst – bitte mit Kennwort anmelden.' . (Einstellungen::nameVerknuepfen() ? ' ' . Konten::T_NIE_WIEDER_NAME : ''));
             $this->redirect('/login');
             return;
         }
-        Flash::success('Die Verknüpfung mit ' . $name . ' ist gelöst – angemeldet wird ab jetzt mit Kennwort.');
+        Flash::success('Die Verknüpfung mit ' . $name . ' ist gelöst – angemeldet wird ab jetzt mit Kennwort.'
+            . (Einstellungen::nameVerknuepfen() ? ' ' . Konten::T_NIE_WIEDER_NAME : ''));
         $this->redirect('/profil');
     }
 

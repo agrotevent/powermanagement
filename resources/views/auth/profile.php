@@ -8,7 +8,8 @@ $subtitle = 'Rollen, Freigaben und Passwort';
 /** @var array<string,mixed>|null $sso AuthController::ssoProfil() */
 $sso = $sso ?? null;
 $wegText = ['profil' => 'selbst im Profil verbunden', 'freischaltung' => 'von der Verwaltung freigeschaltet',
-    'anlage' => 'bei der ersten Anmeldung automatisch angelegt', 'cli' => 'über die Kommandozeile'];
+    'anlage' => 'bei der ersten Anmeldung automatisch angelegt', 'benutzername' => 'bei der ersten Anmeldung über den Benutzernamen verknüpft',
+    'cli' => 'über die Kommandozeile'];
 $ssoRollen = array_values(array_filter($roles, static fn (array $r): bool => ($r['quelle'] ?? 'hand') === 'sso'));
 ?>
 <div class="grid grid-2">
@@ -133,7 +134,7 @@ $ssoRollen = array_values(array_filter($roles, static fn (array $r): bool => ($r
                     Was sichtbar ist, regeln weiter die Freigaben hier.</p>
                 <?php if (!$sso['nur_sso']): ?>
                     <form method="post" action="/profil/sso/loesen" class="mt"
-                          data-confirm="Die Verknüpfung mit <?= View::e($sso['name']) ?> lösen?<?= $sso['weg'] === 'sso' ? ' Diese Sitzung endet, danach mit Kennwort anmelden.' : '' ?>">
+                          data-confirm="Die Verknüpfung mit <?= View::e($sso['name']) ?> lösen?<?= $sso['weg'] === 'sso' ? ' Diese Sitzung endet, danach mit Kennwort anmelden.' : '' ?><?= !empty($sso['name_an']) ? ' Über den Benutzernamen verknüpft es sich danach nie wieder von selbst – nur von Hand (etwa hier im Profil).' : '' ?>">
                         <?= Csrf::field() ?>
                         <button class="btn" type="submit">Verknüpfung lösen</button>
                     </form>
@@ -154,7 +155,9 @@ $ssoRollen = array_values(array_filter($roles, static fn (array $r): bool => ($r
                         <button class="btn btn-primary" type="submit">Mit <?= View::e($sso['name']) ?> verbinden</button>
                     </form>
                     <p class="help">Erst das Kennwort, dann bei <?= View::e($sso['name']) ?> einmal neu anmelden – danach geht die Anmeldung hier auch darüber.
-                        Benutzername und E-Mail-Adresse verknüpfen nie von selbst.</p>
+                        <?= !empty($sso['ueber_name'])
+                            ? 'Heißt du bei ' . View::e($sso['name']) . ' genau wie hier, kann auch schon deine erste Anmeldung dort dieses Konto verknüpfen; die E-Mail-Adresse verknüpft nie von selbst.'
+                            : 'Benutzername und E-Mail-Adresse verknüpfen nie von selbst.' ?></p>
                 <?php elseif ($sso['weg'] === 'notzugang'): ?>
                     <p class="small muted">Ein Notzugang wird nie verknüpft.</p>
                 <?php endif; ?>

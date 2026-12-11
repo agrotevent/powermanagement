@@ -15,6 +15,7 @@
  * @var list<array<string,mixed>> $konten Ziele zum Freischalten (unverknüpft, verwaltbar)
  * @var list<array<string,mixed>> $verknuepfungen
  * @var bool $darfBenutzer system.users.manage
+ * @var string|null $nameRecht warum der Angemeldete „über den Benutzernamen verknüpfen“ nicht einschalten darf (null: darf, oder es ist an)
  * @var bool $stern alle Rechte – nur dann ist die Schutz-Karte bedienbar
  * @var array{vorbedingungen:list<array{ok:bool,text:string,fehlt:string}>, notzugaenge:list<string>, warnungen:array{verwaltend:list<string>,verknuepft:int}} $schutz
  */
@@ -47,8 +48,12 @@ $secretText = [
     'andere_verbindung' => ['warn', 'gehört zu einer anderen Verbindung – bitte neu eingeben'],
     'unlesbar'          => ['bad', 'lässt sich nicht entschlüsseln (app.key geändert?) – bitte neu eingeben'],
 ][(string) $z['secret']] ?? ['bad', 'fehlt'];
-$wegText = ['profil' => 'im Profil', 'freischaltung' => 'Freischaltung', 'anlage' => 'automatisch angelegt', 'cli' => 'Kommandozeile'];
-$grundText = ['kein_konto' => 'noch kein Konto', 'name' => 'Benutzername vergeben oder ungültig'];
+$wegText = ['profil' => 'im Profil', 'freischaltung' => 'Freischaltung', 'anlage' => 'automatisch angelegt', 'benutzername' => 'über den Benutzernamen',
+    'cli' => 'Kommandozeile'];
+$grundText = ['kein_konto' => 'noch kein Konto', 'name' => 'Benutzername vergeben oder ungültig']
+    + array_fill_keys(array_keys(\App\Auth\Sso\Konten::NAME_GRUENDE), 'nicht über den Benutzernamen verknüpft');
+$ueberName = !empty($schalter['verknuepfen_name']);
+$nameRecht = isset($nameRecht) && is_string($nameRecht) ? $nameRecht : null;
 $waehlbar = array_values(array_filter($rollen, static fn (array $r): bool => $r['waehlbar']));
 $kunden = ($kunden ?? null) ?: ['verfuegbar' => false, 'darf' => false, 'gruppen' => [], 'waehlbar' => []];
 $kundenAn = !empty($schalter['kunden']);
@@ -77,7 +82,12 @@ $gruppenListe = static function (array $gruppen): string {
     <div class="card-body">
         <p class="mb0">Optional – das Kennwort bleibt. <?= View::e($name) ?> entscheidet, wer sich anmelden darf (und über den zweiten Faktor);
             hier entscheidet sich, welche Rollen aus Gruppen kommen. <strong>Freigaben setzt du immer hier</strong> – an der Rolle oder am Konto.
-            Verknüpft wird nur über die Kennung beim Anmeldedienst (Aussteller und Subjekt), nie über Benutzername oder E-Mail-Adresse.</p>
+            <?php if ($ueberName): ?>
+                Verknüpft wird über die Kennung beim Anmeldedienst (Aussteller und Subjekt) – über den Benutzernamen nur beim ersten Anmelden einer
+                unbekannten Anmeldung (siehe „Anmeldung &amp; Konten“), nie über die E-Mail-Adresse.
+            <?php else: ?>
+                Verknüpft wird nur über die Kennung beim Anmeldedienst (Aussteller und Subjekt), nie über Benutzername oder E-Mail-Adresse.
+            <?php endif; ?></p>
     </div>
 </div>
 
@@ -265,6 +275,8 @@ $gruppenListe = static function (array $gruppen): string {
 
     <form method="post" action="/system/sso/optionen" class="card" id="optionen">
         <?= Csrf::field() ?>
+        <?php /* Der Stand der Verbindung, die diese Seite zeigt – „über den Benutzernamen verknüpfen“ gilt nur für ihn. */ ?>
+        <input type="hidden" name="verbindung" value="<?= View::e(\App\Auth\Sso\Einstellungen::verbindungStand()) ?>">
         <div class="card-head"><h2>Anmeldung &amp; Konten</h2></div>
         <div class="card-body">
             <div class="field-row">
@@ -283,6 +295,21 @@ $gruppenListe = static function (array $gruppen): string {
             <label class="check"><input type="checkbox" name="anlegen" value="1"<?= $z['schalter']['anlegen'] ? ' checked' : '' ?>>
                 Unbekannte Personen mit zugeordneter Gruppe automatisch anlegen</label>
             <p class="help">Sonst wird eine unbekannte Anmeldung eine Anmeldeanfrage (unten), die die Verwaltung freischaltet.</p>
+            <label class="check"><input type="checkbox" name="verknuepfen_name" value="1"<?= $ueberName ? ' checked' : '' ?>>
+                Vorhandene Konten über den Benutzernamen verknüpfen</label>
+            <p class="help">Meldet sich jemand zum ersten Mal an und heißt bei <?= View::e($name) ?> genau wie ein Konto hier (ohne Groß/Klein), wird die
+                Anmeldung mit diesem Konto verknüpft – danach zählt nur noch die Kennung dort, eine spätere Umbenennung ändert nichts. Nie für
+                Kundenzugänge, Mitglieder einer Kundengruppe, schon verknüpfte, einmal gelöste, deaktivierte oder abgelaufene Konten und den letzten
+                Notzugang, nie bei abweichender bestätigter E-Mail-Adresse; sonst wird es eine Anmeldeanfrage mit dem Grund. Einschalten darf nur, wer
+                alle Rechte hat – die Option verknüpft auch Konten, die erst später angelegt werden oder mehr Rechte bekommen. Gilt nur für diesen
+                Anmeldedienst<?= (string) $z['aussteller'] !== '' ? ' (' . View::e((string) $z['aussteller']) . ')' : '' ?> – eine neue Verbindung schaltet die Option
+                aus.</p>
+            <p class="notice warn">Nur einschalten, wenn bei <?= View::e($name) ?> niemand seinen Benutzernamen selbst wählen oder ändern kann – auch nicht
+                bei einer Selbstregistrierung (Authentik: „Benutzern erlauben, ihren Benutzernamen zu ändern“ aus). Sonst übernimmt, wer sich dort wie
+                ein Konto hier nennt, dieses Konto. Verwaltungskonten nur mit „Verwaltung per SSO“.</p>
+            <?php if ($nameRecht !== null): ?>
+                <p class="help text-bad">Einschalten geht für dich nicht: <?= View::e($nameRecht) ?></p>
+            <?php endif; ?>
             <label class="check"><input type="checkbox" name="abmelde_rueckkehr" value="1"<?= $z['schalter']['abmelde_rueckkehr'] ? ' checked' : '' ?>>
                 Rücksprung nach dem Abmelden ist in <?= View::e($name) ?> eingetragen</label>
             <div class="field"><label for="sso-tage">Konten ohne SSO-Anmeldung deaktivieren nach … Tagen</label>
@@ -468,6 +495,12 @@ $gruppenListe = static function (array $gruppen): string {
                                     <?= Csrf::field() ?><button class="btn btn-sm btn-ghost" type="submit">Verwerfen</button>
                                 </form>
                             </div>
+                            <?php if (($a['name_grund'] ?? null) === 'frei'): ?>
+                                <p class="help mb0 sso-name-grund">Die nächste Anmeldung verknüpft sie selbst über den Benutzernamen.</p>
+                            <?php elseif (isset(\App\Auth\Sso\Konten::NAME_GRUENDE[(string) ($a['name_grund'] ?? '')])): ?>
+                                <p class="help mb0 sso-name-grund">Nicht selbst über den Benutzernamen verknüpft:
+                                    <?= View::e(\App\Auth\Sso\Konten::NAME_GRUENDE[(string) $a['name_grund']]) ?>.</p>
+                            <?php endif; ?>
                             <details class="mt sso-neu">
                                 <summary>Neues Konto</summary>
                                 <form method="post" action="/system/sso/anfrage/<?= $aid ?>/anlegen">
@@ -581,7 +614,7 @@ $gruppenListe = static function (array $gruppen): string {
                                 <button class="btn btn-sm" type="submit" name="aktion" value="sitzungen"
                                         data-confirm="Die laufenden Sitzungen von <?= View::e((string) $v['username']) ?> über <?= View::e($name) ?> beenden?">SSO-Sitzungen beenden</button>
                                 <button class="btn btn-sm btn-ghost" type="submit" name="aktion" value="loesen"
-                                        data-confirm="Die Verknüpfung von <?= View::e((string) $v['username']) ?> lösen? Seine Sitzungen über <?= View::e($name) ?> und Rollen aus Gruppen enden.">Lösen</button>
+                                        data-confirm="Die Verknüpfung von <?= View::e((string) $v['username']) ?> lösen? Seine Sitzungen über <?= View::e($name) ?> und Rollen aus Gruppen enden.<?= $ueberName ? ' Über den Benutzernamen wird das Konto danach nie wieder von selbst verknüpft – nur von Hand.' : '' ?>">Lösen</button>
                             </form>
                         <?php endif; ?>
                     </td>
