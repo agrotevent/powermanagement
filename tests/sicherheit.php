@@ -275,6 +275,14 @@ try {
         pruefe(!str_contains((string) file_get_contents($js . $datei), 'fetch('), $datei . ': kein fetch ohne Zeitgrenze');
     }
     pruefe(str_contains((string) file_get_contents($js . 'bericht-inbetriebnahme.js'), 'window.PMNetz.post('), 'bericht-inbetriebnahme.js: Netz nur über PMNetz');
+    // Der Vorschlag im Formular wie die Abschluss-Prüfung des Servers: eine Zeile bzw. ein Aggregat mit fehlendem Wert ist
+    // offen, auch wenn ein Mangel die Stufe bestimmt (die Meldungen tragen ihre Stufe als Klasse) – sonst hieße es „Ja“.
+    foreach (['bericht.js' => "z.querySelector('[data-meldungen] li.fehlt') !== null",
+        'bericht-inbetriebnahme.js' => "agg.querySelector('[data-bewertung-aggregat] [data-meldungen] li.fehlt') !== null"] as $datei => $teil) {
+        $vorschlag = preg_match('/\n    function vorschlagZeigen\(\) \{\n(.*?)\n    \}\n/s', (string) file_get_contents($js . $datei), $m) === 1 ? $m[1] : '';
+        pruefe(preg_match('/var offen = [a-z]+\(\)\.filter\(function \([a-z]+\) \{(.*?)\}\)\.length;/s', $vorschlag, $o) === 1 && str_contains($o[1], $teil),
+            $datei . ': der Vorschlag zählt eine Zeile mit fehlendem Wert als offen, auch neben einem Mangel');
+    }
     pruefe(str_contains((string) file_get_contents($js . 'bericht-kunde.js'), "BroadcastChannel('pm-kundenmodus')"), 'bericht-kunde.js meldet den Kundenmodus an andere Tabs');
     // Die Fläche selbst: Handballen zuerst, dann Stift; viele Punkte mit großen Koordinaten.
     $node = trim((string) shell_exec('command -v node 2>/dev/null'));

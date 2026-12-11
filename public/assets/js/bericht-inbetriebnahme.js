@@ -534,7 +534,9 @@
         if (!box) { return; }
         var n = befunde().length;
         var offen = aggregate().filter(function (agg) {
-            return ['', 'fehlt'].indexOf(agg.dataset.stufe || '') !== -1 || (agg.dataset.stufe === 'manuell' && prueferWert(agg) === 'auto');
+            // Ein fehlender Wert bleibt offen, auch neben einem Mangel – wie die Abschluss-Prüfung des Servers.
+            return ['', 'fehlt'].indexOf(agg.dataset.stufe || '') !== -1 || agg.querySelector('[data-bewertung-aggregat] [data-meldungen] li.fehlt') !== null
+                || (agg.dataset.stufe === 'manuell' && prueferWert(agg) === 'auto');
         }).length;
         box.classList.toggle('nein', n > 0);
         if (n > 0) {
