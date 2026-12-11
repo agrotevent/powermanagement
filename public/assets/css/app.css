@@ -790,21 +790,47 @@ body.plan-vollbild-an { overflow: hidden; }
 /* Tabellen dürfen auf kleinen Geräten seitlich scrollen */
 .table-wrap { -webkit-overflow-scrolling: touch; }
 
-/* Navigation ein-/ausblenden (erscheint erst unter 1000 px) */
+/* Navigation ein-/ausblenden (erscheint erst unter 1000 px). Geschaltet wird
+   über das Kästchen #nav-offen (layout/app.php) – ohne Skript. */
 .nav-toggle { display: none; }
 .nav-backdrop { display: none; }
+.nav-offen { display: none; }
 
 @media (max-width: 1400px) {
     .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 1000px) {
+    /*
+     * Zu ist die Leiste auch unsichtbar – erst nach dem Hinausschieben
+     * (visibility mit Verzögerung): Sonst führte die Tabulatortaste durch
+     * jeden Eintrag eines Menüs, das niemand sieht.
+     */
     .sidebar {
         position: fixed; top: 0; left: 0; bottom: 0; z-index: 60;
-        transform: translateX(-100%); transition: transform .2s ease;
+        transform: translateX(-100%); visibility: hidden;
+        transition: transform .2s ease, visibility 0s linear .2s;
         width: 260px; flex-basis: 260px; height: 100vh; height: 100dvh;
     }
-    .sidebar.open { transform: translateX(0); box-shadow: var(--shadow-lg); }
+    .nav-offen:checked ~ .layout .sidebar {
+        transform: translateX(0); visibility: visible; box-shadow: var(--shadow-lg);
+        transition: transform .2s ease, visibility 0s;
+    }
+    /*
+     * Das Kästchen: nur fürs Auge weg, für Tastatur und Vorleser da. Fest
+     * oben links, damit der Browser beim Fokussieren nicht nach oben
+     * scrollt; Klicks gehen an die <label>, nicht an es.
+     */
+    .nav-offen {
+        display: block; position: fixed; top: 0; left: 0; z-index: 61;
+        width: 1px; height: 1px; margin: 0; padding: 0; border: 0;
+        overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%);
+        opacity: 0; pointer-events: none;
+    }
+    /* Den Fokus zeigt der Knopf in der Kopfleiste (ältere Safari ohne
+       :focus-visible: bei jedem Fokus). */
+    .nav-offen:focus ~ .layout .nav-toggle { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .nav-offen:focus:not(:focus-visible) ~ .layout .nav-toggle { outline: none; }
 
     /*
      * Unter 1000 Pixeln schiebt sich das Menü ohnehin über die Seite und
@@ -824,14 +850,15 @@ body.plan-vollbild-an { overflow: hidden; }
     html.menue-schmal .nav-group-items { align-items: stretch; }
     html.menue-schmal .nav-item { width: auto; min-height: 34px; padding: 0 10px; justify-content: flex-start; border-radius: var(--radius-sm); }
     html.menue-schmal .nav-item .nav-symbol { width: 18px; height: 18px; }
-    .nav-backdrop.show {
+    .nav-offen:checked ~ .layout .nav-backdrop {
         display: block; position: fixed; inset: 0; z-index: 55;
-        background: var(--overlay);
+        background: var(--overlay); cursor: pointer;
     }
     .nav-toggle {
         display: inline-flex; align-items: center; justify-content: center;
         width: 40px; height: 40px; border-radius: var(--radius-ctl); border: 1px solid var(--input-line);
         background: var(--surface); cursor: pointer; flex: 0 0 40px;
+        -webkit-user-select: none; user-select: none;
     }
     .nav-toggle span { display: block; width: 18px; height: 2px; background: var(--text-soft); position: relative; border-radius: 1px; }
     .nav-toggle span::before, .nav-toggle span::after {

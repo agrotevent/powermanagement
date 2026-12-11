@@ -72,25 +72,28 @@ window.PMNetz = {
 }());
 
 document.addEventListener('DOMContentLoaded', function () {
-    // Navigation auf Tablet/Smartphone ein- und ausblenden.
-    var navToggle = document.getElementById('nav-toggle');
+    /*
+     * Navigation auf Tablet/Smartphone ein- und ausblenden.
+     *
+     * Auf und zu schaltet das Kästchen #nav-offen über seine beiden <label>
+     * (Knopf in der Kopfleiste, Fläche daneben) – ohne Skript, siehe
+     * layout/app.php. Hier nur, was ohne Skript nicht geht: Escape und ein
+     * Eintrag schließen das Menü. Den Zustand sagt das Kästchen selbst an.
+     */
+    var navOffen = document.getElementById('nav-offen');
     var sidebar = document.querySelector('.sidebar');
-    var backdrop = document.getElementById('nav-backdrop');
-    if (navToggle && sidebar) {
-        var setNav = function (open) {
-            sidebar.classList.toggle('open', open);
-            if (backdrop) { backdrop.classList.toggle('show', open); }
-            navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (navOffen && sidebar) {
+        var navSchliessen = function (fokusZurueck) {
+            if (!navOffen.checked) { return; }
+            navOffen.checked = false;
+            // Der Fokus im Menü stünde gleich im Unsichtbaren – zurück auf den Schalter.
+            if (fokusZurueck && sidebar.contains(document.activeElement)) { navOffen.focus(); }
         };
-        navToggle.addEventListener('click', function () {
-            setNav(!sidebar.classList.contains('open'));
-        });
-        if (backdrop) { backdrop.addEventListener('click', function () { setNav(false); }); }
         document.addEventListener('keydown', function (event) {
-            if (event.key === 'Escape') { setNav(false); }
+            if (event.key === 'Escape') { navSchliessen(true); }
         });
         sidebar.querySelectorAll('a').forEach(function (link) {
-            link.addEventListener('click', function () { setNav(false); });
+            link.addEventListener('click', function () { navSchliessen(false); });
         });
     }
 

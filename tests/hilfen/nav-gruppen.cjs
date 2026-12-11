@@ -13,6 +13,13 @@
  *    schmal gestellt sind alle Einträge zu sehen, ohne dass das gemerkt wird;
  *    wieder breit gilt der gemerkte Stand. Unter 1000 px gilt der breite
  *    Zustand auch bei „schmal“, über die Grenze hinweg wechselt er.
+ * 3. Am Telefon (390 × 844) ohne app.js: Das Menü (Kästchen #nav-offen mit
+ *    seinen <label>) öffnet sich über den Knopf, „System“ klappt auf,
+ *    „Einstellungen“ führt auf seine Seite; die Fläche daneben schließt;
+ *    per Tastatur: Tab auf das Kästchen (Ring am Knopf), Leertaste öffnet,
+ *    zu ist die Leiste nicht mehr in der Tabulatorfolge.
+ * 4. Am Telefon mit app.js: Escape schließt (der Fokus geht zurück auf das
+ *    Kästchen), ein Eintrag schließt.
  *
  * Aufruf: PM_KENNWORT=… node tests/hilfen/nav-gruppen.cjs <basis> <benutzer>
  */
@@ -58,8 +65,27 @@ const kurz = (seite) => seite.waitForTimeout(200);
 const alleOffen = (seite, soll) => seite.waitForFunction((s) => [...document.querySelectorAll('details[data-nav-gruppe]')]
     .every((d) => d.open) === s, soll, { timeout: 5000 }).catch(() => {});
 
-async function anmelden(browser, ohneApp) {
-    const kontext = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'de-DE' });
+/** Das Menü am Telefon: Haken im Kästchen und ob die Leiste im Bild ist. */
+const menue = (seite) => seite.evaluate(() => {
+    const leiste = document.querySelector('.sidebar');
+    const r = leiste.getBoundingClientRect();
+    return { haken: document.getElementById('nav-offen').checked, sichtbar: getComputedStyle(leiste).visibility === 'visible' && r.left >= -1 && r.right > 1 };
+});
+
+/**
+ * Warten, bis das Menü hineingeschoben bzw. hinausgeschoben und unsichtbar ist
+ * (Übergang 0,2 s, danach visibility) – höchstens 5 s, dann zählt der Stand.
+ */
+const menueWarten = (seite, offen) => seite.waitForFunction((soll) => {
+    const leiste = document.querySelector('.sidebar');
+    const sicht = getComputedStyle(leiste).visibility;
+    return soll ? sicht === 'visible' && leiste.getBoundingClientRect().left >= -1 : sicht === 'hidden';
+}, offen, { timeout: 5000 }).catch(() => {});
+
+const HANDY = { width: 390, height: 844 };
+
+async function anmelden(browser, ohneApp, viewport = { width: 1280, height: 900 }) {
+    const kontext = await browser.newContext({ viewport, locale: 'de-DE' });
     const seite = await kontext.newPage();
     seite.setDefaultTimeout(15000);
     seite.on('pageerror', (e) => ergebnis.fehler.push((ohneApp ? 'ohne app.js ' : '') + seite.url() + ': ' + e.message));
@@ -170,6 +196,82 @@ async function anmelden(browser, ohneApp) {
             await kurz(seite);
             m.weitZuEng = await zustand(seite);
             m.engGemerkt = await gemerkt(seite);
+            await kontext.close();
+        }
+
+        // ------------------------------------------------ 3. am Telefon ohne app.js
+        {
+            const { kontext, seite } = await anmelden(browser, true, HANDY);
+            const h = ergebnis.handyOhneApp = {};
+            await seite.goto(basis + '/dashboard');
+            h.appGeladen = await seite.evaluate(() => typeof window.PMNetz !== 'undefined');
+            h.vorher = await menue(seite);
+            await seite.click('#nav-toggle');
+            await menueWarten(seite, true);
+            h.auf = await menue(seite);
+            h.vorgelesen = await seite.getByRole('checkbox', { name: 'Navigation anzeigen' }).isChecked();
+            await titel(seite, 'System').click();
+            h.systemAuf = (await zustand(seite)).System;
+            const eintrag = seite.locator('.sidebar a.nav-item[href="/system/einstellungen"]');
+            h.eintragSichtbar = await eintrag.isVisible();
+            await Promise.all([seite.waitForNavigation(), eintrag.click()]);
+            h.ziel = new URL(seite.url()).pathname;
+            h.danach = await menue(seite);
+            // Die Fläche neben dem offenen Menü schließt es.
+            await seite.click('#nav-toggle');
+            await menueWarten(seite, true);
+            await seite.mouse.click(HANDY.width - 30, HANDY.height / 2);
+            await menueWarten(seite, false);
+            h.nachFlaeche = await menue(seite);
+            // Tastatur: das erste Ziel ist das Kästchen, der Ring steht am Knopf; zu ist die Leiste nicht in der Tabulatorfolge.
+            await seite.goto(basis + '/dashboard');
+            await seite.keyboard.press('Tab');
+            h.fokus = await seite.evaluate(() => document.activeElement.id);
+            h.ring = await seite.evaluate(() => getComputedStyle(document.getElementById('nav-toggle')).outlineStyle !== 'none');
+            await seite.keyboard.press('Space');
+            await menueWarten(seite, true);
+            h.nachLeertaste = await menue(seite);
+            await seite.keyboard.press('Tab');
+            h.fokusImMenue = await seite.evaluate(() => document.querySelector('.sidebar').contains(document.activeElement));
+            await seite.keyboard.press('Shift+Tab');
+            await seite.keyboard.press('Space');
+            await menueWarten(seite, false);
+            h.nachZweiterLeertaste = await menue(seite);
+            await seite.keyboard.press('Tab');
+            h.fokusZuImMenue = await seite.evaluate(() => document.querySelector('.sidebar').contains(document.activeElement));
+            await kontext.close();
+        }
+
+        // ------------------------------------------------ 4. am Telefon mit app.js
+        {
+            const { kontext, seite } = await anmelden(browser, false, HANDY);
+            const h = ergebnis.handyMitApp = {};
+            await seite.goto(basis + '/dashboard');
+            h.appGeladen = await seite.evaluate(() => typeof window.PMNetz !== 'undefined');
+            await seite.click('#nav-toggle');
+            await menueWarten(seite, true);
+            h.auf = await menue(seite);
+            await seite.keyboard.press('Escape');
+            await menueWarten(seite, false);
+            h.nachEscape = await menue(seite);
+            // Per Tastatur geöffnet, im Menü Escape: zu, der Fokus zurück auf dem Kästchen.
+            await seite.goto(basis + '/dashboard');
+            await seite.keyboard.press('Tab');
+            await seite.keyboard.press('Space');
+            await menueWarten(seite, true);
+            await seite.keyboard.press('Tab');
+            await seite.keyboard.press('Escape');
+            await menueWarten(seite, false);
+            h.tastaturEscape = await menue(seite);
+            h.fokusNachEscape = await seite.evaluate(() => document.activeElement.id);
+            // Ein Eintrag schließt (die Seite bleibt hier stehen, damit sich das prüfen lässt).
+            await seite.click('#nav-toggle');
+            await menueWarten(seite, true);
+            const link = seite.locator('.sidebar a.nav-item[href="/karte"]');
+            await link.evaluate((a) => a.addEventListener('click', (e) => e.preventDefault()));
+            await link.click();
+            await menueWarten(seite, false);
+            h.nachLink = await menue(seite);
             await kontext.close();
         }
     } catch (e) {

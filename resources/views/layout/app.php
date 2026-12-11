@@ -28,8 +28,21 @@ try {
 </script>
 </head>
 <body>
+<?php
+/*
+ * Das Menü am Telefon und Tablet (unter 1000 px) öffnet ein Kästchen, kein
+ * Skript – es geht auch, wenn app.js nicht ankommt. Es steht vor .layout,
+ * damit app.css über „:checked ~ .layout“ die Leiste hereinschiebt, und ist
+ * nur fürs Auge versteckt: per Tastatur erreichbar (Leertaste), Vorleser
+ * sagen „Navigation anzeigen“ und ob es an ist. Geklickt wird auf die beiden
+ * <label>: den Knopf in der Kopfleiste und die Fläche neben dem offenen Menü.
+ * autocomplete="off": Der Browser stellt den Haken beim Zurückgehen sonst
+ * wieder her, und das Menü stünde ungefragt offen.
+ */
+?>
+<input type="checkbox" class="nav-offen" id="nav-offen" autocomplete="off" aria-label="Navigation anzeigen">
 <div class="layout">
-    <div class="nav-backdrop" id="nav-backdrop"></div>
+    <label class="nav-backdrop" id="nav-backdrop" for="nav-offen"></label>
     <?= View::partial('partials/nav', ['activePath' => $_SERVER['REQUEST_URI'] ?? '/']) ?>
     <?php
     /*
@@ -67,9 +80,9 @@ try {
     </script>
     <div class="main">
         <header class="topbar">
-            <button class="nav-toggle" type="button" id="nav-toggle" aria-label="Navigation anzeigen" aria-expanded="false">
+            <label class="nav-toggle" id="nav-toggle" for="nav-offen">
                 <span></span>
-            </button>
+            </label>
             <?php /* Das Logo in der Kopfleiste nur, solange die Seitenleiste zu ist (app.css, unter 1000 px). */ ?>
             <a class="topbar-logo" href="<?= View::e(\App\Auth\Auth::landingPath()) ?>">
                 <img class="logo-hell" src="<?= View::asset('/assets/img/setnetz-logo.svg') ?>" alt="Setnetz" width="70" height="28">
