@@ -208,11 +208,14 @@ final class InbetriebnahmeService
             + ($i['grundlage']['normen'] === [] && $leer($i['grundlage']['sonstige']) ? 1 : 0);
         $offen = $i['aggregate'] === [] ? 1 : self::kurzlisteOffen($i['aggregate']);
         $mangel = 0;
+        $gemessen = false;
         foreach ($i['aggregate'] as $a) {
             $bw = $bewertung['aggregate'][(string) $a['z']] ?? ['auto' => ''];
-            // Ein fehlender Wert ist offen, auch neben einem Mangel – wie in abschlussPruefen().
+            $gemessen = $gemessen || $bw['auto'] !== '';
+            // Wie in abschlussPruefen(): ein fehlender Wert ist offen, auch neben einem Mangel; „selbst bewerten“ nur, solange
+            // der Prüfer nicht gewählt hat.
             $fehlt = array_filter((array) ($bw['meldungen'] ?? []), static fn (array $m): bool => ($m['stufe'] ?? '') === 'fehlt') !== [];
-            if (in_array($bw['auto'], ['', 'fehlt', 'manuell'], true) || $fehlt || $leer($a['netz']['form'])) {
+            if (in_array($bw['auto'], ['', 'fehlt'], true) || $fehlt || ($bw['auto'] === 'manuell' && (string) $a['pruefer'] === 'auto') || $leer($a['netz']['form'])) {
                 $offen++;
             }
             if ($bw['auto'] === 'mangel' || $a['pruefer'] === 'nio') {
@@ -221,6 +224,10 @@ final class InbetriebnahmeService
             foreach (['besichtigung', 'erprobung'] as $teil) {
                 $mangel += count(array_filter((array) $a['punkte'][$teil], static fn ($v): bool => $v === 'nio'));
             }
+        }
+        // Messwerte ohne Prüfgerät hält der Abschluss an – die Prüfgeräte stehen im Abschnitt Aggregate.
+        if ($gemessen && $i['messung']['geraete'] === []) {
+            $offen++;
         }
         return [
             'kopf'      => ['offen' => $kopfOffen, 'mangel' => 0],

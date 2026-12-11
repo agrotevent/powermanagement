@@ -1184,13 +1184,23 @@ final class BerichtService
         foreach (['besichtigung', 'erprobung'] as $teil) {
             $nio += count(array_filter((array) ($inhalt['punkte'][$teil] ?? []), static fn ($z): bool => $z === 'nio'));
         }
-        // Was die Abschluss-Prüfung im Kopf der Messung anhält, ist offen: Erdung „selbst bewerten“, Werte, die keine Zahl sind.
+        // Offen ist im Abschnitt Messung, was die Abschluss-Prüfung anhält (dieselben Regeln wie dort): Erdung „selbst bewerten“,
+        // Werte im Kopf, die keine Zahl sind, Messwerte ohne Prüfgerät und je Kreis die Bedingungen unten.
         $messOffen = (($bewertung['erdung']['auto'] ?? '') === 'manuell' ? 1 : 0) + count(self::kopfUnlesbar($inhalt, $bewertung));
         $messMangel = ($bewertung['erdung']['auto'] ?? '') === 'mangel' ? 1 : 0;
-        foreach ($bewertung['kreise'] as $bw) {
-            // Ein fehlender Pflichtwert ist offen, auch neben einem Mangel – wie in abschlussPruefen().
+        $prueferNachZ = [];
+        $gemessen = !$leer($inhalt['messung']['erdung']['w'] ?? '') || !$leer($inhalt['messung']['iso_bus']['w'] ?? '');
+        foreach (is_array($inhalt['kreise'] ?? null) ? $inhalt['kreise'] : [] as $k) {
+            $prueferNachZ[(string) ($k['z'] ?? '')] = (string) ($k['pruefer'] ?? 'auto');
+            $gemessen = $gemessen || ($k['status'] ?? '') === 'gemessen';
+        }
+        if ($gemessen && ($inhalt['messung']['geraete'] ?? []) === []) {
+            $messOffen++;
+        }
+        foreach ($bewertung['kreise'] as $z => $bw) {
+            // Ein fehlender Pflichtwert ist offen, auch neben einem Mangel; „selbst bewerten“ nur, solange der Prüfer nicht gewählt hat.
             $fehlt = array_filter((array) ($bw['meldungen'] ?? []), static fn (array $m): bool => ($m['stufe'] ?? '') === 'fehlt') !== [];
-            if (in_array($bw['auto'], ['', 'fehlt', 'manuell'], true) || $fehlt) {
+            if (in_array($bw['auto'], ['', 'fehlt'], true) || $fehlt || ($bw['auto'] === 'manuell' && ($prueferNachZ[(string) $z] ?? 'auto') === 'auto')) {
                 $messOffen++;
             }
             if ($bw['auto'] === 'mangel') {

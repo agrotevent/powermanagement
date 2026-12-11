@@ -553,6 +553,13 @@ try {
     pruefe(in_array('aggregate.' . $z1 . '.w', $f, true) && str_contains(implode(' ', array_column($pr['fehler'], 'text')), 'f fehlt'), 'Fehler: der erste fehlende Wert');
     [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['w']['riso'] = ['op' => '>', 'w' => '0.5']; });
     pruefe(in_array('aggregate.' . $z1 . '.pruefer', $f, true), 'Fehler: „selbst bewerten“ ohne Wahl');
+    // In der Leiste offen, solange der Prüfer nicht gewählt hat – wie der Abschluss und der Vorschlag (prueferWert()).
+    foreach (['auto' => ['offen' => 1, 'mangel' => 0], 'io' => ['offen' => 0, 'mangel' => 0], 'nio' => ['offen' => 0, 'mangel' => 1]] as $wahl => $soll) {
+        [$f] = $fall(static function (array &$i) use ($wahl): void { $i['aggregate'][0]['w']['riso'] = ['op' => '>', 'w' => '0.5']; $i['aggregate'][0]['pruefer'] = $wahl;
+            $i['aggregate'][0]['begruendung'] = $wahl === 'io' ? 'mit zweitem Gerät nachgemessen' : ''; });
+        genau([in_array('aggregate.' . $z1 . '.pruefer', $f, true), BerichtService::abschnitte(BerichtService::find($ib)['inhalt'])['aggregate']], [$wahl === 'auto', $soll],
+            'Abschnitt Aggregate: „selbst bewerten“ mit Wahl „' . $wahl . '“ – offen nur ohne Wahl, wie der Abschluss');
+    }
     [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['w']['riso'] = ['op' => '', 'w' => '0.5']; $i['aggregate'][0]['pruefer'] = 'io'; });
     pruefe(in_array('aggregate.' . $z1 . '.begruendung', $f, true) && in_array('ergebnis.betriebsbereit', $f, true) === false, 'Fehler: abweichend bewertet ohne Begründung');
     [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['w']['riso'] = ['op' => '', 'w' => '0.5']; });
@@ -575,6 +582,7 @@ try {
     pruefe(in_array('ergebnis.maengelfrei', $f, true), 'Fehler: „mängelfrei: ja“ widerspricht den Mängeln');
     [$f] = $fall(static function (array &$i): void { $i['messung']['geraete'] = []; });
     pruefe(in_array('messung.geraete', $f, true), 'Fehler: Messwerte ohne Prüfgerät');
+    genau(BerichtService::abschnitte(BerichtService::find($ib)['inhalt'])['aggregate'], ['offen' => 1, 'mangel' => 0], 'Abschnitt Aggregate: Messwerte ohne Prüfgerät zählen als offen');
     [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['netz']['form'] = 'IT'; $i['aggregate'][0]['punkte']['erprobung']['imd'] = 'entf'; });
     pruefe(in_array('aggregate.' . $z1 . '.punkte.erprobung.imd', $f, true), 'Fehler: IT ohne Antwort bei der Isolationsüberwachung');
     [, $w] = $fall(static function (array &$i): void { $i['aggregate'][0]['netz']['rcd'] = ['bez' => '', 'in' => '', 'typ' => '', 'idn' => '', 's' => '0'];

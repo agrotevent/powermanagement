@@ -631,6 +631,55 @@ try {
     gleich(BerichtService::abschlussPruefen(BerichtService::find($leerId))['fehler'], [['feld' => 'kreise.knicht01', 'text' => 'Kreis 3: Bitte angeben, warum nicht gemessen wurde.']],
         '„nicht gemessen“ ohne Grund neben einem Mangel → Fehler');
     gleich($r['abschnitte']['messung']['offen'], 1, '„nicht gemessen“ ohne Grund neben einem Mangel zählt als offen');
+    // Der fehlende Wert blockiert neben einem Mangel bei jeder Wahl – auch „automatisch“ und „n.i.O.“ mit „entspricht: nein“ und Frist.
+    foreach (['auto', 'nio'] as $wahl) {
+        $ohneRisoWahl = $ohneRiso;
+        $ohneRisoWahl['kreise'][1]['pruefer'] = $wahl;
+        $ohneRisoWahl['kreise'][1]['begruendung'] = '';
+        $ohneRisoWahl['ergebnis']['entspricht'] = 'nein';
+        $ohneRisoWahl['ergebnis']['instand_bis'] = $morgen;
+        $r = $speichern($leerId, $ohneRisoWahl);
+        gleich([BerichtService::abschlussPruefen(BerichtService::find($leerId))['fehler'], $r['abschnitte']['messung']],
+            [[['feld' => 'kreise.kschlech', 'text' => 'Kreis 2: Isolationswiderstand R_iso fehlt.']], ['offen' => 1, 'mangel' => 1]],
+            'Mangel mit „' . $wahl . '“ und „entspricht: nein“ mit Frist, dazu ein fehlender Pflichtwert → Fehler, im Abschnitt offen');
+    }
+    // Abbruch nach zu kleinem R_iso, wie in docs/berichte.md: „nicht gemessen“ mit Grund und n.i.O. – „nein“ mit Frist lässt sich
+    // unterschreiben, der Kreis zählt weiter als Mangel („ja“ gesperrt).
+    $abbruch = $fertig;
+    $abbruch['kreise'][1]['w'] = BerichtSchema::kreisLeer()['w'];
+    $abbruch['kreise'][1]['w']['riso'] = ['op' => '', 'w' => '0.2'];
+    $abbruch['kreise'][1]['status'] = 'nicht_gemessen';
+    $abbruch['kreise'][1]['grund'] = 'R_iso 0,2 MΩ – nicht unter Spannung gesetzt';
+    $abbruch['kreise'][1]['pruefer'] = 'nio';
+    $abbruch['kreise'][1]['begruendung'] = '';
+    $abbruch['ergebnis']['entspricht'] = 'nein';
+    $abbruch['ergebnis']['instand_bis'] = $morgen;
+    $speichern($leerId, $abbruch);
+    $abbruchJa = $abbruch;
+    $abbruchJa['ergebnis']['entspricht'] = 'ja';
+    $abbruchJa['ergebnis']['instand_bis'] = '';
+    gleich([$felder(BerichtService::abschlussPruefen(BerichtService::find($leerId))), BerichtService::find($leerId)['inhalt']['kreise'][1]['w']['riso']['w']],
+        [[], '0.2'], 'Abbruch nach R_iso 0,2 MΩ: „nicht gemessen“ mit Grund und n.i.O., „nein“ mit Frist → keine Fehler, der Wert bleibt stehen');
+    $speichern($leerId, $abbruchJa);
+    gleich($felder(BerichtService::abschlussPruefen(BerichtService::find($leerId))), ['ergebnis.entspricht'], 'Abbruch nach R_iso: „ja“ bleibt gesperrt (n.i.O. zählt als Mangel)');
+    // „selbst bewerten“ (Zs „> 0,5“) ist im Abschnitt offen, solange der Prüfer nicht gewählt hat – wie die Abschluss-Prüfung und
+    // der Vorschlag (prueferWert() in bericht.js); die Zahl der Mängel (Kreis 2) bleibt.
+    foreach (['auto' => 1, 'io' => 0, 'nio' => 0] as $wahl => $offenSoll) {
+        $manuell = $fertig;
+        $manuell['kreise'][0]['w']['zs'] = ['op' => '>', 'w' => '0.5'];
+        $manuell['kreise'][0]['pruefer'] = $wahl;
+        $manuell['kreise'][0]['begruendung'] = $wahl === 'io' ? 'Zs mit zweitem Gerät nachgemessen' : '';
+        $r = $speichern($leerId, $manuell);
+        gleich([$r['bewertung']['kreise']['kgut0001']['auto'] ?? '', in_array('kreise.kgut0001.pruefer', $felder(BerichtService::abschlussPruefen(BerichtService::find($leerId))), true),
+            $r['abschnitte']['messung']], ['manuell', $wahl === 'auto', ['offen' => $offenSoll, 'mangel' => 1]],
+            '„selbst bewerten“ mit Wahl „' . $wahl . '“: im Abschnitt offen nur ohne Wahl, wie der Abschluss');
+    }
+    // Messwerte ohne Prüfgerät: Fehler und im Abschnitt offen.
+    $ohneGeraet = $fertig;
+    $ohneGeraet['messung']['geraete'] = [];
+    $r = $speichern($leerId, $ohneGeraet);
+    gleich([in_array('messung.geraete', $felder(BerichtService::abschlussPruefen(BerichtService::find($leerId))), true), $r['abschnitte']['messung']['offen']], [true, 1],
+        'Messwerte ohne Prüfgerät → Fehler, im Abschnitt Messung offen');
     // Kopf der Messung: ein Erdungswiderstand oder R_iso der Busleitung, der keine Zahl ist, bleibt als Text stehen (das Schema
     // verwirft keine Eingabe still) – unterschrieben wird damit nicht, wie mit einem unlesbaren Wert am Kreis.
     $kopfUnlesbar = ['erdung' => ['messung.erdung.w', 'Erdungswiderstand ist keine Zahl.'],
@@ -642,6 +691,14 @@ try {
         gleich(BerichtService::find($leerId)['inhalt']['messung'][$feld]['w'], 'abc', 'messung.' . $feld . ' „abc“ bleibt als Text stehen');
         gleich(BerichtService::abschlussPruefen(BerichtService::find($leerId))['fehler'], [['feld' => $pfad, 'text' => $text]], 'messung.' . $feld . ' „abc“ → Fehler am Feld');
         gleich($r['abschnitte']['messung']['offen'], 1, 'messung.' . $feld . ' „abc“ zählt im Abschnitt Messung als offen');
+    }
+    // Gültige Werte der Busleitung (Komma, Punkt, Operator) sind kein Fehler und nicht offen.
+    foreach (['0,5', '> 500', '≥2,5', '12.4'] as $wert) {
+        $bus = $fertig;
+        $bus['messung']['iso_bus'] = ['op' => '', 'w' => $wert];
+        $r = $speichern($leerId, $bus);
+        gleich([BerichtService::abschlussPruefen(BerichtService::find($leerId))['fehler'], $r['abschnitte']['messung']['offen']], [[], 0],
+            'messung.iso_bus „' . $wert . '“ → kein Fehler, nicht offen');
     }
     $speichern($leerId, $fertig);
     // Erdung ohne berechenbaren Grenzwert (TT, kein RCD im Bericht) blockiert die Unterschrift.

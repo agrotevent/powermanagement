@@ -134,6 +134,15 @@ bietet nur Kreise mit derselben Bezeichnung an, sobald eine eingetragen ist.
 Ein Kreis, der nicht gemessen wurde (etwa ein nicht belegter Abgang), wird
 auf **nicht gemessen** gestellt, mit Grund. Dann fehlt nichts.
 
+Bricht die Messung nach einem zu kleinen Isolationswiderstand ab (der Kreis
+wird nicht unter Spannung gesetzt, Zs und RCD lassen sich nicht messen), wird
+er ebenso auf **nicht gemessen** gestellt – mit Grund, etwa „R_iso 0,2 MΩ –
+nicht unter Spannung gesetzt“ – und vom Prüfer auf **n.i.O.**: So bleibt der
+Mangel sichtbar (im PDF mit dem Kreuz und dem Grund), „entspricht: ja“ bleibt
+gesperrt, und „nein“ mit Frist lässt sich unterschreiben. Ohne „nicht
+gemessen“ hält jeder fehlende Pflichtwert die Unterschrift an, auch neben dem
+Mangel.
+
 ![Stromkreise am Telefon: je Kreis eine Karte mit den Messwerten, darunter die Grenze](bilder/bericht-messprotokoll-handy.png)
 
 ## Was die App vorbelegt – und was nie
