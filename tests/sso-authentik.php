@@ -335,13 +335,13 @@ pruefe(!$r['ok'] && str_contains($r['message'], 'keine Einrichtung'), 'E.3: ohne
 // E.4 Ohne Token: nur hier getrennt, in Authentik bleibt alles (mit Hinweis).
 // „Vorhandene Konten über den Benutzernamen verknüpfen“ gilt für den Anmeldedienst, für den
 // es eingeschaltet wurde: Einrichten (neue Client-ID) und Trennen schalten es aus.
-pruefe(Einstellungen::optionenSpeichern(['verknuepfen_name' => true])['ok'] && Einstellungen::nameVerknuepfen(), 'E.4: über den Benutzernamen verknüpfen an');
+pruefe(Einstellungen::optionenSpeichern(['verknuepfen_name' => true, 'verbindung' => Einstellungen::verbindungStand()])['ok'] && Einstellungen::nameVerknuepfen(), 'E.4: über den Benutzernamen verknüpfen an');
 $r = Authentik::einrichten('pm-test', 'PowerManagement');
 pruefe($r['ok'], 'E.4: wieder eingerichtet (derselbe Slug)');
 pruefe(!empty($r['warnung']) && str_contains($r['message'], Einstellungen::T_NAME_AUS) && !Einstellungen::schalter(Einstellungen::VERKNUEPFEN_NAME)
     && !Einstellungen::nameVerknuepfen(), 'E.4: … eine neue Verbindung schaltet „über den Benutzernamen verknüpfen“ aus, mit Meldung');
 gleich(Einstellungen::aussteller(), $idpBasis . '/application/o/pm-test/', 'E.4: derselbe Aussteller – Verknüpfungen gelten weiter');
-pruefe(Einstellungen::optionenSpeichern(['verknuepfen_name' => true])['ok'] && Einstellungen::nameVerknuepfen(), 'E.4: für die neue Verbindung wieder an');
+pruefe(Einstellungen::optionenSpeichern(['verknuepfen_name' => true, 'verbindung' => Einstellungen::verbindungStand()])['ok'] && Einstellungen::nameVerknuepfen(), 'E.4: für die neue Verbindung wieder an');
 Authentik::zugangSpeichern($idpBasis, '-');
 $r = Authentik::trennen();
 pruefe($r['ok'] && !empty($r['warnung']) && str_contains($r['message'], 'von Hand') && Authentik::einrichtung() === null && count($idp->api()['provider']) === 1

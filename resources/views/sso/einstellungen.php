@@ -275,6 +275,8 @@ $gruppenListe = static function (array $gruppen): string {
 
     <form method="post" action="/system/sso/optionen" class="card" id="optionen">
         <?= Csrf::field() ?>
+        <?php /* Der Stand der Verbindung, die diese Seite zeigt – „über den Benutzernamen verknüpfen“ gilt nur für ihn. */ ?>
+        <input type="hidden" name="verbindung" value="<?= View::e(\App\Auth\Sso\Einstellungen::verbindungStand()) ?>">
         <div class="card-head"><h2>Anmeldung &amp; Konten</h2></div>
         <div class="card-body">
             <div class="field-row">
@@ -299,8 +301,9 @@ $gruppenListe = static function (array $gruppen): string {
                 Anmeldung mit diesem Konto verknüpft – danach zählt nur noch die Kennung dort, eine spätere Umbenennung ändert nichts. Nie für
                 Kundenzugänge, Mitglieder einer Kundengruppe, schon verknüpfte, einmal gelöste, deaktivierte oder abgelaufene Konten und den letzten
                 Notzugang, nie bei abweichender bestätigter E-Mail-Adresse; sonst wird es eine Anmeldeanfrage mit dem Grund. Einschalten darf nur, wer
-                Benutzer verwalten und jedes so verknüpfbare Konto auch von Hand freischalten dürfte. Gilt nur für diesen Anmeldedienst – eine neue
-                Verbindung schaltet die Option aus.</p>
+                alle Rechte hat – die Option verknüpft auch Konten, die erst später angelegt werden oder mehr Rechte bekommen. Gilt nur für diesen
+                Anmeldedienst<?= (string) $z['aussteller'] !== '' ? ' (' . View::e((string) $z['aussteller']) . ')' : '' ?> – eine neue Verbindung schaltet die Option
+                aus.</p>
             <p class="notice warn">Nur einschalten, wenn bei <?= View::e($name) ?> niemand seinen Benutzernamen selbst wählen oder ändern kann – auch nicht
                 bei einer Selbstregistrierung (Authentik: „Benutzern erlauben, ihren Benutzernamen zu ändern“ aus). Sonst übernimmt, wer sich dort wie
                 ein Konto hier nennt, dieses Konto. Verwaltungskonten nur mit „Verwaltung per SSO“.</p>

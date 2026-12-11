@@ -5,7 +5,6 @@ namespace App\Auth\Sso;
 
 use App\Auth\Auth;
 use App\Auth\Zugriff;
-use App\Services\BenutzerService;
 use App\Services\UpdateService;
 use App\Support\Audit;
 use App\Support\Config;
@@ -48,7 +47,11 @@ final class Einstellungen
     /** Zum Einschalten von „nur SSO“ einzutippen (ohne Groß/Klein). */
     public const NUR_SSO_EINTIPPEN = 'nur SSO';
     /** Nach einer neuen Verbindung bzw. dem Trennen: die Option ist aus. */
-    public const T_NAME_AUS = '„Vorhandene Konten über den Benutzernamen verknüpfen“ ist aus – die Option galt für den bisherigen Anmeldedienst. Erst prüfen, dass beim neuen niemand seinen Benutzernamen selbst wählen oder ändern kann, dann unter „Anmeldung & Konten“ wieder einschalten (nur, wer jedes so verknüpfbare Konto verwalten darf).';
+    public const T_NAME_AUS = '„Vorhandene Konten über den Benutzernamen verknüpfen“ ist aus – die Option galt für den bisherigen Anmeldedienst. Erst prüfen, dass beim neuen niemand seinen Benutzernamen selbst wählen oder ändern kann, dann unter „Anmeldung & Konten“ wieder einschalten (nur mit allen Rechten).';
+    /** Einschalten ohne alle Rechte (nameVerknuepfenRechtFehler). */
+    public const T_NAME_RECHT = '„Vorhandene Konten über den Benutzernamen verknüpfen“ schaltet nur ein, wer alle Rechte hat – die Option verknüpft auch Konten, die erst später angelegt werden oder mehr Rechte bekommen.';
+    /** Das Formular zeigte eine andere Verbindung als die jetzige (verbindungStand). */
+    public const T_NAME_STAND = 'Die Verbindung zum Anmeldedienst hat sich geändert, seit die Seite geladen wurde – nichts gespeichert. Bitte die Seite neu laden, die Verbindung prüfen und „Vorhandene Konten über den Benutzernamen verknüpfen“ dann einschalten.';
 
     /** Schalter, die optionenSpeichern() setzt (schutzSpeichern() und kundenSchalten() setzen die übrigen). */
     private const OPTIONEN_SCHALTER = ['anlegen' => self::ANLEGEN, 'verknuepfen_name' => self::VERKNUEPFEN_NAME, 'abmelde_rueckkehr' => self::RUECKKEHR];
@@ -300,8 +303,18 @@ final class Einstellungen
      */
     public static function nameVerknuepfen(): bool
     {
-        return self::schalter(self::VERKNUEPFEN_NAME)
-            && hash_equals(self::secretFuer(self::aussteller(), self::clientId()), (string) Settings::get(self::VERKNUEPFEN_NAME_FUER, ''));
+        return self::schalter(self::VERKNUEPFEN_NAME) && hash_equals(self::verbindungStand(), (string) Settings::get(self::VERKNUEPFEN_NAME_FUER, ''));
+    }
+
+    /**
+     * Der Stand der jetzigen Verbindung: sha256 über Aussteller und Client-ID
+     * (beides öffentlich). Das Formular „Anmeldung & Konten“ trägt ihn, damit
+     * eine Seite von vorher die Option nie an einen Anmeldedienst bindet, den
+     * der Speichernde nicht gesehen hat (optionenSpeichern).
+     */
+    public static function verbindungStand(): string
+    {
+        return self::secretFuer(self::aussteller(), self::clientId());
     }
 
     /** Tage ohne SSO-Anmeldung, nach denen „wartung“ ein nur_sso-Konto deaktiviert (0 = nie). */
@@ -543,8 +556,13 @@ final class Einstellungen
      * geschrieben.
      *
      * `verknuepfen_name` (Vorgabe aus) einschalten nur mit
-     * nameVerknuepfenRechtFehler() = null – ausschalten darf jeder mit
-     * `sso.manage` (weniger Zugang gibt jeder).
+     * nameVerknuepfenRechtFehler() = null (alle Rechte) – ausschalten darf
+     * jeder mit `sso.manage` (weniger Zugang gibt jeder). An – neu oder
+     * bleibend – nur mit `verbindung` = verbindungStand(), dem Stand der
+     * Verbindung, die das Formular zeigte; sonst wird nichts gespeichert. So
+     * bindet eine Seite von vor einem Wechsel des Anmeldedienstes die Option
+     * nie an den neuen. Meldung und Audit nennen den Aussteller, für den sie
+     * dann gilt.
      *
      * @return array{ok:bool,message:string}
      */
@@ -592,15 +610,18 @@ final class Einstellungen
                 $setzen[$schluessel] = self::wahr($o[$feld]) ? '1' : '0';
             }
         }
-        if (($setzen[self::VERKNUEPFEN_NAME] ?? '0') === '1' && !self::nameVerknuepfen()) {
-            $fehler = self::nameVerknuepfenRechtFehler();
+        if (($setzen[self::VERKNUEPFEN_NAME] ?? '0') === '1') {
+            $fehler = self::nameVerknuepfen() ? null : self::nameVerknuepfenRechtFehler();
             if ($fehler !== null) {
                 return ['ok' => false, 'message' => $fehler];
+            }
+            if (!is_string($o['verbindung'] ?? null) || !hash_equals(self::verbindungStand(), $o['verbindung'])) {
+                return ['ok' => false, 'message' => self::T_NAME_STAND];
             }
         }
         // An: gebunden an die jetzige Verbindung (nameVerknuepfen); aus: die Bindung weg.
         if (isset($setzen[self::VERKNUEPFEN_NAME])) {
-            $setzen[self::VERKNUEPFEN_NAME_FUER] = $setzen[self::VERKNUEPFEN_NAME] === '1' ? self::secretFuer(self::aussteller(), self::clientId()) : '';
+            $setzen[self::VERKNUEPFEN_NAME_FUER] = $setzen[self::VERKNUEPFEN_NAME] === '1' ? self::verbindungStand() : '';
         }
         if (array_key_exists('inaktiv_tage', $o)) {
             $tage = is_int($o['inaktiv_tage']) ? (string) $o['inaktiv_tage'] : (is_string($o['inaktiv_tage']) ? trim($o['inaktiv_tage']) : '');
@@ -623,8 +644,10 @@ final class Einstellungen
             'verknuepfen_name'  => self::nameVerknuepfen(),
             'abmelde_rueckkehr' => self::schalter(self::RUECKKEHR),
             'inaktiv_tage'      => self::inaktivTage(),
-        ]]);
-        return ['ok' => true, 'message' => 'Optionen der Anmeldung über SSO gespeichert.'];
+        ] + (self::nameVerknuepfen() ? ['verknuepfen_name_fuer' => ['aussteller' => self::aussteller(), 'client_id' => self::clientId()]] : [])]);
+        return ['ok' => true, 'message' => 'Optionen der Anmeldung über SSO gespeichert.'
+            . (self::nameVerknuepfen() ? ' „Vorhandene Konten über den Benutzernamen verknüpfen“ gilt für den Anmeldedienst ' . self::aussteller()
+                . ' (Client-ID ' . self::clientId() . ').' : '')];
     }
 
     /**
@@ -644,42 +667,18 @@ final class Einstellungen
 
     /**
      * Darf der Angemeldete „Vorhandene Konten über den Benutzernamen
-     * verknüpfen“ einschalten? null = ja, sonst die Meldung mit dem ersten
-     * Konto, das er nicht dürfte.
+     * verknüpfen“ einschalten? null = ja, sonst die Meldung.
      *
-     * Die Einstellung verknüpft ohne einen Menschen – also nur, wer jede so
-     * mögliche Verknüpfung auch von Hand freischalten dürfte (wie
-     * Konten::anfrageFreischalten): „Benutzer verwalten“ und
-     * BenutzerService::darfVerwalten() für jedes Konto des Personals ohne
-     * SSO-Identität. Gezählt wird vorsichtig: auch deaktivierte und
-     * abgelaufene Konten und der letzte Notzugang (sie können später
-     * verknüpfbar werden). Verwaltungskonten (Schutz::verwaltungskonto) nur,
-     * wenn „Verwaltung per SSO“ an ist ($admins: der Wert, der gelten soll) –
-     * sonst verknüpft die Anmeldung sie nie. „Verwaltung per SSO“ schaltet
-     * nur ein, wer alle Rechte hat (schutzSpeichern) – der dürfte jedes Konto
-     * des Personals verwalten; darum fragt das Einschalten dort nicht noch
-     * einmal.
+     * Nur mit allen Rechten („*“), wie „Verwaltung per SSO“: Die Option
+     * verknüpft ohne einen Menschen – auch Konten, die erst später angelegt
+     * werden oder mehr Rechte bekommen. Eine Prüfung der Konten im Augenblick
+     * des Einschaltens (darfVerwalten für jedes) gälte für sie nicht; wer
+     * alle Rechte hat, dürfte dagegen jedes Konto des Personals auch später
+     * von Hand verknüpfen.
      */
-    public static function nameVerknuepfenRechtFehler(?bool $admins = null): ?string
+    public static function nameVerknuepfenRechtFehler(): ?string
     {
-        if (!Auth::can('system.users.manage')) {
-            return 'Vorhandene Konten über den Benutzernamen verknüpfen schaltet nur ein, wer Benutzer verwalten darf – so, wie er jede dieser Verknüpfungen auch von Hand freischalten dürfte.';
-        }
-        $admins ??= self::schalter(self::ADMINS);
-        foreach (Database::select(
-            'SELECT id, username FROM users WHERE kunde_id IS NULL AND id NOT IN (SELECT user_id FROM sso_identitaeten) ORDER BY username'
-        ) as $u) {
-            $id = (int) $u['id'];
-            if (!$admins && Schutz::verwaltungskonto($id)) {
-                continue;
-            }
-            if (!BenutzerService::darfVerwalten($id)) {
-                return 'Über den Benutzernamen verknüpfen schaltet nur ein, wer jedes Konto, das so verknüpft werden könnte, auch von Hand freischalten dürfte'
-                    . ' – das Konto „' . $u['username'] . '“ hat Rechte oder Freigaben, die du nicht vergeben darfst.'
-                    . ($admins ? ' Mit „Verwaltung per SSO“ zählen auch die Verwaltungskonten.' : '');
-            }
-        }
-        return null;
+        return Auth::can('*') ? null : self::T_NAME_RECHT;
     }
 
     /**

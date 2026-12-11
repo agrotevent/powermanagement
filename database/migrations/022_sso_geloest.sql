@@ -4,6 +4,15 @@
 -- Benutzernamen verknüpfen“ (sso.verknuepfen_name) nie wieder von selbst –
 -- nur noch von Hand (Anmeldeanfrage freischalten, Verbinden im Profil,
 -- Kommandozeile). Sonst hieße Lösen bei eingeschalteter Option: Die nächste
--- Anmeldung mit diesem Namen bekommt das Konto sofort wieder. NULL = nie
--- gelöst.
+-- Anmeldung mit diesem Namen bekommt das Konto sofort wieder. NULL = nicht
+-- als gelöst bekannt.
 ALTER TABLE users ADD COLUMN sso_geloest_am {{TS}} NULL
+;--split
+-- Was vor dieser Migration gelöst wurde, steht nur im Audit (sso.geloest,
+-- target_type user, target_id = Konto-ID; seit 017): nachtragen, soweit das
+-- Audit es noch hat (die Wartung löscht es nach 400 Tagen). Die Unterabfragen
+-- lesen nicht aus users – so geht es auch unter MySQL (kein Fehler 1093).
+UPDATE users SET sso_geloest_am = (SELECT MAX(a.created_at) FROM audit_log a
+        WHERE a.action = 'sso.geloest' AND a.target_type = 'user' AND a.target_id = CAST(users.id AS CHAR))
+    WHERE EXISTS (SELECT 1 FROM audit_log a
+        WHERE a.action = 'sso.geloest' AND a.target_type = 'user' AND a.target_id = CAST(users.id AS CHAR))

@@ -380,8 +380,7 @@ final class Schutz
      * Ist dieses Konto ein Verwaltungskonto im Sinn der Prüfkette – ohne die
      * Rollen aus Gruppen: eines der Rechte in VERWALTEND aus einer Rolle von
      * Hand (gleich welcher Zeitraum) oder die Systemrolle? Für die
-     * Verknüpfung über den Benutzernamen (Konten::kontoUeberName) und das
-     * Recht, sie einzuschalten (Einstellungen::nameVerknuepfenRechtFehler).
+     * Verknüpfung über den Benutzernamen (Konten::kontoUeberName).
      */
     public static function verwaltungskonto(int $userId): bool
     {

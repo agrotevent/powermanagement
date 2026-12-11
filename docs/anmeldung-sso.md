@@ -341,7 +341,10 @@ die Option (automatisch anlegen bzw. Anmeldeanfrage):
    *Verknüpfte Konten*, Profil, `sso:loesen`) trennt eine Anmeldung dort
    vom Konto hier – danach verknüpft es nur noch ein Mensch (Freischaltung,
    Verbinden im Profil, Kommandozeile). Die Meldung beim Lösen und das
-   Formular des Kontos sagen es.
+   Formular des Kontos sagen es. Lösungen von vor diesem Stand trägt
+   Migration 022 aus dem Audit (`sso.geloest`) nach – soweit das Audit sie
+   noch hat (die Wartung löscht es nach 400 Tagen; SSO gibt es seit
+   Migration 017).
 4. Die Anmeldung ist in **keiner Kundengruppe** (auch nicht, solange
    „Kundenzugänge über Gruppen“ aus ist) – eine Kundengruppe verknüpft nie
    ein Konto des Personals.
@@ -380,13 +383,16 @@ wieder einschalten nur unter „Anmeldung & Konten“ mit den Rechten unten.
 Ändert sich die Verbindung an der Oberfläche vorbei, wirkt die Option
 nicht.
 
-**Einschalten** darf nur, wer „Benutzer verwalten“ hat und jedes Konto
-des Personals ohne Verknüpfung, das so verknüpft werden könnte, auch von
-Hand freischalten dürfte (dieselbe Prüfung wie bei der Freischaltung –
-gezählt werden auch deaktivierte Konten; Verwaltungskonten nur, solange
-„Verwaltung per SSO“ an ist). Sonst sagt die Karte, an welchem Konto es
-scheitert. **Ausschalten** darf jeder mit „Anmeldung über SSO einrichten“;
-schon verknüpfte Konten bleiben dabei verknüpft.
+**Einschalten** darf nur, wer **alle Rechte** hat – wie „Verwaltung per
+SSO“: Die Option verknüpft auch Konten, die erst später angelegt werden
+oder mehr Rechte bekommen; eine Prüfung der Konten im Augenblick des
+Einschaltens gälte für sie nicht. Eingeschaltet wird nur für die
+Verbindung, die die Seite beim Laden zeigte (das Formular trägt ihren
+Stand); hat sich die Verbindung inzwischen geändert, wird nichts
+gespeichert („Seite neu laden“). Die Meldung und das Audit nennen den
+Aussteller, für den die Option dann gilt. **Ausschalten** darf jeder mit
+„Anmeldung über SSO einrichten“; schon verknüpfte Konten bleiben dabei
+verknüpft.
 
 ## Gruppen → Rollen
 
@@ -716,7 +722,7 @@ OIDC-Tokens für `/api`, HS256/EdDSA/ES384 und verschlüsselte ID-Tokens.
 
 | Skript | prüft |
 |---|---|
-| `tests/sso.php` | ID-Token (RS256/ES256, `iss`/`aud`/`exp`/`iat`/`nonce`, `alg`-Verwechslung, Schlüsselwechsel), Discovery und Secret-Probe, Einstellungen, Verknüpfung über `iss`+`sub` (auch Groß/Klein), über den Benutzernamen nur mit der Option und allen Bedingungen (Rechte beim Einschalten, jede Bedingung einzeln, danach nur `iss`+`sub`, Prüfkette, Schreibsperre, eine neue Verbindung schaltet sie aus, nie wieder nach dem Lösen), Anfragen, automatische Konten, Gruppen → Rollen und Kunden, Prüfkette, Sitzung (auch Änderungen während des Wartens auf Authentik), nur SSO und Notzugang (auch Enddaten), Bestätigen (mit MFA-Pflicht; auch gescheitert zählt fürs Abmelden), Verwaltungsrechte (auch „PowerManagement aktualisieren“), Bremse, keine Geheimnisse, Kommandozeile, Wartung, `verbinden_ueber`/`ca_datei` mit echtem TLS, während eines Updates (nichts geschrieben, auch wenn das Update während des Wartens beginnt), Migration 017 nach der Sicherung und Zurückrollen, das Secret danach (eigene Instanz, OIDC-Attrappe) |
+| `tests/sso.php` | ID-Token (RS256/ES256, `iss`/`aud`/`exp`/`iat`/`nonce`, `alg`-Verwechslung, Schlüsselwechsel), Discovery und Secret-Probe, Einstellungen, Verknüpfung über `iss`+`sub` (auch Groß/Klein), über den Benutzernamen nur mit der Option und allen Bedingungen (einschalten nur mit allen Rechten und dem Stand der Verbindung aus dem Formular, jede Bedingung einzeln, danach nur `iss`+`sub`, Prüfkette, Schreibsperre, eine neue Verbindung schaltet sie aus, nie wieder nach dem Lösen, auch frühere Lösungen aus dem Audit), Anfragen, automatische Konten, Gruppen → Rollen und Kunden, Prüfkette, Sitzung (auch Änderungen während des Wartens auf Authentik), nur SSO und Notzugang (auch Enddaten), Bestätigen (mit MFA-Pflicht; auch gescheitert zählt fürs Abmelden), Verwaltungsrechte (auch „PowerManagement aktualisieren“), Bremse, keine Geheimnisse, Kommandozeile, Wartung, `verbinden_ueber`/`ca_datei` mit echtem TLS, während eines Updates (nichts geschrieben, auch wenn das Update während des Wartens beginnt), Migration 017 nach der Sicherung und Zurückrollen, das Secret danach (eigene Instanz, OIDC-Attrappe) |
 | `tests/sso-authentik.php` | Einrichten über die API von Authentik: Token verschlüsselt und an die Adresse gebunden, Provider und Anwendung wie verlangt, eine ganze Anmeldung danach, Fehlerfälle ohne Reste (auch Update und Änderung während des Wartens – das neue Token geht nie an die alte Adresse –, Doppelklick, feste Pfadliste), Prüfen ergänzt den Grant-Typ (nicht während eines Updates), Gruppen als Vorschläge, Trennen löscht nur Eigenes (auch keine Anwendung mit Backchannel-Providern), keine Geheimnisse, über HTTP mit CSRF und Recht (eigene Instanz, OIDC-Attrappe mit API, zwei PHP-Server) |
 | `tests/sso-web.php` | im Browser-Ablauf: Anmeldung, `state` einmalig, Login-CSRF, HEAD verbraucht nichts, neue Sitzung, Abmelden mit `end_session`, Verbinden (erst das Kennwort), Anfrage, über den Benutzernamen verknüpfen (Warnung, Rechte, Hinweis in der Liste), Einstellungsseite, nur SSO, Bestätigen für Kundenmodus und Token, Kundenzugang, während eines Updates (Hinweise, nichts geschrieben, Abmelden danach mit `prompt=login`, danach neu) (eigene Instanz, zwei PHP-Server) |
 | `tests/update.php` | `sso:*` als root abgelehnt (Wächter in `bin/power`), auch der Notausgang |

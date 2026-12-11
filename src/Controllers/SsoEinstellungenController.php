@@ -29,8 +29,8 @@ use App\Support\Response;
  * `kunden.manage` und nur für Kunden, deren Zugänge man ausgeben dürfte,
  * Anmeldeanfragen freischalten nur an Konten, die man verwalten darf, neue
  * Konten nur mit vergebbaren Rollen, „Vorhandene Konten über den
- * Benutzernamen verknüpfen“ einschalten nur mit `system.users.manage` und nur,
- * wer jedes so verknüpfbare Konto verwalten darf. Verknüpfungen lösen und SSO-Sitzungen
+ * Benutzernamen verknüpfen“ einschalten nur mit allen Rechten und nur für die
+ * Verbindung, die das Formular zeigte. Verknüpfungen lösen und SSO-Sitzungen
  * beenden geht über die Benutzerverwaltung (BenutzerController::sso –
  * `system.users.manage` und darfVerwalten), bei Kundenzugängen über die
  * Kundenseite (KundenController::zugang – `kunden.manage`).
@@ -208,9 +208,9 @@ final class SsoEinstellungenController extends Controller
 
     /**
      * Scopes, Gruppen-Claim, Pflichtgruppen, automatische Anlage, Verknüpfung
-     * über den Benutzernamen (einschalten nur mit den Rechten aus
-     * Einstellungen::nameVerknuepfenRechtFehler – optionenSpeichern prüft
-     * es), Rücksprung, Tage ohne Anmeldung.
+     * über den Benutzernamen (einschalten nur mit allen Rechten, an nur mit
+     * dem Stand der Verbindung, die das Formular zeigte – optionenSpeichern
+     * prüft beides), Rücksprung, Tage ohne Anmeldung.
      */
     public function optionen(Request $request): void
     {
@@ -220,6 +220,7 @@ final class SsoEinstellungenController extends Controller
             'pflichtgruppen'    => self::feld('pflichtgruppen'),
             'anlegen'           => self::feld('anlegen') === '1',
             'verknuepfen_name'  => self::feld('verknuepfen_name') === '1',
+            'verbindung'        => self::feld('verbindung'),
             'abmelde_rueckkehr' => self::feld('abmelde_rueckkehr') === '1',
             'inaktiv_tage'      => self::feld('inaktiv_tage'),
         ]);
