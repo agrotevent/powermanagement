@@ -160,6 +160,26 @@ final class OidcAttrappe
         });
     }
 
+    /**
+     * Den Provider „in Authentik von Hand“ ändern: redirect_uris (Liste, Strict),
+     * grant_types (Liste; null = Authentik vor 2026.5, kennt keine) und
+     * client_type (confidential|public – bei public prüft der Token-Endpunkt kein Secret).
+     */
+    public function providerSetzen(array $felder): void
+    {
+        $this->aendern(static function (array &$z) use ($felder): void {
+            if (array_key_exists('redirect_uris', $felder)) {
+                $z['redirect_uris'] = array_values((array) $felder['redirect_uris']);
+            }
+            if (array_key_exists('grant_types', $felder)) {
+                $z['grant_types'] = $felder['grant_types'] === null ? null : array_values((array) $felder['grant_types']);
+            }
+            if (array_key_exists('client_type', $felder)) {
+                $z['client_typ'] = (string) $felder['client_type'];
+            }
+        });
+    }
+
     public function zuruecksetzen(): void
     {
         $this->aendern(static function (array &$z): void {
@@ -177,7 +197,7 @@ final class OidcAttrappe
 
     /**
      * Je Anfrage: pfad, methode, client_auth (basic|post|keine), client_ok,
-     * pkce_ok, prompt, max_age, scope, redirect_uri, response_mode, hint_ok,
+     * pkce_ok, code_da (Token), prompt, max_age, scope, redirect_uri, response_mode, hint_ok,
      * post_logout_redirect_uri – nie Secret, Code oder Token.
      *
      * @return list<array<string,mixed>>
@@ -272,6 +292,8 @@ final class OidcAttrappe
             $pfad === $basis . self::SLUG . '/.well-known/openid-configuration' => $this->discovery(),
             $pfad === $basis . 'authorize/'                                      => $this->authorize($query),
             $pfad === $basis . 'token/' && $methode === 'POST'                   => $this->token($post, $kopf),
+            // wie Duende IdentityServer (steuern discovery token_endpoint …/connect/token)
+            $pfad === '/connect/token' && $methode === 'POST'                    => $this->token($post, $kopf),
             $pfad === $basis . 'userinfo/'                                       => $this->userinfo($kopf),
             $pfad === $basis . self::SLUG . '/jwks/'                             => $this->jwks(),
             $pfad === $basis . self::SLUG . '/end-session/'                      => $this->endSession($query),
@@ -530,12 +552,16 @@ final class OidcAttrappe
     {
         $jetzt = $this->jetzt();
         $eintrag = ['pfad' => 'token', 'methode' => 'POST', 'client_auth' => 'keine', 'client_ok' => false, 'pkce_ok' => null,
+            'code_da' => is_string($post['code'] ?? null) && $post['code'] !== '',
             'redirect_uri' => is_string($post['redirect_uri'] ?? null) ? $post['redirect_uri'] : null,
             'grant_type' => is_string($post['grant_type'] ?? null) ? $post['grant_type'] : null];
         $ergebnis = $this->aendern(function (array &$z) use ($post, $kopf, $jetzt, &$eintrag): array {
             $s = $z['steuern'];
             if ($this->trifft($s['umleiten'] ?? null, 'token')) {
                 return $this->umleitung($z['basis'] . '/');
+            }
+            if (isset($s['token_status'])) {
+                return ['status' => (int) $s['token_status'], 'kopf' => ['Content-Type' => 'text/html'], 'rumpf' => '<h1>Fehler</h1>'];
             }
             $id = null;
             $secret = null;
@@ -553,16 +579,87 @@ final class OidcAttrappe
             }
             $eintrag['client_ok'] = $id === $z['client']['id'] && is_string($secret) && hash_equals($z['client']['secret'], $secret);
             $fehler = fn (int $status, string $e): array => $this->jsonAntwort($status, ['error' => $e, 'error_description' => 'Attrappe: ' . $e], 'token');
-            if (!$eintrag['client_ok']) {
-                return $fehler(401, 'invalid_client');
+            // In der Reihenfolge von Authentik (views/token.py, token/base.py,
+            // token/authorization_code.py): unbekannte Client-ID → invalid_client;
+            // Grant-Typ am Provider nicht erlaubt → invalid_grant, noch vor dem
+            // Secret; falsches Secret → invalid_client (nur Client type
+            // „Confidential“); ohne Code → invalid_grant; Rückruf-Adresse nicht
+            // eingetragen → invalid_client, noch vor dem Code; jede Ablehnung
+            // mit HTTP 400 (views/token.py). Mit steuern wie_keycloak / wie_gitea /
+            // wie_kanidm / wie_fosite / wie_duende wie diese Anbieter.
+            $code = is_string($post['code'] ?? null) ? $post['code'] : '';
+            $grant = is_string($post['grant_type'] ?? null) ? $post['grant_type'] : '';
+            $rueckruf = $post['redirect_uri'] ?? null;
+            if (!empty($s['wie_kanidm']) && ($code === '' || !is_string($rueckruf) || $rueckruf === '')) {
+                // axum: Form<AccessTokenRequest> mit Pflichtfeldern code und redirect_uri → 422, Text.
+                return ['status' => 422, 'kopf' => ['Content-Type' => 'text/plain; charset=utf-8'], 'rumpf' => 'Failed to deserialize form body: missing field `code`'];
             }
-            if (($post['grant_type'] ?? null) !== 'authorization_code') {
+            if (!empty($s['wie_kanidm'])) {
+                // Kanidm: falsches Secret → AuthenticationRequired (401 ohne Rumpf), unbekannter Code → invalid_request.
+                if (!$eintrag['client_ok']) {
+                    return ['status' => 401, 'kopf' => ['WWW-Authenticate' => 'Bearer'], 'rumpf' => ''];
+                }
+                if (!isset($z['codes'][$code])) {
+                    return $fehler(400, 'invalid_request');
+                }
+            }
+            if (!empty($s['wie_fosite']) || !empty($s['wie_duende'])) {
+                // fosite (Ory Hydra, Authelia) und Duende IdentityServer: erst der Client (invalid_client –
+                // fosite 401, Duende 400), dann der Code (fehlt oder unbekannt: invalid_grant); die
+                // Rückruf-Adresse nur gegen die des Codes, nie gegen die eingetragenen.
+                if (!$eintrag['client_ok']) {
+                    return $fehler(!empty($s['wie_fosite']) ? 401 : 400, 'invalid_client');
+                }
+                if (!isset($z['codes'][$code])) {
+                    return $fehler(400, 'invalid_grant');
+                }
+            }
+            if ($id !== $z['client']['id']) {
+                return $fehler(400, 'invalid_client');
+            }
+            if (!empty($s['wie_keycloak'])) {
+                // Keycloak: erst der Client (401 unauthorized_client), dann „Missing parameter: code“,
+                // dann der Code – die Rückruf-Adresse nur gegen die des Codes, nie gegen die eingetragenen.
+                if (!$eintrag['client_ok']) {
+                    return $fehler(401, 'unauthorized_client');
+                }
+                if ($code === '') {
+                    return $fehler(400, 'invalid_request');
+                }
+                if (!isset($z['codes'][$code])) {
+                    return $fehler(400, 'invalid_grant');
+                }
+            }
+            if (!empty($s['wie_gitea'])) {
+                // Gitea (oauth2_provider.go): alles mit 400 unauthorized_client – falsches Secret, eine
+                // nicht eingetragene Rückruf-Adresse (nur wenn eine kommt), unbekannter oder fehlender Code.
+                if (!$eintrag['client_ok'] || (is_string($rueckruf) && $rueckruf !== '' && !in_array($rueckruf, $z['redirect_uris'], true))
+                    || !isset($z['codes'][$code])) {
+                    return $fehler(400, 'unauthorized_client');
+                }
+            }
+            if (is_array($z['grant_types'] ?? null) && !in_array($grant, $z['grant_types'], true)) {
+                return $fehler(400, 'invalid_grant');
+            }
+            // steuern secret_spaeter: ein Anbieter, der fehlende Parameter vor dem Secret beanstandet.
+            if (!empty($s['secret_spaeter']) && !$eintrag['code_da']) {
+                return $fehler(400, 'invalid_request');
+            }
+            if (!$eintrag['client_ok'] && ($z['client_typ'] ?? 'confidential') !== 'public') {
+                return $fehler(400, 'invalid_client');
+            }
+            if ($grant !== 'authorization_code') {
                 return $fehler(400, 'unsupported_grant_type');
             }
             if (!empty($s['token_fehler'])) {
                 return $fehler(400, (string) $s['token_fehler']);
             }
-            $code = is_string($post['code'] ?? null) ? $post['code'] : '';
+            if ($code === '') {
+                return $fehler(400, 'invalid_grant');
+            }
+            if (empty($s['wie_keycloak']) && empty($s['wie_fosite']) && empty($s['wie_duende']) && !in_array($rueckruf, $z['redirect_uris'], true)) {
+                return $fehler(400, 'invalid_client');
+            }
             $c = $z['codes'][$code] ?? null;
             unset($z['codes'][$code]);
             if (!is_array($c) || $jetzt - (int) $c['at'] > 60) {

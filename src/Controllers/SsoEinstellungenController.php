@@ -40,7 +40,7 @@ use App\Support\Response;
  * nennt nur „hinterlegt“, „fehlt“ oder „gehört zu einer anderen Verbindung“).
  *
  * „Verbindung prüfen“ und „Einschalten“ warten auf den Anmeldedienst
- * (Discovery, Schlüssel, Token-Probe – zusammen bis 24 s; mit einer
+ * (Discovery, Schlüssel, bis zu drei Token-Proben – zusammen bis 40 s; mit einer
  * Einrichtung über die API dazu Provider und Gruppen) und halten dabei
  * die Sitzung nicht (Controller::ohneSitzungssperre) – ebenso „In Authentik
  * einrichten“ und „Trennen“ (App\Auth\Sso\Authentik: API von Authentik,

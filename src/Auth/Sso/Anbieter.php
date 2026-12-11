@@ -308,11 +308,10 @@ final class Anbieter
     // ------------------------------------------------------------ Verbindung prüfen
 
     /**
-     * „Verbindung prüfen“: Discovery und JWKS frisch, dazu eine Token-Probe
-     * mit einem erfundenen Code – `invalid_client` heißt Client-ID oder
-     * Secret falsch, `invalid_grant` heißt angenommen. Die Zwischenspeicher
-     * werden nur bei Erfolg ersetzt; der Befund (ohne Geheimnisse) bleibt
-     * für die Einstellungsseite stehen.
+     * „Verbindung prüfen“: Discovery und JWKS frisch, dazu die Token-Proben
+     * ohne echten Code (tokenProben(): Secret, Grant-Typ, Rückruf-Adresse).
+     * Die Zwischenspeicher werden nur bei Erfolg ersetzt; der Befund (ohne
+     * Geheimnisse) bleibt für die Einstellungsseite stehen.
      *
      * @return array{ok:bool, befunde:list<array{ok:bool,text:string}>}
      */
@@ -399,30 +398,16 @@ final class Anbieter
         }
 
         if ($secret === 'hinterlegt' && $clientOk) {
-            try {
-                $a = self::tokenAnfrage($d, ['grant_type' => 'authorization_code', 'code' => 'pm-probe-' . bin2hex(random_bytes(8)),
-                    'redirect_uri' => Einstellungen::rueckrufAdresse(), 'code_verifier' => self::b64url(random_bytes(32))], 'probe');
-                $code = self::fehlerCode($a['json']);
-                if ($a['status'] === 200) {
-                    $schlecht('Der Token-Endpunkt hat einen erfundenen Code angenommen – so antwortet kein OIDC-Anbieter, dem PowerManagement trauen kann.');
-                } elseif ($code === 'invalid_client') {
-                    $schlecht('Client-ID oder Secret falsch – in Authentik nachsehen und neu eintragen.');
-                } elseif ($a['status'] === 400) {
-                    $gut('Client-Zugang angenommen (Probe: ' . $code . ')');
-                } else {
-                    $schlecht('Der Token-Endpunkt lehnt die Client-Anmeldung ab (HTTP ' . $a['status'] . ', ' . $code . ').');
-                }
-            } catch (SsoFehler $e) {
-                $schlecht('Token-Probe: ' . $e->getMessage());
-            }
+            self::tokenProben($d, $gut, $schlecht);
         }
 
         // Ohne zweiten Blick auf die Schreibsperre eines Updates: Geschrieben
         // werden hier nur Zwischenspeicher und das Ergebnis der Prüfung – nimmt
         // sie ein Zurückrollen mit, holt die nächste Anmeldung bzw. Prüfung sie
-        // neu. Gewartet wird hier höchstens auf drei Anfragen zu je ZEIT
-        // Sekunden; was Authentik::nachpruefen() oben ändert (Grant-Typ, Audit,
-        // Gruppen), fragt die Schreibsperre selbst.
+        // neu. Gewartet wird hier höchstens auf fünf Anfragen zu je ZEIT
+        // Sekunden (Discovery, Schlüssel, drei Token-Proben – nach einem
+        // Netzfehler keine weitere); was Authentik::nachpruefen() oben ändert
+        // (Grant-Typ, Audit, Gruppen), fragt die Schreibsperre selbst.
         if ($ok) {
             self::discoverySpeichern($d + ['am' => Einstellungen::jetzt()]);
             self::jwksSpeichern($schluessel);
@@ -551,34 +536,181 @@ final class Anbieter
     }
 
     /**
+     * Die Token-Proben von „Verbindung prüfen“ – nie mit einem echten Code.
+     * Gebaut auf die Reihenfolge, in der Authentik am Token-Endpunkt prüft
+     * (providers/oauth2/token/base.py, authorization_code.py; ältere Fassungen
+     * views/token.py): Client-ID, Grant-Typ am Provider erlaubt (ab 2026.5),
+     * Secret (nur Client type „Confidential“), Code vorhanden, Rückruf-Adresse
+     * eingetragen, Code gültig – jede Ablehnung mit HTTP 400. Ein falsches
+     * Secret und eine nicht eingetragene Rückruf-Adresse beantwortet Authentik
+     * gleich (`invalid_client`); eine einzige Probe mit Code und Rückruf-Adresse
+     * meldete daher ohne app.url oder bei einem Tippfehler in den Redirect URIs
+     * „Secret falsch“. Deshalb in Stufen:
+     *
+     *  1. Secret: ohne Code und ohne Rückruf-Adresse. `invalid_client` oder
+     *     HTTP 401 (RFC 6749 §5.2 – Keycloak: `unauthorized_client`, Kanidm:
+     *     leer) heißt Client-ID oder Secret falsch. Eine Antwort ohne JSON oder
+     *     mit einem anderen Status (Kanidm: 422 für ein Formular ohne Code)
+     *     sagt nichts – dann prüft erst Stufe 3, wie früher die einzige Probe.
+     *  2. Gegenprobe mit einem erfundenen Secret, nur nach einer klaren ersten
+     *     Antwort: `invalid_client` oder HTTP 401 zeigt, dass der Anmeldedienst
+     *     das Secret wirklich prüft. Antworten beide `invalid_grant`, prüft er
+     *     es nicht – Authentik: Client type „Public“ oder, ab 2026.5, der
+     *     Grant-Typ „Authorization Code“ fehlt am Provider (✗: PowerManagement
+     *     braucht einen vertraulichen Client; ohne den Grant-Typ scheiterte
+     *     jede Anmeldung). Andere Antworten (Gitea: `unauthorized_client` für
+     *     alles): Hinweis, kein Fehler – „Client-Zugang angenommen“ dann erst
+     *     nach Stufe 3.
+     *  3. Rückruf-Adresse, nur mit gültiger app.url: ein erfundener Code mit
+     *     ihr. `invalid_client` heißt im Muster von Authentik (alles 400:
+     *     invalid_grant, invalid_client; Token-Endpunkt /application/o/token/),
+     *     sie ist dort nicht eingetragen, sonst sie oder das Secret; HTTP 401:
+     *     Secret falsch. „Angenommen“ nur in diesem Muster – andere Anbieter
+     *     vergleichen sie am Token-Endpunkt nicht mit den eingetragenen
+     *     (Keycloak, fosite, Duende: nur mit der des Codes), dann ein Hinweis.
+     *
+     * Nach einem Fehler, einem Netzfehler oder einer Umleitung endet die Probe.
+     */
+    private static function tokenProben(array $d, \Closure $gut, \Closure $schlecht): void
+    {
+        $erfunden = 'Der Token-Endpunkt hat eine erfundene Anfrage angenommen – so antwortet kein OIDC-Anbieter, dem PowerManagement trauen kann.';
+        $ohneCode = ['grant_type' => 'authorization_code', 'code_verifier' => self::b64url(random_bytes(32))];
+        $falsch = static fn (int $status, string $code): string => 'Client-ID oder Secret falsch (HTTP ' . $status
+            . ($code !== 'unbekannt' ? ', ' . $code : '') . ') – beim Anmeldedienst nachsehen und neu eintragen.';
+        try {
+            $a = self::tokenAnfrage($d, $ohneCode, 'probe', null, true);
+            $code = self::fehlerCode($a['json']);
+            if ($a['klar'] && $a['status'] === 200) {
+                $schlecht($erfunden);
+                return;
+            }
+            if ($code === 'invalid_client') {
+                $schlecht('Client-ID oder Secret falsch – in Authentik nachsehen und neu eintragen.');
+                return;
+            }
+            if ($a['status'] === 401) {
+                $schlecht($falsch(401, $code));
+                return;
+            }
+            $klar = $a['klar'] && $a['status'] === 400 && $code !== 'unbekannt';
+            $rueckruf = Einstellungen::rueckrufAdresse();
+
+            $geprueft = false;
+            $wieAuthentik = false;
+            $gegen = '';
+            if ($klar) {
+                $g = self::tokenAnfrage($d, $ohneCode, 'probe-gegen', 'pm-gegenprobe-' . bin2hex(random_bytes(16)), true);
+                $gegen = self::fehlerCode($g['json']);
+                if ($g['klar'] && $g['status'] === 200) {
+                    $schlecht($erfunden);
+                    return;
+                }
+                $geprueft = $gegen === 'invalid_client' || $g['status'] === 401;
+                if (!$geprueft && $code === 'invalid_grant' && $gegen === 'invalid_grant') {
+                    $schlecht('Der Anmeldedienst prüft das Secret nicht (Probe und Gegenprobe mit erfundenem Secret: invalid_grant) – in Authentik am Provider den Client type „Confidential“ wählen (bei „Public“ prüft er kein Secret) und, ab Authentik 2026.5, unter „Grant types“ „Authorization Code“ anhaken (mit API-Token ergänzt „Verbindung prüfen“ den Grant-Typ selbst).');
+                    return;
+                }
+                // Das Muster von Authentik: jede Ablehnung mit 400, ohne Code invalid_grant, erfundenes Secret
+                // invalid_client, Token-Endpunkt /application/o/token/. Nur dann sagt Stufe 3 etwas über die
+                // eingetragenen Rückruf-Adressen – fosite (Ory Hydra, Authelia) antwortet auf das Secret mit 401,
+                // Duende IdentityServer unter /connect/token; beide vergleichen dort nur mit der des Codes.
+                $wieAuthentik = $a['status'] === 400 && $code === 'invalid_grant' && $g['status'] === 400 && $gegen === 'invalid_client'
+                    && str_ends_with((string) parse_url((string) $d['token_endpoint'], PHP_URL_PATH), '/application/o/token/');
+                // Hat die Gegenprobe das Secret nicht als solches abgelehnt, sagt erst Stufe 3, ob es stimmt –
+                // „angenommen“ dann erst danach (sonst stünde es neben ihrem ✗).
+                if ($geprueft) {
+                    $gut('Client-Zugang angenommen (Probe: ' . $code . ')');
+                } elseif ($rueckruf === '') {
+                    $gut('Hinweis: Ob das Secret stimmt, prüft „Verbindung prüfen“ bei diesem Anmeldedienst erst mit app.url (Probe: ' . $code . ', Gegenprobe mit erfundenem Secret: ' . $gegen . ').');
+                }
+            }
+
+            // Ohne gültige app.url steht deren ✗ schon oben – die Rückruf-Adresse gibt es dann nicht.
+            if ($rueckruf === '') {
+                if (!$klar && in_array($a['status'], [400, 422], true)) {
+                    $gut('Hinweis: Ohne Code beantwortet der Anmeldedienst die Probe nicht (HTTP ' . $a['status'] . ') – den Client-Zugang prüft „Verbindung prüfen“ erst mit app.url.');
+                } elseif (!$klar) {
+                    $schlecht('Token-Probe: Der Anmeldedienst antwortet mit HTTP ' . $a['status'] . '.');
+                }
+                return;
+            }
+            $r = self::tokenAnfrage($d, ['code' => 'pm-probe-' . bin2hex(random_bytes(8)), 'redirect_uri' => $rueckruf] + $ohneCode, 'probe-rueckruf', null, true);
+            $rCode = self::fehlerCode($r['json']);
+            if ($r['klar'] && $r['status'] === 200) {
+                $schlecht($erfunden);
+            } elseif ($rCode === 'invalid_client') {
+                $schlecht($wieAuthentik
+                    ? 'Die Rückruf-Adresse ' . $rueckruf . ' ist beim Anmeldedienst nicht eingetragen – in Authentik am Provider unter „Redirect URIs“ genau so eintragen (Strict).'
+                    : 'Der Anmeldedienst lehnt Client-ID, Secret oder die Rückruf-Adresse ' . $rueckruf . ' ab – das Secret in Authentik nachsehen und die Adresse am Provider unter „Redirect URIs“ genau so eintragen (Strict).');
+            } elseif ($r['status'] === 401) {
+                $schlecht($falsch(401, $rCode));
+            } elseif (!$r['klar']) {
+                $schlecht('Token-Probe: Der Anmeldedienst antwortet mit HTTP ' . $r['status'] . ($r['status'] === 400 ? ' ohne JSON' : '') . '.');
+            } else {
+                if (!$geprueft) {
+                    // Antwortet er mit dem echten Secret und Code genauso wie auf ein erfundenes Secret
+                    // ohne Code (Gitea: alles unauthorized_client), ist nichts bewiesen – „nicht abgelehnt“.
+                    $gut('Client-Zugang ' . ($klar && $rCode === $gegen ? 'nicht abgelehnt' : 'angenommen') . ' (Probe: ' . $rCode . ')');
+                    if ($klar) {
+                        $gut(self::hinweisGegenprobe($gegen));
+                    }
+                }
+                if ($wieAuthentik && $rCode === 'invalid_grant') {
+                    $gut('Rückruf-Adresse angenommen (Probe: invalid_grant)');
+                } else {
+                    $gut('Hinweis: Die Rückruf-Adresse lässt sich bei diesem Anmeldedienst am Token-Endpunkt nicht prüfen (Probe: ' . $rCode . ') – ob sie eingetragen ist, zeigt die erste Anmeldung.');
+                }
+            }
+        } catch (SsoFehler $e) {
+            $schlecht('Token-Probe: ' . $e->getMessage());
+        }
+    }
+
+    private static function hinweisGegenprobe(string $gegen): string
+    {
+        return 'Hinweis: Auch ein erfundenes Secret lehnt der Anmeldedienst nicht als solches ab (Gegenprobe: ' . $gegen . ') – ob das Secret stimmt, zeigt sicher erst die erste Anmeldung.';
+    }
+
+    /**
      * POST an den Token-Endpunkt mit der Client-Anmeldung, die die Discovery nennt.
      * RFC 6749 §2.3.1: erst form-kodieren, dann Base64 – mit rawurlencode, denn
-     * Authentik dekodiert mit unquote, nicht unquote_plus (utils.py:157-160).
+     * Authentik dekodiert ab 2026.5 mit unquote, nicht unquote_plus
+     * (utils.py:157-160); ältere Fassungen dekodieren gar nicht – ihre selbst
+     * erzeugten Secrets bestehen nur aus Buchstaben und Ziffern.
      *
-     * @return array{status:int, json:array}
+     * $secret: nur für die Gegenprobe (ein erfundenes), sonst das hinterlegte.
+     * $locker: eine Antwort mit anderem Status oder ohne JSON ist kein Fehler,
+     * sondern `klar` = false (Stufen 1 und 2 der Probe).
+     *
+     * @return array{status:int, json:array, klar:bool}
      */
-    private static function tokenAnfrage(array $d, #[\SensitiveParameter] array $rumpf, string $schritt): array
+    private static function tokenAnfrage(array $d, #[\SensitiveParameter] array $rumpf, string $schritt,
+        #[\SensitiveParameter] ?string $secret = null, bool $locker = false): array
     {
+        $secret ??= Einstellungen::secret();
         $kopf = ['Content-Type' => 'application/x-www-form-urlencoded'] + self::KOPF;
         if ($d['auth_methode'] === 'basic') {
-            $kopf['Authorization'] = 'Basic ' . base64_encode(rawurlencode(Einstellungen::clientId()) . ':' . rawurlencode(Einstellungen::secret()));
+            $kopf['Authorization'] = 'Basic ' . base64_encode(rawurlencode(Einstellungen::clientId()) . ':' . rawurlencode($secret));
         } else {
-            $rumpf += ['client_id' => Einstellungen::clientId(), 'client_secret' => Einstellungen::secret()];
+            $rumpf += ['client_id' => Einstellungen::clientId(), 'client_secret' => $secret];
         }
-        return self::holen('POST', $d['token_endpoint'], $kopf, http_build_query($rumpf, '', '&', PHP_QUERY_RFC3986), $schritt, true);
+        return self::holen('POST', $d['token_endpoint'], $kopf, http_build_query($rumpf, '', '&', PHP_QUERY_RFC3986), $schritt, true, $locker);
     }
 
     /**
      * Eine Anfrage an den Anmeldedienst: Status 200 (beim Token-Endpunkt auch
      * 400/401, um den Fehler zu lesen), höchstens 64 KiB, ein JSON-Objekt.
+     * $locker: ein anderer Status oder eine Antwort ohne JSON wirft nicht,
+     * sondern kommt mit `klar` = false und leerem `json` zurück – Netzfehler,
+     * Umleitungen und zu große Antworten werfen immer.
      *
      * @param array<string,string> $kopf
-     * @return array{status:int, json:array}
+     * @return array{status:int, json:array, klar:bool}
      */
     private static function holen(string $methode, string $url, #[\SensitiveParameter] array $kopf, #[\SensitiveParameter] ?string $rumpf,
-        string $schritt, bool $fehlerLesen = false): array
+        string $schritt, bool $fehlerLesen = false, bool $locker = false): array
     {
-        $code = $schritt === 'probe' ? 'token' : $schritt;
+        $code = str_starts_with($schritt, 'probe') ? 'token' : $schritt;
         $optionen = ['kopf' => $kopf, 'zeit' => self::ZEIT, 'verbindung' => 4, 'max' => self::MAX_ANTWORT] + Einstellungen::verbindung();
         if ($rumpf !== null) {
             $optionen['rumpf'] = $rumpf;
@@ -601,6 +733,9 @@ final class Anbieter
             throw new SsoFehler('discovery', self::T_404);
         }
         if (!in_array($status, $fehlerLesen ? [200, 400, 401] : [200], true)) {
+            if ($locker) {
+                return ['status' => $status, 'json' => [], 'klar' => false];
+            }
             throw new SsoFehler($code, 'Der Anmeldedienst antwortet mit HTTP ' . $status . '.');
         }
         $text = (string) ($a['rumpf'] ?? '');
@@ -617,9 +752,12 @@ final class Anbieter
             }
         }
         if (!is_array($json)) {
+            if ($locker) {
+                return ['status' => $status, 'json' => [], 'klar' => false];
+            }
             throw new SsoFehler($code, 'Der Anmeldedienst antwortet nicht mit JSON (HTTP ' . $status . ').');
         }
-        return ['status' => $status, 'json' => $json];
+        return ['status' => $status, 'json' => $json, 'klar' => true];
     }
 
     /** `error` einer Fehlerantwort (RFC 6749 §5.2) – nur harmlose Zeichen, sonst „unbekannt“. */
