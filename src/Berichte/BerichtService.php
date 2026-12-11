@@ -1059,9 +1059,14 @@ final class BerichtService
             }
             if ($auto === '') {
                 $f('kreise.' . $z, $nr . ': noch nichts gemessen – Werte eintragen oder „nicht gemessen“ mit Grund.');
-            } elseif ($auto === 'fehlt') {
-                $erste = array_values(array_filter($bw['meldungen'], static fn (array $m): bool => $m['stufe'] === 'fehlt'))[0]['text'] ?? 'Wert fehlt.';
-                $f('kreise.' . $z, $nr . ': ' . $erste);
+            } else {
+                // Der erste „fehlt“-Wert ist immer ein Fehler – auch wenn ein Mangel die Stufe bestimmt: eine Wahl
+                // des Prüfers (i.O.) bewertet gemessene Werte und ersetzt keine fehlenden (wie im Inbetriebnahmeprotokoll).
+                // „nicht gemessen“ mit Grund meldet nichts als „fehlt“ (Grenzwerte::kreis()), ohne Grund „warum nicht gemessen“.
+                $erste = array_values(array_filter($bw['meldungen'], static fn (array $m): bool => $m['stufe'] === 'fehlt'))[0]['text'] ?? null;
+                if ($erste !== null) {
+                    $f('kreise.' . $z, $nr . ': ' . $erste);
+                }
             }
             if ($pruefer === 'io' && in_array($auto, ['mangel', 'manuell'], true) && $leer($k['begruendung'] ?? '')) {
                 $f('kreise.' . $z . '.begruendung', $nr . ': abweichende Bewertung bitte begründen.');
@@ -1086,6 +1091,9 @@ final class BerichtService
         }
         if (($bewertung['erdung']['auto'] ?? '') === 'manuell') {
             $f('messung.erdung', 'Erdungswiderstand ohne berechenbaren Grenzwert – Bezug wählen (eigener Grenzwert oder „ohne Bewertung“).');
+        }
+        foreach (self::kopfUnlesbar($i, $bewertung) as $u) {
+            $f($u['feld'], $u['text']);
         }
         $erdungGemessen = !$leer($i['messung']['erdung']['w'] ?? '') || !$leer($i['messung']['iso_bus']['w'] ?? '');
         if (($gemessen || $erdungGemessen) && $i['messung']['geraete'] === []) {
@@ -1176,10 +1184,23 @@ final class BerichtService
         foreach (['besichtigung', 'erprobung'] as $teil) {
             $nio += count(array_filter((array) ($inhalt['punkte'][$teil] ?? []), static fn ($z): bool => $z === 'nio'));
         }
-        $messOffen = 0;
+        // Offen ist im Abschnitt Messung, was die Abschluss-Prüfung anhält (dieselben Regeln wie dort): Erdung „selbst bewerten“,
+        // Werte im Kopf, die keine Zahl sind, Messwerte ohne Prüfgerät und je Kreis die Bedingungen unten.
+        $messOffen = (($bewertung['erdung']['auto'] ?? '') === 'manuell' ? 1 : 0) + count(self::kopfUnlesbar($inhalt, $bewertung));
         $messMangel = ($bewertung['erdung']['auto'] ?? '') === 'mangel' ? 1 : 0;
-        foreach ($bewertung['kreise'] as $bw) {
-            if (in_array($bw['auto'], ['', 'fehlt', 'manuell'], true)) {
+        $prueferNachZ = [];
+        $gemessen = !$leer($inhalt['messung']['erdung']['w'] ?? '') || !$leer($inhalt['messung']['iso_bus']['w'] ?? '');
+        foreach (is_array($inhalt['kreise'] ?? null) ? $inhalt['kreise'] : [] as $k) {
+            $prueferNachZ[(string) ($k['z'] ?? '')] = (string) ($k['pruefer'] ?? 'auto');
+            $gemessen = $gemessen || ($k['status'] ?? '') === 'gemessen';
+        }
+        if ($gemessen && ($inhalt['messung']['geraete'] ?? []) === []) {
+            $messOffen++;
+        }
+        foreach ($bewertung['kreise'] as $z => $bw) {
+            // Ein fehlender Pflichtwert ist offen, auch neben einem Mangel; „selbst bewerten“ nur, solange der Prüfer nicht gewählt hat.
+            $fehlt = array_filter((array) ($bw['meldungen'] ?? []), static fn (array $m): bool => ($m['stufe'] ?? '') === 'fehlt') !== [];
+            if (in_array($bw['auto'], ['', 'fehlt'], true) || $fehlt || ($bw['auto'] === 'manuell' && ($prueferNachZ[(string) $z] ?? 'auto') === 'auto')) {
                 $messOffen++;
             }
             if ($bw['auto'] === 'mangel') {
@@ -1193,6 +1214,29 @@ final class BerichtService
             'messung'  => ['offen' => $messOffen, 'mangel' => $messMangel],
             'ergebnis' => ['offen' => $leer($inhalt['ergebnis']['entspricht'] ?? '') ? 1 : 0, 'mangel' => 0],
         ];
+    }
+
+    /**
+     * Messwerte im Kopf der Messung, die keine Zahl sind – Erdungswiderstand
+     * (Meldung „fehlt“ der Bewertung) und R_iso der Busleitung (ohne
+     * Bewertung). Das Schema lässt solche Eingaben als Text stehen, statt sie
+     * still zu verwerfen; unterschrieben wird damit nicht – wie mit einem
+     * unlesbaren Wert am Kreis. Feld und Text für die Abschluss-Prüfung.
+     *
+     * @return list<array{feld:string,text:string}>
+     */
+    private static function kopfUnlesbar(array $inhalt, array $bewertung): array
+    {
+        $out = [];
+        $erdung = array_values(array_filter((array) ($bewertung['erdung']['meldungen'] ?? []), static fn (array $m): bool => ($m['stufe'] ?? '') === 'fehlt'))[0]['text'] ?? null;
+        if ($erdung !== null) {
+            $out[] = ['feld' => 'messung.erdung.w', 'text' => (string) $erdung];
+        }
+        $bus = $inhalt['messung']['iso_bus'] ?? null;
+        if (Grenzwerte::lesen($bus) === false) {
+            $out[] = ['feld' => 'messung.iso_bus.w', 'text' => sprintf('Isolationswiderstand der Busleitung: „%s“ ist keine Zahl.', mb_substr((string) ($bus['w'] ?? ''), 0, 16))];
+        }
+        return $out;
     }
 
     /** Wie viele Punkte der Kurzliste (Besichtigung, Erprobung) sind unbeantwortet? „entf.“ zählt als beantwortet. */
