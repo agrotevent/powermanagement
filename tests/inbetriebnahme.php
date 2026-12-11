@@ -563,6 +563,8 @@ try {
     $texte = array_column($pr['fehler'], 'text', 'feld');
     pruefe(in_array('aggregate.' . $z1 . '.w', $f, true) && str_contains((string) ($texte['aggregate.' . $z1 . '.w'] ?? ''), 'f fehlt')
         && !in_array('ergebnis.betriebsbereit', $f, true), 'Fehler: der erste fehlende Wert auch neben einem Mangel (i.O. ersetzt keinen fehlenden Wert)');
+    genau(BerichtService::abschnitte(BerichtService::find($ib)['inhalt'])['aggregate'], ['offen' => 1, 'mangel' => 1],
+        'Abschnitt Aggregate: das Aggregat mit Mangel und fehlendem Wert zählt auch als offen (wie der Abschluss)');
     [$f] = $fall(static function (array &$i): void { $i['aggregate'][0]['punkte']['besichtigung']['abgas'] = 'nio'; });
     pruefe(in_array('ergebnis.betriebsbereit', $f, true), 'Fehler: „ja“ trotz n.i.O. (Prüfpunkt zählt als Mangel)');
     [$f] = $fall(static function (array &$i): void { unset($i['aggregate'][1]['punkte']['erprobung']['not_aus']); });

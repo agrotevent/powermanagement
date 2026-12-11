@@ -631,6 +631,18 @@ try {
     gleich(BerichtService::abschlussPruefen(BerichtService::find($leerId))['fehler'], [['feld' => 'kreise.knicht01', 'text' => 'Kreis 3: Bitte angeben, warum nicht gemessen wurde.']],
         '„nicht gemessen“ ohne Grund neben einem Mangel → Fehler');
     gleich($r['abschnitte']['messung']['offen'], 1, '„nicht gemessen“ ohne Grund neben einem Mangel zählt als offen');
+    // Kopf der Messung: ein Erdungswiderstand oder R_iso der Busleitung, der keine Zahl ist, bleibt als Text stehen (das Schema
+    // verwirft keine Eingabe still) – unterschrieben wird damit nicht, wie mit einem unlesbaren Wert am Kreis.
+    $kopfUnlesbar = ['erdung' => ['messung.erdung.w', 'Erdungswiderstand ist keine Zahl.'],
+        'iso_bus' => ['messung.iso_bus.w', 'Isolationswiderstand der Busleitung: „abc“ ist keine Zahl.']];
+    foreach ($kopfUnlesbar as $feld => [$pfad, $text]) {
+        $unlesbar = $fertig;
+        $unlesbar['messung'][$feld]['w'] = 'abc';
+        $r = $speichern($leerId, $unlesbar);
+        gleich(BerichtService::find($leerId)['inhalt']['messung'][$feld]['w'], 'abc', 'messung.' . $feld . ' „abc“ bleibt als Text stehen');
+        gleich(BerichtService::abschlussPruefen(BerichtService::find($leerId))['fehler'], [['feld' => $pfad, 'text' => $text]], 'messung.' . $feld . ' „abc“ → Fehler am Feld');
+        gleich($r['abschnitte']['messung']['offen'], 1, 'messung.' . $feld . ' „abc“ zählt im Abschnitt Messung als offen');
+    }
     $speichern($leerId, $fertig);
     // Erdung ohne berechenbaren Grenzwert (TT, kein RCD im Bericht) blockiert die Unterschrift.
     $tt = $fertig;
@@ -638,8 +650,9 @@ try {
     $tt['kreise'] = [$schlecht];
     $tt['kreise'][0]['pruefer'] = 'auto';
     $tt['messung']['erdung'] = ['op' => '', 'w' => '120', 'methode' => '', 'basis' => '', 'grenze' => ''];
-    $speichern($leerId, $tt);
+    $r = $speichern($leerId, $tt);
     pruefe(in_array('messung.erdung', $felder(BerichtService::abschlussPruefen(BerichtService::find($leerId))), true), 'Erdung „selbst bewerten“ (TT ohne RCD) → Fehler');
+    gleich($r['abschnitte']['messung']['offen'], 1, 'Erdung „selbst bewerten“ zählt im Abschnitt Messung als offen');
     // Prüfdatum: unplausibel → Fehler, alt oder in der Zukunft → Warnung
     foreach (['9995-01-01' => 'fehler', '1999-12-31' => 'fehler', (new DateTimeImmutable('-40 days', Zeit::zone()))->format('Y-m-d') => 'pruefdatum_alt',
         $morgen => 'pruefdatum_zukunft'] as $datum => $soll) {
@@ -1035,6 +1048,16 @@ try {
         'Mangel mit „i.O.“ und fehlendem Pflichtwert → Unterschrift 422 mit dem fehlenden Wert');
     pruefe($bu['status'] === 'entwurf' && $bu['nummer'] === null && $bu['inhalt_hash'] === null && $bu['eingefroren_am'] === null && $zeilen($u1) === 0,
         'Mangel mit „i.O.“ und fehlendem Pflichtwert: nichts eingefroren, keine Nummer, keine Unterschrift');
+    // Erdungswiderstand bzw. R_iso der Busleitung „abc“: abgelehnt, nichts eingefroren.
+    foreach ($kopfUnlesbar as $feld => [$pfad, $text]) {
+        $unlesbar = $bereit;
+        $unlesbar['messung'][$feld]['w'] = 'abc';
+        $speichern($u1, $unlesbar);
+        $r = BerichtService::prueferUnterschreiben($u1, $version($u1), $prueferDaten);
+        $bu = BerichtService::find($u1);
+        pruefe(!$r['ok'] && $r['status'] === 422 && ($r['fehler'] ?? null) === [['feld' => $pfad, 'text' => $text]] && $bu['status'] === 'entwurf'
+            && $bu['nummer'] === null && $bu['inhalt_hash'] === null && $zeilen($u1) === 0, 'messung.' . $feld . ' „abc“ → Unterschrift 422 am Feld, nichts eingefroren');
+    }
     $speichern($u1, $bereit);
     gleich($zeilen($u1), 0, 'abgelehnte Unterschriften: keine Zeile');
 

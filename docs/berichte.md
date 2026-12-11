@@ -217,7 +217,8 @@ bewertet: …“.
   Werte oder mit fehlendem Pflichtwert (auch neben einem Mangel: ein „i.O.“
   des Prüfers bewertet die gemessenen Werte und ersetzt keinen fehlenden;
   „nicht gemessen“ mit Grund fehlt nichts); Messwerte ohne Prüfgerät;
-  Erdungswiderstand ohne berechenbaren Grenzwert; „entspricht: ja“, solange
+  Erdungswiderstand ohne berechenbaren Grenzwert; Erdungswiderstand oder
+  R_iso der Busleitung, der keine Zahl ist; „entspricht: ja“, solange
   ein Kreis, die Erdung oder ein Prüfpunkt einen Mangel zeigt – auch wenn in
   der Mängelliste etwas als behoben steht (nach der Behebung wird neu
   gemessen bzw. neu bewertet, DIN VDE 0100-600 6.4.3.1); „ja“ mit

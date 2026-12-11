@@ -210,7 +210,9 @@ final class InbetriebnahmeService
         $mangel = 0;
         foreach ($i['aggregate'] as $a) {
             $bw = $bewertung['aggregate'][(string) $a['z']] ?? ['auto' => ''];
-            if (in_array($bw['auto'], ['', 'fehlt', 'manuell'], true) || $leer($a['netz']['form'])) {
+            // Ein fehlender Wert ist offen, auch neben einem Mangel – wie in abschlussPruefen().
+            $fehlt = array_filter((array) ($bw['meldungen'] ?? []), static fn (array $m): bool => ($m['stufe'] ?? '') === 'fehlt') !== [];
+            if (in_array($bw['auto'], ['', 'fehlt', 'manuell'], true) || $fehlt || $leer($a['netz']['form'])) {
                 $offen++;
             }
             if ($bw['auto'] === 'mangel' || $a['pruefer'] === 'nio') {

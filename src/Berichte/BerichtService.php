@@ -1092,6 +1092,9 @@ final class BerichtService
         if (($bewertung['erdung']['auto'] ?? '') === 'manuell') {
             $f('messung.erdung', 'Erdungswiderstand ohne berechenbaren Grenzwert – Bezug wählen (eigener Grenzwert oder „ohne Bewertung“).');
         }
+        foreach (self::kopfUnlesbar($i, $bewertung) as $u) {
+            $f($u['feld'], $u['text']);
+        }
         $erdungGemessen = !$leer($i['messung']['erdung']['w'] ?? '') || !$leer($i['messung']['iso_bus']['w'] ?? '');
         if (($gemessen || $erdungGemessen) && $i['messung']['geraete'] === []) {
             $f('messung.geraete', 'Messwerte ohne Prüfgerät – bitte das Messgerät angeben.');
@@ -1181,7 +1184,8 @@ final class BerichtService
         foreach (['besichtigung', 'erprobung'] as $teil) {
             $nio += count(array_filter((array) ($inhalt['punkte'][$teil] ?? []), static fn ($z): bool => $z === 'nio'));
         }
-        $messOffen = 0;
+        // Was die Abschluss-Prüfung im Kopf der Messung anhält, ist offen: Erdung „selbst bewerten“, Werte, die keine Zahl sind.
+        $messOffen = (($bewertung['erdung']['auto'] ?? '') === 'manuell' ? 1 : 0) + count(self::kopfUnlesbar($inhalt, $bewertung));
         $messMangel = ($bewertung['erdung']['auto'] ?? '') === 'mangel' ? 1 : 0;
         foreach ($bewertung['kreise'] as $bw) {
             // Ein fehlender Pflichtwert ist offen, auch neben einem Mangel – wie in abschlussPruefen().
@@ -1200,6 +1204,29 @@ final class BerichtService
             'messung'  => ['offen' => $messOffen, 'mangel' => $messMangel],
             'ergebnis' => ['offen' => $leer($inhalt['ergebnis']['entspricht'] ?? '') ? 1 : 0, 'mangel' => 0],
         ];
+    }
+
+    /**
+     * Messwerte im Kopf der Messung, die keine Zahl sind – Erdungswiderstand
+     * (Meldung „fehlt“ der Bewertung) und R_iso der Busleitung (ohne
+     * Bewertung). Das Schema lässt solche Eingaben als Text stehen, statt sie
+     * still zu verwerfen; unterschrieben wird damit nicht – wie mit einem
+     * unlesbaren Wert am Kreis. Feld und Text für die Abschluss-Prüfung.
+     *
+     * @return list<array{feld:string,text:string}>
+     */
+    private static function kopfUnlesbar(array $inhalt, array $bewertung): array
+    {
+        $out = [];
+        $erdung = array_values(array_filter((array) ($bewertung['erdung']['meldungen'] ?? []), static fn (array $m): bool => ($m['stufe'] ?? '') === 'fehlt'))[0]['text'] ?? null;
+        if ($erdung !== null) {
+            $out[] = ['feld' => 'messung.erdung.w', 'text' => (string) $erdung];
+        }
+        $bus = $inhalt['messung']['iso_bus'] ?? null;
+        if (Grenzwerte::lesen($bus) === false) {
+            $out[] = ['feld' => 'messung.iso_bus.w', 'text' => sprintf('Isolationswiderstand der Busleitung: „%s“ ist keine Zahl.', mb_substr((string) ($bus['w'] ?? ''), 0, 16))];
+        }
+        return $out;
     }
 
     /** Wie viele Punkte der Kurzliste (Besichtigung, Erprobung) sind unbeantwortet? „entf.“ zählt als beantwortet. */
