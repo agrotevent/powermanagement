@@ -284,6 +284,9 @@ UpdateService::vergessen();
 pruefe(str_contains(implode("\n", array_column($p['befunde'], 'text')), 'Während eines Updates') && $apiAnfragen() === $n
     && ($idp->api()['provider'][(string) $pk]['grant_types'] ?? null) === [] && Settings::get(Authentik::GRUPPEN_AM) === $gruppenVorher,
     'D.6: während eines Updates keine Anfrage an die API, Grant-Typ nicht ergänzt, Gruppen nicht gemerkt');
+pruefe(!$p['ok'] && str_contains(implode("\n", array_column($p['befunde'], 'text')), 'prüft das Secret nicht')
+    && !str_contains(implode("\n", array_column($p['befunde'], 'text')), 'Client-Zugang angenommen'),
+    'D.6: … die Gegenprobe der Token-Probe sagt trotzdem, dass der Grant-Typ fehlt (✗ statt „Client-Zugang angenommen“)');
 // D.7 Die Verbindung ist von Hand auf einen anderen Provider umgestellt → dessen Einrichtung geht diese nichts an.
 $clientJetzt = Einstellungen::clientId();
 Settings::put(Einstellungen::CLIENT_ID, 'von-hand-' . $kennung);

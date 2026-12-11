@@ -200,7 +200,17 @@ Bezeichnungen wie in der englischen Oberfläche von Authentik (2025/2026).
    (https, ohne Pfad – PowerManagement in einem Unterordner geht mit SSO
    nicht). Daraus entsteht die Rückruf-Adresse
    `https://pm.example.com/login/sso/rueckruf` – nie aus `Host` oder
-   `X-Forwarded-*` der Anfrage.
+   `X-Forwarded-*` der Anfrage. Die Installation lässt `app.url` leer, und
+   ein Update fasst `config/config.php` nie an – also einmal von Hand, als
+   root, im Block `'app' => [ … ]`:
+
+   ```php
+   'url'       => 'https://pm.example.com',
+   ```
+
+   PHP-FPM liest die Datei bei der nächsten Anfrage neu. Dieselbe Adresse
+   (mit `/login/sso/rueckruf`) steht in Authentik am Provider unter
+   *Redirect URIs* (Strict).
 2. ***System → Anmeldung (SSO)*** (Recht „Anmeldung über SSO einrichten“,
    `sso.manage`) – oder mit einem API-Token über die Karte **In Authentik
    einrichten** ([oben](#mit-einem-klick-einrichten-api-token)):
@@ -213,9 +223,25 @@ Bezeichnungen wie in der englischen Oberfläche von Authentik (2025/2026).
      (sonst vergäbe der neue Anmeldedienst über sie Rollen, die man nicht
      vergeben darf); die Kommandozeile ist davon frei.
    - **Verbindung prüfen**: holt die Discovery und die Schlüssel frisch und
-     probiert den Client-Zugang mit einem erfundenen Code aus (Authentik
-     antwortet dann „invalid_grant“ – das heißt: Client-ID und Secret
-     stimmen). Das Ergebnis steht unter „Letzte Prüfung“.
+     probiert den Token-Endpunkt in drei Schritten aus – nie mit einem
+     echten Code. Authentik beantwortet ein falsches Secret und eine nicht
+     eingetragene Rückruf-Adresse gleich („invalid_client“); deshalb
+     zuerst **ohne Code** (antwortet Authentik „invalid_grant“, stimmen
+     Client-ID und Secret: „Client-Zugang angenommen“), dann dasselbe mit
+     einem **erfundenen Secret** (das muss Authentik ablehnen – nimmt es
+     beide gleich, prüft es kein Secret: Client type *Public* oder, ab
+     2026.5, der Grant-Typ *Authorization Code* fehlt am Provider) und
+     zuletzt mit einem erfundenen Code und der **Rückruf-Adresse**
+     („Rückruf-Adresse angenommen“ – sonst ist sie unter *Redirect URIs*
+     nicht genau so eingetragen). Ohne `app.url` entfällt der letzte
+     Schritt; das Secret wird trotzdem geprüft. Andere Anbieter prüfen in
+     anderer Reihenfolge (Keycloak, Authelia, Ory Hydra und Duende
+     vergleichen die Rückruf-Adresse am Token-Endpunkt nur mit der des
+     Codes, Gitea antwortet auf alles gleich): „Rückruf-Adresse angenommen“
+     gibt es nur bei Authentik, was sich sonst nicht prüfen lässt, steht als
+     Hinweis da und zeigt sich bei der ersten Anmeldung. Im Log von
+     Authentik erscheint die Gegenprobe als Warnung „Invalid client
+     secret“. Das Ergebnis steht unter „Letzte Prüfung“.
    - **Einschalten** prüft noch einmal und schaltet nur bei Erfolg ein. Ab
      dann steht auf der Anmeldeseite „Mit Authentik anmelden“.
 3. Oder auf der Kommandozeile – das Secret **nur über die Standardeingabe**,
@@ -637,6 +663,15 @@ Secret.
 | Der Anmeldedienst ist nicht erreichbar | DNS, Firewall, kein Hairpin-NAT, interne CA | ausgehendes HTTPS erlauben, `sso.verbinden_ueber`, `sso.ca_datei` |
 | Authentik signiert ohne Schlüssel (HS256) – Signing Key wählen (`discovery`, `alg`) | kein Signing Key | in Authentik ein Zertifikat wählen, „Verbindung prüfen“ |
 | Client-ID oder Secret falsch (`token`, Prüfung) | Secret falsch oder in Authentik neu erzeugt | neu eintragen |
+| Die Rückruf-Adresse … ist beim Anmeldedienst nicht eingetragen (Prüfung) | in Authentik unter *Redirect URIs* fehlt sie oder steht anders (http, „/“ am Ende, anderer Host, Regex) | Adresse aus *System → Anmeldung (SSO)* kopieren, *Strict* |
+| In config/config.php fehlt app.url (Prüfung) | `app.url` leer – die Installation setzt sie nicht | `'url' => 'https://…'` im Block `app` ([Einrichtung hier](#einrichtung-hier), Schritt 1) |
+| Der Anmeldedienst prüft das Secret nicht (Probe und Gegenprobe mit erfundenem Secret: invalid_grant) (Prüfung) | am Provider Client type *Public*, oder (ab Authentik 2026.5) Grant-Typ *Authorization Code* nicht angehakt | Client type *Confidential*; Grant-Typ anhaken – mit API-Token ergänzt „Verbindung prüfen“ ihn selbst |
+| Client-Zugang nicht abgelehnt (Prüfung) | der Anbieter antwortet mit dem echten Secret genauso wie auf ein erfundenes (Gitea) – bewiesen ist nichts | nichts – ob das Secret stimmt, zeigt die erste Anmeldung |
+| Hinweis: Ob das Secret stimmt, prüft „Verbindung prüfen“ … erst mit app.url (Prüfung) | `app.url` fehlt, und der Anbieter lehnt ein erfundenes Secret ohne Code nicht als solches ab | `app.url` setzen, noch einmal prüfen |
+| Hinweis: Auch ein erfundenes Secret lehnt der Anmeldedienst nicht als solches ab (Prüfung) | kein Authentik (Gitea antwortet auf alles gleich), oder ein Anbieter, der fehlende Angaben vor dem Secret beanstandet | nichts – ob das Secret stimmt, zeigt die erste Anmeldung |
+| Client-ID oder Secret falsch (HTTP 401 …) (Prüfung) | kein Authentik (Keycloak, Kanidm melden ein falsches Secret so) | Secret beim Anmeldedienst nachsehen, neu eintragen |
+| Hinweis: Die Rückruf-Adresse lässt sich … nicht prüfen (Prüfung) | kein Authentik: der Anbieter vergleicht sie am Token-Endpunkt nur mit der des Codes (Keycloak, Authelia, Ory Hydra, Duende) oder antwortet auf alles gleich (Gitea) | nichts – eine falsche Adresse zeigt die erste Anmeldung („Redirect URI“) |
+| Der Anmeldedienst lehnt Client-ID, Secret oder die Rückruf-Adresse … ab (Prüfung) | wie oben, aber der Anbieter lässt die beiden nicht auseinanderhalten | Secret und *Redirect URIs* vergleichen |
 | Anmeldecode nicht angenommen (`token`) | Rückruf-Adresse nicht *Strict* eingetragen, Grant fehlt, Code zu alt | Adresse aus *System → Anmeldung (SSO)* kopieren, Grant *Authorization Code* erlauben |
 | Authentik verweigert den Zugriff (HTTP 403) – beim Einrichten | API-Token falsch, abgelaufen oder ohne Rechte | neues Token (Administrator oder Dienstkonto mit den Rechten oben) |
 | In Authentik gibt es schon eine Anwendung „…“ | Slug belegt (auch von einer früheren Einrichtung von Hand) | dort löschen oder einen anderen Slug wählen |
@@ -722,7 +757,7 @@ OIDC-Tokens für `/api`, HS256/EdDSA/ES384 und verschlüsselte ID-Tokens.
 
 | Skript | prüft |
 |---|---|
-| `tests/sso.php` | ID-Token (RS256/ES256, `iss`/`aud`/`exp`/`iat`/`nonce`, `alg`-Verwechslung, Schlüsselwechsel), Discovery und Secret-Probe, Einstellungen, Verknüpfung über `iss`+`sub` (auch Groß/Klein), über den Benutzernamen nur mit der Option und allen Bedingungen (einschalten nur mit allen Rechten und dem Stand der Verbindung aus dem Formular, jede Bedingung einzeln, danach nur `iss`+`sub`, Prüfkette, Schreibsperre, eine neue Verbindung schaltet sie aus, nie wieder nach dem Lösen, auch frühere Lösungen aus dem Audit), Anfragen, automatische Konten, Gruppen → Rollen und Kunden, Prüfkette, Sitzung (auch Änderungen während des Wartens auf Authentik), nur SSO und Notzugang (auch Enddaten), Bestätigen (mit MFA-Pflicht; auch gescheitert zählt fürs Abmelden), Verwaltungsrechte (auch „PowerManagement aktualisieren“), Bremse, keine Geheimnisse, Kommandozeile, Wartung, `verbinden_ueber`/`ca_datei` mit echtem TLS, während eines Updates (nichts geschrieben, auch wenn das Update während des Wartens beginnt), Migration 017 nach der Sicherung und Zurückrollen, das Secret danach (eigene Instanz, OIDC-Attrappe) |
+| `tests/sso.php` | ID-Token (RS256/ES256, `iss`/`aud`/`exp`/`iat`/`nonce`, `alg`-Verwechslung, Schlüsselwechsel), Discovery und Token-Proben in Stufen (Secret, Gegenprobe, Rückruf-Adresse; ohne app.url, Client type Public, ohne Grant-Typ, wie Keycloak, Gitea, Kanidm, fosite und Duende), Einstellungen, Verknüpfung über `iss`+`sub` (auch Groß/Klein), über den Benutzernamen nur mit der Option und allen Bedingungen (einschalten nur mit allen Rechten und dem Stand der Verbindung aus dem Formular, jede Bedingung einzeln, danach nur `iss`+`sub`, Prüfkette, Schreibsperre, eine neue Verbindung schaltet sie aus, nie wieder nach dem Lösen, auch frühere Lösungen aus dem Audit), Anfragen, automatische Konten, Gruppen → Rollen und Kunden, Prüfkette, Sitzung (auch Änderungen während des Wartens auf Authentik), nur SSO und Notzugang (auch Enddaten), Bestätigen (mit MFA-Pflicht; auch gescheitert zählt fürs Abmelden), Verwaltungsrechte (auch „PowerManagement aktualisieren“), Bremse, keine Geheimnisse, Kommandozeile, Wartung, `verbinden_ueber`/`ca_datei` mit echtem TLS, während eines Updates (nichts geschrieben, auch wenn das Update während des Wartens beginnt), Migration 017 nach der Sicherung und Zurückrollen, das Secret danach (eigene Instanz, OIDC-Attrappe) |
 | `tests/sso-authentik.php` | Einrichten über die API von Authentik: Token verschlüsselt und an die Adresse gebunden, Provider und Anwendung wie verlangt, eine ganze Anmeldung danach, Fehlerfälle ohne Reste (auch Update und Änderung während des Wartens – das neue Token geht nie an die alte Adresse –, Doppelklick, feste Pfadliste), Prüfen ergänzt den Grant-Typ (nicht während eines Updates), Gruppen als Vorschläge, Trennen löscht nur Eigenes (auch keine Anwendung mit Backchannel-Providern), keine Geheimnisse, über HTTP mit CSRF und Recht (eigene Instanz, OIDC-Attrappe mit API, zwei PHP-Server) |
 | `tests/sso-web.php` | im Browser-Ablauf: Anmeldung, `state` einmalig, Login-CSRF, HEAD verbraucht nichts, neue Sitzung, Abmelden mit `end_session`, Verbinden (erst das Kennwort), Anfrage, über den Benutzernamen verknüpfen (Warnung, Rechte, Hinweis in der Liste), Einstellungsseite, nur SSO, Bestätigen für Kundenmodus und Token, Kundenzugang, während eines Updates (Hinweise, nichts geschrieben, Abmelden danach mit `prompt=login`, danach neu) (eigene Instanz, zwei PHP-Server) |
 | `tests/update.php` | `sso:*` als root abgelehnt (Wächter in `bin/power`), auch der Notausgang |

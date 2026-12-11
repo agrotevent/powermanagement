@@ -1513,7 +1513,7 @@ pruefe($lauf['langsam'][0]['status'] === 302 && str_starts_with($ortAus($lauf['l
     'SSO: der Start leitet danach zum Anmeldedienst');
 
 // „Verbindung prüfen“ und „Einschalten“ unter System → Anmeldung (SSO):
-// Discovery, Schlüssel und Token-Probe (zusammen bis 24 s) ohne
+// Discovery, Schlüssel und Token-Proben (zusammen bis 40 s) ohne
 // Sitzungssperre – danach stehen Befund und Meldung trotzdem da. Angemeldet
 // als „pruefer“ über SSO (sein Kennwort hat ein Abschnitt weiter oben geändert).
 [, $authorize] = $ssoStart();

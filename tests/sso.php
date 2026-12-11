@@ -462,13 +462,203 @@ $kids = array_column(json_decode((string) Settings::get(Einstellungen::JWKS), tr
 gleich($kids, ['rsa-1', 'ec-1'], 'JWKS-Zwischenspeicher nach der Prüfung');
 pruefe((int) Settings::get(Einstellungen::GEPRUEFT_AM) === $uhr && str_contains((string) Settings::get(Einstellungen::BEFUND), 'Client-Zugang'), 'Befund gespeichert');
 
+// B.6b Token-Proben in Stufen: Authentik beantwortet ein falsches Secret und eine nicht
+// eingetragene Rückruf-Adresse gleich (invalid_client, token/base.py) – die Prüfung hält
+// sie auseinander: 1. ohne Code (Secret), 2. mit erfundenem Secret (Grant-Typ),
+// 3. mit erfundenem Code und der Rückruf-Adresse (Redirect URIs).
+$tokenAnfragen = static fn (): array => array_values(array_filter($idp->protokoll(), static fn (array $e): bool => $e['pfad'] === 'token'));
+$mitProben = static function () use ($tokenAnfragen): array {
+    $n = count($tokenAnfragen());
+    $p = Anbieter::pruefen();
+    return [$p, array_slice($tokenAnfragen(), $n)];
+};
+$fehlerTexte = static fn (array $p): array => array_column(array_values(array_filter($p['befunde'], static fn (array $b): bool => !$b['ok'])), 'text');
+$alleTexte = static fn (array $p): string => implode(' | ', array_column($p['befunde'], 'text'));
+$rueckrufAdresse = 'https://pm.example.test/login/sso/rueckruf';
+
+[$p, $proben] = $mitProben();
+pruefe($p['ok'] && count($proben) === 3, 'B.6b: drei Token-Proben, alles gut – ' . $alleTexte($p));
+pruefe(isset($proben[2]) && !$proben[0]['code_da'] && $proben[0]['redirect_uri'] === null && $proben[0]['client_ok'] === true
+    && !$proben[1]['code_da'] && $proben[1]['redirect_uri'] === null && $proben[1]['client_ok'] === false && $proben[1]['client_auth'] === 'basic'
+    && $proben[2]['code_da'] && $proben[2]['redirect_uri'] === $rueckrufAdresse && $proben[2]['client_ok'] === true,
+    'B.6b: 1. ohne Code und Rückruf-Adresse mit dem Secret, 2. dieselbe mit einem erfundenen Secret, 3. erfundener Code mit der Rückruf-Adresse ' . json_encode($proben));
+pruefe(str_contains($alleTexte($p), 'Client-Zugang angenommen (Probe: invalid_grant)') && str_contains($alleTexte($p), 'Rückruf-Adresse angenommen (Probe: invalid_grant)')
+    && !str_contains($alleTexte($p), 'Auch ein erfundenes Secret') && !str_contains($alleTexte($p), 'Rückruf-Adresse lässt sich'),
+    'B.6b: „Client-Zugang angenommen“ und „Rückruf-Adresse angenommen“, kein Hinweis');
+pruefe(!str_contains((string) Settings::get(Einstellungen::BEFUND), 'pm-gegenprobe-') && !str_contains((string) Settings::get(Einstellungen::BEFUND), 'pm-probe-'),
+    'B.6b: weder das erfundene Secret noch der erfundene Code im Befund');
+
 $r = Einstellungen::verbindungSpeichern($iss, $client['id'], 'falsch-' . str_repeat('x', 20), 'Authentik');
 pruefe($r['ok'], 'falsches Secret eingetragen');
 $jwksVorher = (string) Settings::get(Einstellungen::JWKS);
-$p = Anbieter::pruefen();
+[$p, $proben] = $mitProben();
 $fehlschlag = array_values(array_filter($p['befunde'], static fn (array $b): bool => !$b['ok']));
-pruefe(!$p['ok'] && count($fehlschlag) === 1 && str_contains($fehlschlag[0]['text'], 'Client-ID oder Secret'), 'pruefen() mit falschem Secret: ✗ „Client-ID oder Secret“');
+pruefe(!$p['ok'] && count($fehlschlag) === 1 && str_contains($fehlschlag[0]['text'], 'Client-ID oder Secret falsch'), 'pruefen() mit falschem Secret: ✗ „Client-ID oder Secret falsch“');
+pruefe(count($proben) === 1 && !$proben[0]['code_da'] && $proben[0]['redirect_uri'] === null, 'B.6b: falsches Secret → nur die erste Probe, keine Gegenprobe, keine Rückruf-Probe');
 gleich((string) Settings::get(Einstellungen::JWKS), $jwksVorher, 'fehlgeschlagene Prüfung ersetzt die Zwischenspeicher nicht');
+
+// Ohne app.url: das Secret wird trotzdem geprüft – nie „Secret falsch“ nur wegen der fehlenden Rückruf-Adresse
+// (vorher schickte die einzige Probe redirect_uri='' – Authentik: invalid_client).
+Config::set('app.url', '');
+[$p, $proben] = $mitProben();
+$f = $fehlerTexte($p);
+pruefe(!$p['ok'] && count($f) === 2 && str_contains($f[0], 'app.url') && str_contains($f[1], 'Client-ID oder Secret falsch') && count($proben) === 1,
+    'B.6b: ohne app.url und mit falschem Secret: ✗ app.url und ✗ Secret, eine Probe – ' . json_encode($f, JSON_UNESCAPED_UNICODE));
+Einstellungen::verbindungSpeichern($iss, $client['id'], $client['secret'], 'Authentik');
+[$p, $proben] = $mitProben();
+$f = $fehlerTexte($p);
+pruefe(!$p['ok'] && count($f) === 1 && str_contains($f[0], 'In config/config.php fehlt app.url'), 'B.6b: ohne app.url und mit richtigem Secret: nur ✗ app.url – ' . json_encode($f, JSON_UNESCAPED_UNICODE));
+pruefe(str_contains($alleTexte($p), 'Client-Zugang angenommen') && !str_contains($alleTexte($p), 'Secret falsch'), 'B.6b: ohne app.url: „Client-Zugang angenommen“, nicht „Secret falsch“');
+pruefe(count($proben) === 2 && !array_filter($proben, static fn (array $e): bool => $e['code_da'] || $e['redirect_uri'] !== null),
+    'B.6b: ohne app.url zwei Proben (Secret, Gegenprobe), keine mit Code oder Rückruf-Adresse');
+Config::set('app.url', 'https://pm.example.test');
+
+// Rückruf-Adresse in Authentik nicht (genau so) eingetragen: Secret angenommen, ✗ Rückruf-Adresse.
+$idp->providerSetzen(['redirect_uris' => [$rueckrufAdresse . '/']]);
+[$p, $proben] = $mitProben();
+$f = $fehlerTexte($p);
+pruefe(!$p['ok'] && count($f) === 1 && str_contains($f[0], 'Die Rückruf-Adresse ' . $rueckrufAdresse . ' ist beim Anmeldedienst nicht eingetragen')
+    && str_contains($f[0], 'Redirect URIs'), 'B.6b: Rückruf-Adresse nicht eingetragen → ✗ mit der Adresse – ' . json_encode($f, JSON_UNESCAPED_UNICODE));
+pruefe(str_contains($alleTexte($p), 'Client-Zugang angenommen') && !str_contains($alleTexte($p), 'Secret falsch') && count($proben) === 3,
+    'B.6b: dabei „Client-Zugang angenommen“, nicht „Secret falsch“');
+$idp->providerSetzen(['redirect_uris' => [$rueckrufAdresse]]);
+
+// Authentik ab 2026.5 ohne den Grant-Typ am Provider: lehnt noch vor dem Secret ab (invalid_grant) –
+// vorher hieß das „Client-Zugang angenommen“, und die Anmeldung scheiterte.
+$idp->providerSetzen(['grant_types' => ['refresh_token']]);
+[$p, $proben] = $mitProben();
+$f = $fehlerTexte($p);
+pruefe(!$p['ok'] && count($f) === 1 && str_contains($f[0], 'prüft das Secret nicht') && str_contains($f[0], '„Authorization Code“ anhaken')
+    && str_contains($f[0], 'Confidential') && count($proben) === 2,
+    'B.6b: ohne Grant-Typ am Provider → ✗ „prüft das Secret nicht“ mit beiden Ursachen, keine Rückruf-Probe – ' . json_encode($f, JSON_UNESCAPED_UNICODE));
+pruefe(!str_contains($alleTexte($p), 'Client-Zugang angenommen'), 'B.6b: ohne Grant-Typ nicht „Client-Zugang angenommen“');
+Einstellungen::verbindungSpeichern($iss, $client['id'], 'falsch-' . str_repeat('y', 20), 'Authentik');
+$f = $fehlerTexte(Anbieter::pruefen());
+pruefe(count($f) === 1 && str_contains($f[0], 'prüft das Secret nicht'), 'B.6b: ohne Grant-Typ auch mit falschem Secret dasselbe ✗ (das Secret prüft Authentik dann gar nicht)');
+Einstellungen::verbindungSpeichern($iss, $client['id'], $client['secret'], 'Authentik');
+$idp->providerSetzen(['grant_types' => ['authorization_code', 'refresh_token']]);
+[$p, $proben] = $mitProben();
+pruefe($p['ok'] && count($proben) === 3, 'B.6b: mit dem Grant-Typ am Provider wieder alles gut');
+$idp->providerSetzen(['grant_types' => null]);
+
+// Client type „Public“: Authentik prüft kein Secret (Probe und Gegenprobe invalid_grant) – ✗ mit beiden
+// Ursachen; die Anmeldung ginge zwar, aber PowerManagement braucht einen vertraulichen Client.
+$idp->providerSetzen(['client_type' => 'public']);
+[$p, $proben] = $mitProben();
+$f = $fehlerTexte($p);
+pruefe(!$p['ok'] && count($f) === 1 && str_contains($f[0], 'prüft das Secret nicht') && str_contains($f[0], '„Public“') && count($proben) === 2,
+    'B.6b: Client type Public → ✗ „prüft das Secret nicht“ mit „Public“ – ' . json_encode($f, JSON_UNESCAPED_UNICODE));
+$idp->providerSetzen(['client_type' => 'confidential']);
+
+// Eine andere Ablehnung nach dem Secret (RFC 6749: unauthorized_client) ist kein Fehler – Gitea antwortet
+// so auf jeden unbekannten Code; die Rückruf-Adresse lässt sich dann nicht prüfen (Hinweis).
+$idp->steuern(['token_fehler' => 'unauthorized_client']);
+[$p, $proben] = $mitProben();
+pruefe($p['ok'] && count($proben) === 3 && str_contains($alleTexte($p), 'Client-Zugang angenommen (Probe: unauthorized_client)')
+    && !str_contains($alleTexte($p), 'Auch ein erfundenes Secret') && str_contains($alleTexte($p), 'Rückruf-Adresse lässt sich bei diesem Anmeldedienst am Token-Endpunkt nicht prüfen (Probe: unauthorized_client)'),
+    'B.6b: unauthorized_client nach dem Secret → angenommen, Hinweis zur Rückruf-Adresse – ' . $alleTexte($p));
+$idp->zuruecksetzen();
+
+// Wie Keycloak: falsches Secret 401 unauthorized_client, ohne Code invalid_request, unbekannter Code
+// invalid_grant – die Rückruf-Adresse prüft er erst gegen die des Codes.
+$idp->steuern(['wie_keycloak' => true]);
+$idp->providerSetzen(['redirect_uris' => ['https://anders.example.test/rueckruf']]);
+[$p, $proben] = $mitProben();
+pruefe($p['ok'] && count($proben) === 3 && str_contains($alleTexte($p), 'Client-Zugang angenommen (Probe: invalid_request)')
+    && !str_contains($alleTexte($p), 'Auch ein erfundenes Secret') && !str_contains($alleTexte($p), 'Rückruf-Adresse angenommen')
+    && str_contains($alleTexte($p), 'Rückruf-Adresse lässt sich bei diesem Anmeldedienst am Token-Endpunkt nicht prüfen (Probe: invalid_grant)'),
+    'B.6b: wie Keycloak → Secret geprüft (Gegenprobe 401), „Rückruf-Adresse angenommen“ nie, sondern ein Hinweis – ' . $alleTexte($p));
+$idp->providerSetzen(['redirect_uris' => [$rueckrufAdresse]]);
+Einstellungen::verbindungSpeichern($iss, $client['id'], 'falsch-' . str_repeat('k', 20), 'Authentik');
+[$p, $proben] = $mitProben();
+$f = $fehlerTexte($p);
+pruefe(!$p['ok'] && count($f) === 1 && str_contains($f[0], 'Client-ID oder Secret falsch (HTTP 401, unauthorized_client)') && count($proben) === 1,
+    'B.6b: wie Keycloak mit falschem Secret → ✗ „Client-ID oder Secret falsch (HTTP 401 …)“, eine Probe – ' . json_encode($f, JSON_UNESCAPED_UNICODE));
+Einstellungen::verbindungSpeichern($iss, $client['id'], $client['secret'], 'Authentik');
+$idp->zuruecksetzen();
+
+// Wie Gitea: alles 400 unauthorized_client – das Secret lässt sich nicht von außen prüfen: Hinweise, kein Fehler.
+$idp->steuern(['wie_gitea' => true]);
+[$p, $proben] = $mitProben();
+pruefe($p['ok'] && count($proben) === 3 && str_contains($alleTexte($p), 'Client-Zugang nicht abgelehnt (Probe: unauthorized_client)')
+    && !str_contains($alleTexte($p), 'Client-Zugang angenommen')
+    && str_contains($alleTexte($p), 'Auch ein erfundenes Secret lehnt der Anmeldedienst nicht als solches ab (Gegenprobe: unauthorized_client)')
+    && str_contains($alleTexte($p), 'Rückruf-Adresse lässt sich bei diesem Anmeldedienst am Token-Endpunkt nicht prüfen'),
+    'B.6b: wie Gitea → „nicht abgelehnt“ (nicht „angenommen“) mit zwei Hinweisen – ' . $alleTexte($p));
+$idp->zuruecksetzen();
+
+// Wie fosite (Ory Hydra, Authelia: falsches Secret 401 invalid_client) und Duende IdentityServer (alles 400, aber
+// unter /connect/token): dieselben Codes wie Authentik, die eingetragenen Rückruf-Adressen vergleichen sie am
+// Token-Endpunkt aber nie – also nie „Rückruf-Adresse angenommen“, auch wenn sie dort fehlt.
+$idp->providerSetzen(['redirect_uris' => ['https://anders.example.test/rueckruf']]);
+foreach ([['wie_fosite' => true], ['wie_duende' => true, 'discovery' => ['token_endpoint' => 'https://idp.example.test/connect/token']]] as $wie) {
+    $name = array_key_first($wie);
+    $idp->steuern($wie);
+    [$p, $proben] = $mitProben();
+    pruefe($p['ok'] && count($proben) === 3 && str_contains($alleTexte($p), 'Client-Zugang angenommen (Probe: invalid_grant)')
+        && !str_contains($alleTexte($p), 'Rückruf-Adresse angenommen') && str_contains($alleTexte($p), 'Rückruf-Adresse lässt sich bei diesem Anmeldedienst am Token-Endpunkt nicht prüfen (Probe: invalid_grant)'),
+        'B.6b: ' . $name . ' → Secret geprüft, Rückruf-Adresse nur als Hinweis – ' . $alleTexte($p));
+    Einstellungen::verbindungSpeichern($iss, $client['id'], 'falsch-' . str_repeat('f', 20), 'Authentik');
+    [$p, $proben] = $mitProben();
+    $f = $fehlerTexte($p);
+    pruefe(count($f) === 1 && str_contains($f[0], 'Client-ID oder Secret falsch') && count($proben) === 1, 'B.6b: ' . $name . ' mit falschem Secret → ✗, eine Probe – ' . json_encode($f, JSON_UNESCAPED_UNICODE));
+    Einstellungen::verbindungSpeichern($iss, $client['id'], $client['secret'], 'Authentik');
+    $idp->zuruecksetzen();
+}
+$idp->providerSetzen(['redirect_uris' => [$rueckrufAdresse]]);
+[$p, $proben] = $mitProben();
+pruefe($p['ok'] && str_contains($alleTexte($p), 'Rückruf-Adresse angenommen'), 'B.6b: danach wieder wie Authentik – „Rückruf-Adresse angenommen“');
+
+// Wie Kanidm: ein Formular ohne Code oder Rückruf-Adresse lehnt er mit 422 und Text ab – kein ✗, sondern
+// die Probe mit Code und Rückruf-Adresse prüft (wie früher die einzige).
+$idp->steuern(['wie_kanidm' => true]);
+[$p, $proben] = $mitProben();
+pruefe($p['ok'] && count($proben) === 2 && str_contains($alleTexte($p), 'Client-Zugang angenommen (Probe: invalid_request)')
+    && str_contains($alleTexte($p), 'Rückruf-Adresse lässt sich') && !str_contains($alleTexte($p), 'HTTP 422')
+    && !str_contains($alleTexte($p), 'Auch ein erfundenes Secret'),
+    'B.6b: wie Kanidm (422 ohne Code) → keine Gegenprobe, die Rückruf-Probe prüft den Client-Zugang – ' . $alleTexte($p));
+Einstellungen::verbindungSpeichern($iss, $client['id'], 'falsch-' . str_repeat('m', 20), 'Authentik');
+[$p, $proben] = $mitProben();
+$f = $fehlerTexte($p);
+pruefe(count($f) === 1 && str_contains($f[0], 'Client-ID oder Secret falsch (HTTP 401)') && !str_contains($alleTexte($p), 'Client-Zugang angenommen'),
+    'B.6b: wie Kanidm mit falschem Secret (401 ohne Rumpf) → ✗ „Client-ID oder Secret falsch (HTTP 401)“ – ' . json_encode($f, JSON_UNESCAPED_UNICODE));
+Einstellungen::verbindungSpeichern($iss, $client['id'], $client['secret'], 'Authentik');
+Config::set('app.url', '');
+[$p, $proben] = $mitProben();
+$f = $fehlerTexte($p);
+pruefe(count($f) === 1 && str_contains($f[0], 'app.url') && count($proben) === 1
+    && str_contains($alleTexte($p), 'Hinweis: Ohne Code beantwortet der Anmeldedienst die Probe nicht (HTTP 422)'),
+    'B.6b: wie Kanidm ohne app.url → nur ✗ app.url und ein Hinweis, eine Probe – ' . $alleTexte($p));
+$idp->zuruecksetzen();
+$idp->steuern(['token_status' => 500]);
+$f = $fehlerTexte(Anbieter::pruefen());
+pruefe(count($f) === 2 && str_contains($f[1], 'Token-Probe: Der Anmeldedienst antwortet mit HTTP 500'),
+    'B.6b: Token-Endpunkt mit HTTP 500 ohne app.url → ✗ (kein bloßer Hinweis) – ' . json_encode($f, JSON_UNESCAPED_UNICODE));
+Config::set('app.url', 'https://pm.example.test');
+$idp->zuruecksetzen();
+
+// Ein Anbieter, der fehlende Parameter vor dem Secret beanstandet: Hinweis statt Fehler; mit
+// falschem Secret nennt die Rückruf-Probe beides (Secret oder Adresse), nicht nur die Adresse.
+$idp->steuern(['secret_spaeter' => true]);
+[$p, $proben] = $mitProben();
+pruefe($p['ok'] && count($proben) === 3 && str_contains($alleTexte($p), 'Hinweis: Auch ein erfundenes Secret lehnt der Anmeldedienst nicht als solches ab (Gegenprobe: invalid_request)')
+    && !str_contains($alleTexte($p), 'Rückruf-Adresse angenommen'),
+    'B.6b: Secret erst nach dem Code geprüft → ok mit Hinweis, Rückruf-Adresse nicht „angenommen“ – ' . $alleTexte($p));
+Einstellungen::verbindungSpeichern($iss, $client['id'], 'falsch-' . str_repeat('z', 20), 'Authentik');
+$f = $fehlerTexte(Anbieter::pruefen());
+pruefe(count($f) === 1 && str_contains($f[0], 'lehnt Client-ID, Secret oder die Rückruf-Adresse ' . $rueckrufAdresse . ' ab'),
+    'B.6b: dabei mit falschem Secret ✗ „Client-ID, Secret oder die Rückruf-Adresse“ – ' . json_encode($f, JSON_UNESCAPED_UNICODE));
+[$p, $proben] = $mitProben();
+pruefe(!$p['ok'] && !str_contains($alleTexte($p), 'Client-Zugang angenommen'),
+    'B.6b: … und kein „Client-Zugang angenommen“ daneben (erst nach einer Rückruf-Probe ohne Einwand) – ' . $alleTexte($p));
+Config::set('app.url', '');
+[$p, $proben] = $mitProben();
+$f = $fehlerTexte($p);
+pruefe(count($f) === 1 && str_contains($f[0], 'app.url') && !str_contains($alleTexte($p), 'Client-Zugang angenommen')
+    && str_contains($alleTexte($p), 'Hinweis: Ob das Secret stimmt, prüft „Verbindung prüfen“ bei diesem Anmeldedienst erst mit app.url (Probe: invalid_request, Gegenprobe mit erfundenem Secret: invalid_request)'),
+    'B.6b: … ohne app.url: kein „angenommen“, sondern ein Hinweis – ' . $alleTexte($p));
+Config::set('app.url', 'https://pm.example.test');
+$idp->zuruecksetzen();
 Einstellungen::verbindungSpeichern($iss, $client['id'], $client['secret'], 'Authentik');
 $idp->steuern(['discovery' => ['token_endpoint_auth_methods_supported' => ['client_secret_post']]]);
 $p = Anbieter::pruefen();
@@ -3140,10 +3330,12 @@ pruefe($imAudit === [], 'M.1: Code, Access- und ID-Token des Ablaufs in keiner S
 clearstatcache();
 $neu = (string) @file_get_contents($logDatei, false, null, $logVorher);
 pruefe(!str_contains($neu, $client['secret']) && !str_contains($neu, rawurlencode($client['secret'])) && !str_contains($neu, $geheimCode)
-    && !str_contains($neu, $geheimVerifier) && !str_contains($neu, 'pm-probe-'), 'Secret, Code und Probe-Code in keiner neuen Zeile des Logs');
+    && !str_contains($neu, $geheimVerifier) && !str_contains($neu, 'pm-probe-') && !str_contains($neu, 'pm-gegenprobe-'),
+    'Secret, Code, Probe-Code und das erfundene Secret der Gegenprobe in keiner neuen Zeile des Logs');
 pruefe(array_values(array_filter($geheimAblauf, static fn (string $g): bool => str_contains($neu, $g))) === [],
     'M.1: Code, Access- und ID-Token des Ablaufs in keiner neuen Zeile des Logs');
-pruefe(str_contains($neu, '"schritt":"discovery"') && str_contains($neu, '"schritt":"probe"'), 'das Log nennt Schritt, Status und Dauer');
+pruefe(str_contains($neu, '"schritt":"discovery"') && str_contains($neu, '"schritt":"probe"') && str_contains($neu, '"schritt":"probe-gegen"')
+    && str_contains($neu, '"schritt":"probe-rueckruf"'), 'das Log nennt Schritt (auch Gegen- und Rückruf-Probe), Status und Dauer');
 pruefe(str_contains($neu, '"schritt":"rueckruf"') && str_contains($neu, 'RuntimeException: Attrappe kaputt'), 'das Log nennt Rückruf-Gründe und bei „intern“ nur Klasse und Text');
 
 Http::$attrappe = null;

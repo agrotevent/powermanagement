@@ -297,6 +297,7 @@ $seite = browser('/system/sso', $adminDose);
 pruefe($r['status'] === 302 && str_contains($seite['text'], 'alles in Ordnung') && str_contains($seite['text'], 'RS256') && str_contains($seite['text'], 'rsa-1')
     && str_contains($seite['text'], 'Aussteller: ' . View_e($idp->aussteller())), '8: „Prüfen“ zeigt Issuer, RS256, rsa-1');
 pruefe(str_contains($seite['text'], 'Client-Zugang angenommen'), '8: „Prüfen“: Client-Zugang angenommen (Token-Probe)');
+pruefe(str_contains($seite['text'], 'Rückruf-Adresse angenommen'), '8: „Prüfen“: Rückruf-Adresse angenommen (Token-Probe mit der Rückruf-Adresse)');
 $r = $senden($adminDose, '/system/sso/schalten', ['an' => '1'], '/system/sso');
 $frisch();
 pruefe($r['status'] === 302 && \App\Auth\Sso\Einstellungen::aktiv() && str_contains(browser('/system/sso', $adminDose)['text'], 'ist eingeschaltet'),
