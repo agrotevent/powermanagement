@@ -7,7 +7,11 @@ $is = static fn (string $prefix): string => ($path === $prefix || str_starts_wit
 
 /*
  * Die Gruppen der Seitenleiste: einklappbar, die Gruppe der aktuellen
- * Seite steht offen. Dritter Wert: das Symbol (App\Support\Symbole) –
+ * Seite steht offen. Jede Gruppe ist ein <details> – auf- und zuklappen
+ * kann der Browser selbst, auch wenn app.js nicht ankommt (ein Proxy oder
+ * Filter, der die Datei abbricht). Welche Gruppen sonst offen stehen, setzt
+ * das Skript direkt nach der Leiste (layout/app.php), gemerkt wird in
+ * app.js. Dritter Wert: das Symbol (App\Support\Symbole) –
  * schmal gestellt bleibt nur es stehen, die Beschriftung steht im Tooltip.
  * Vierter Wert: das Recht, ohne das der Eintrag nicht erscheint.
  */
@@ -126,12 +130,12 @@ $start = \App\Auth\Auth::landingPath();
             }
         }
         ?>
-        <div class="nav-group<?= $offen ? ' offen' : '' ?>" data-nav-gruppe="<?= View::e($schluessel) ?>">
-            <button class="nav-group-title" type="button" aria-expanded="<?= $offen ? 'true' : 'false' ?>" <?= $offen ? 'data-nav-aktiv="1"' : '' ?>>
+        <details class="nav-group" data-nav-gruppe="<?= View::e($schluessel) ?>"<?= $offen ? ' open' : '' ?>>
+            <summary class="nav-group-title"<?= $offen ? ' data-nav-aktiv="1"' : '' ?>>
                 <span class="nav-text"><?= View::e($groupName) ?></span>
                 <?php if ($gruppenHinweis !== null): ?><span class="nav-punkt <?= View::e($gruppenHinweis['stufe']) ?>" title="<?= View::e($gruppenHinweis['text']) ?>"></span><?php endif; ?>
                 <span class="nav-group-pfeil" aria-hidden="true"></span>
-            </button>
+            </summary>
             <div class="nav-group-items">
             <?php foreach ($visible as [$href, $label, $symbol, $perm]): ?>
                 <a class="nav-item<?= $aktivIn($href) ? ' active' : '' ?>" href="<?= View::e($href) ?>" title="<?= View::e($label) ?>"<?= $aktivIn($href) ? ' aria-current="page"' : '' ?>>
@@ -143,7 +147,7 @@ $start = \App\Auth\Auth::landingPath();
                 </a>
             <?php endforeach; ?>
             </div>
-        </div>
+        </details>
     <?php endforeach; ?>
 
     <div class="sidebar-footer nav-text">

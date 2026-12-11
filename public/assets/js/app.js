@@ -565,6 +565,9 @@ document.addEventListener('DOMContentLoaded', function () {
      *
      * Die Klasse setzt schon der Kopf der Seite (siehe layout/app.php),
      * damit nichts springt; hier wird nur noch umgeschaltet und gemerkt.
+     * Schmal gestellt gibt es keine Überschriften – dann stehen alle
+     * Gruppen offen, breit wieder die gemerkten und die der Seite
+     * (PMMenue.gruppen() aus dem Skript nach der Leiste).
      */
     var menueSchalter = document.getElementById('menue-schalter');
     if (menueSchalter) {
@@ -579,6 +582,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 localStorage.setItem('menue', schmal ? 'schmal' : 'breit');
             } catch (e) { /* privater Modus: gilt dann nur für diese Seite */ }
             nachfuehrenMenue();
+            if (window.PMMenue) { window.PMMenue.gruppen(); }
             // Leaflet muss wissen, dass es mehr Platz hat – sonst bleibt
             // der Grundriss in der alten Breite stehen.
             window.dispatchEvent(new Event('resize'));
@@ -587,36 +591,35 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     /*
-     * Gruppen im Menü auf- und zuklappen.
+     * Gruppen im Menü merken.
      *
-     * Gemerkt wird, welche offen sind – nicht, welche zu sind. Kommt
-     * später eine Gruppe dazu, ist sie damit zugeklappt und macht die
-     * Leiste nicht ungefragt wieder länger.
+     * Auf- und zuklappen kann der Browser selbst (<details>, partials/nav.php);
+     * hier wird nur gemerkt, welche offen sind – nicht, welche zu sind. Kommt
+     * später eine Gruppe dazu, ist sie damit zugeklappt und macht die Leiste
+     * nicht ungefragt wieder länger. Gemerkt wird nur die Gruppe, die sich
+     * ändert, nicht der ganze Stand: „toggle“ kommt auch, wenn das Skript
+     * nach der Leiste Gruppen nach dem gemerkten Stand öffnet – das ändert
+     * ihn nicht, und die Gruppe der Seite (immer offen) kommt nicht mit
+     * hinein. Schmal gestellt sind alle offen, weil es keine Überschriften
+     * gibt – das ist kein Wunsch und wird nicht gemerkt.
      */
-    var gruppen = document.querySelectorAll('[data-nav-gruppe]');
-    if (gruppen.length > 0) {
-        var merkeGruppen = function () {
-            var offen = [];
-            gruppen.forEach(function (gruppe) {
-                if (gruppe.classList.contains('offen')) {
-                    offen.push(gruppe.dataset.navGruppe);
-                }
-            });
+    document.querySelectorAll('details[data-nav-gruppe]').forEach(function (gruppe) {
+        gruppe.addEventListener('toggle', function () {
+            if (window.PMMenue && window.PMMenue.schmal()) { return; }
             try {
+                var offen = JSON.parse(localStorage.getItem('menue-gruppen') || 'null');
+                if (!Array.isArray(offen)) { offen = []; }
+                var stelle = offen.indexOf(gruppe.dataset.navGruppe);
+                if (gruppe.open === (stelle !== -1)) { return; }
+                if (gruppe.open) {
+                    offen.push(gruppe.dataset.navGruppe);
+                } else {
+                    offen.splice(stelle, 1);
+                }
                 localStorage.setItem('menue-gruppen', JSON.stringify(offen));
             } catch (e) { /* privater Modus: gilt dann nur für diese Seite */ }
-        };
-
-        gruppen.forEach(function (gruppe) {
-            var titel = gruppe.querySelector('.nav-group-title');
-            if (!titel) { return; }
-            titel.addEventListener('click', function () {
-                var auf = gruppe.classList.toggle('offen');
-                titel.setAttribute('aria-expanded', auf ? 'true' : 'false');
-                merkeGruppen();
-            });
         });
-    }
+    });
 
     // Auswahlfelder mit Wirkung – als data-Attribut statt onchange="…": die
     // Content-Security-Policy lässt nur Skripte aus Dateien zu.
