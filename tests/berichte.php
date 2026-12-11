@@ -597,6 +597,41 @@ try {
     $fertig['kreise'][1]['begruendung'] = 'Zs am Kabelende gemessen, Kreis durch Vorsicherung geschützt';
     $speichern($leerId, $fertig);
     gleich($felder(BerichtService::abschlussPruefen(BerichtService::find($leerId))), [], 'mit Begründung keine Fehler mehr');
+    // Ein fehlender Pflichtwert neben einem Mangel: „i.O.“ des Prüfers (mit Begründung) bewertet die gemessenen Werte
+    // und ersetzt keine fehlenden – der erste „fehlt“-Wert bleibt ein Fehler, wie im Inbetriebnahmeprotokoll.
+    $ohneRiso = $fertig;
+    $ohneRiso['kreise'][1]['w']['riso'] = ['op' => '', 'w' => ''];
+    $r = $speichern($leerId, $ohneRiso);
+    $bwOhne = $r['bewertung']['kreise']['kschlech'] ?? ['auto' => '', 'meldungen' => []];
+    pruefe($r['ok'] && $bwOhne['auto'] === 'mangel' && in_array('zs_hoch', $codes($bwOhne), true) && in_array('riso_fehlt', $codes($bwOhne), true),
+        'Vorbedingung: Kreis 2 mit Mangel (Zs) und fehlendem R_iso, Stufe „mangel“');
+    gleich(BerichtService::abschlussPruefen(BerichtService::find($leerId))['fehler'], [['feld' => 'kreise.kschlech', 'text' => 'Kreis 2: Isolationswiderstand R_iso fehlt.']],
+        'Mangel mit „i.O.“ und Begründung, dazu ein fehlender Pflichtwert → Fehler mit dem Text des fehlenden Werts');
+    gleich($r['abschnitte']['messung'], ['offen' => 1, 'mangel' => 1], 'Abschnitt Messung: der Kreis mit Mangel und fehlendem Wert zählt auch als offen');
+    // „nicht gemessen“ mit Grund fehlt nichts – auch nicht neben einem Mangel aus der Planung (kein RCD ≤ 30 mA) mit „i.O.“ und Begründung.
+    $nicht = BerichtSchema::kreisLeer();
+    $nicht['z'] = 'knicht01';
+    $nicht['nr'] = '3';
+    $nicht['ueb'] = ['art' => 'LS', 'char' => 'B', 'in' => '16', 'grenze_hand' => ''];
+    $nicht['rcd'] = ['bez' => 'F9', 'in' => '40', 'typ' => 'A', 'idn' => '300', 's' => '0'];
+    $nicht['status'] = 'nicht_gemessen';
+    $nicht['grund'] = 'Abgang nicht belegt';
+    $nicht['pruefer'] = 'io';
+    $nicht['begruendung'] = 'Abgang abgeklemmt, Nutzung erst nach Nachrüstung des RCD';
+    $mitNicht = $fertig;
+    $mitNicht['kreise'][] = $nicht;
+    $r = $speichern($leerId, $mitNicht);
+    $bwNicht = $r['bewertung']['kreise']['knicht01'] ?? ['auto' => '', 'meldungen' => []];
+    pruefe($r['ok'] && $bwNicht['auto'] === 'mangel' && !in_array('fehlt', array_column($bwNicht['meldungen'], 'stufe'), true),
+        'Vorbedingung: „nicht gemessen“ mit Grund – Mangel aus der Planung, keine Meldung „fehlt“');
+    gleich($felder(BerichtService::abschlussPruefen(BerichtService::find($leerId))), [], '„nicht gemessen“ mit Grund (auch neben einem Mangel) → kein Fehler');
+    gleich($r['abschnitte']['messung']['offen'], 0, '„nicht gemessen“ mit Grund zählt nicht als offen');
+    $mitNicht['kreise'][2]['grund'] = '';
+    $r = $speichern($leerId, $mitNicht);
+    gleich(BerichtService::abschlussPruefen(BerichtService::find($leerId))['fehler'], [['feld' => 'kreise.knicht01', 'text' => 'Kreis 3: Bitte angeben, warum nicht gemessen wurde.']],
+        '„nicht gemessen“ ohne Grund neben einem Mangel → Fehler');
+    gleich($r['abschnitte']['messung']['offen'], 1, '„nicht gemessen“ ohne Grund neben einem Mangel zählt als offen');
+    $speichern($leerId, $fertig);
     // Erdung ohne berechenbaren Grenzwert (TT, kein RCD im Bericht) blockiert die Unterschrift.
     $tt = $fertig;
     $tt['netz']['form'] = 'TT';
@@ -987,6 +1022,19 @@ try {
     $speichern($u1, $ohneKunde);
     $r = BerichtService::prueferUnterschreiben($u1, $version($u1), $prueferDaten);
     pruefe(!$r['ok'] && $r['status'] === 422 && in_array('kopf.kunde.firma', array_column($r['fehler'], 'feld'), true), 'Fehler der Abschluss-Prüfung → 422 mit Feld');
+    // Mangel (t_A) mit „i.O.“ und Begründung, dazu fehlt R_iso: „entspricht: ja“ ginge sonst durch – abgelehnt, nichts eingefroren.
+    $mangelOhneWert = $bereit;
+    $mangelOhneWert['kreise'][0]['w']['ta'] = ['op' => '', 'w' => '400'];
+    $mangelOhneWert['kreise'][0]['w']['riso'] = ['op' => '', 'w' => ''];
+    $mangelOhneWert['kreise'][0]['pruefer'] = 'io';
+    $mangelOhneWert['kreise'][0]['begruendung'] = 'Auslösezeit am Kabelende gemessen';
+    $speichern($u1, $mangelOhneWert);
+    $r = BerichtService::prueferUnterschreiben($u1, $version($u1), $prueferDaten);
+    $bu = BerichtService::find($u1);
+    pruefe(!$r['ok'] && $r['status'] === 422 && ($r['fehler'] ?? null) === [['feld' => 'kreise.kunter01', 'text' => 'Kreis 1: Isolationswiderstand R_iso fehlt.']],
+        'Mangel mit „i.O.“ und fehlendem Pflichtwert → Unterschrift 422 mit dem fehlenden Wert');
+    pruefe($bu['status'] === 'entwurf' && $bu['nummer'] === null && $bu['inhalt_hash'] === null && $bu['eingefroren_am'] === null && $zeilen($u1) === 0,
+        'Mangel mit „i.O.“ und fehlendem Pflichtwert: nichts eingefroren, keine Nummer, keine Unterschrift');
     $speichern($u1, $bereit);
     gleich($zeilen($u1), 0, 'abgelehnte Unterschriften: keine Zeile');
 

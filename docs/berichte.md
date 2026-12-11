@@ -214,7 +214,9 @@ bewertet: …“.
 - Fehler: Kunde, Anlage, Aufstellort, Prüfdatum, Ort, Netzform, Spannung,
   Prüfgrundlage oder Grund fehlen; Prüfdatum unplausibel (Jahr vor 2000 oder
   nach dem nächsten Jahr); Firmendaten nicht eingetragen; ein Kreis ohne
-  Werte oder mit fehlendem Pflichtwert; Messwerte ohne Prüfgerät;
+  Werte oder mit fehlendem Pflichtwert (auch neben einem Mangel: ein „i.O.“
+  des Prüfers bewertet die gemessenen Werte und ersetzt keinen fehlenden;
+  „nicht gemessen“ mit Grund fehlt nichts); Messwerte ohne Prüfgerät;
   Erdungswiderstand ohne berechenbaren Grenzwert; „entspricht: ja“, solange
   ein Kreis, die Erdung oder ein Prüfpunkt einen Mangel zeigt – auch wenn in
   der Mängelliste etwas als behoben steht (nach der Behebung wird neu

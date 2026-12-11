@@ -1059,9 +1059,14 @@ final class BerichtService
             }
             if ($auto === '') {
                 $f('kreise.' . $z, $nr . ': noch nichts gemessen – Werte eintragen oder „nicht gemessen“ mit Grund.');
-            } elseif ($auto === 'fehlt') {
-                $erste = array_values(array_filter($bw['meldungen'], static fn (array $m): bool => $m['stufe'] === 'fehlt'))[0]['text'] ?? 'Wert fehlt.';
-                $f('kreise.' . $z, $nr . ': ' . $erste);
+            } else {
+                // Der erste „fehlt“-Wert ist immer ein Fehler – auch wenn ein Mangel die Stufe bestimmt: eine Wahl
+                // des Prüfers (i.O.) bewertet gemessene Werte und ersetzt keine fehlenden (wie im Inbetriebnahmeprotokoll).
+                // „nicht gemessen“ mit Grund meldet nichts als „fehlt“ (Grenzwerte::kreis()), ohne Grund „warum nicht gemessen“.
+                $erste = array_values(array_filter($bw['meldungen'], static fn (array $m): bool => $m['stufe'] === 'fehlt'))[0]['text'] ?? null;
+                if ($erste !== null) {
+                    $f('kreise.' . $z, $nr . ': ' . $erste);
+                }
             }
             if ($pruefer === 'io' && in_array($auto, ['mangel', 'manuell'], true) && $leer($k['begruendung'] ?? '')) {
                 $f('kreise.' . $z . '.begruendung', $nr . ': abweichende Bewertung bitte begründen.');
@@ -1179,7 +1184,9 @@ final class BerichtService
         $messOffen = 0;
         $messMangel = ($bewertung['erdung']['auto'] ?? '') === 'mangel' ? 1 : 0;
         foreach ($bewertung['kreise'] as $bw) {
-            if (in_array($bw['auto'], ['', 'fehlt', 'manuell'], true)) {
+            // Ein fehlender Pflichtwert ist offen, auch neben einem Mangel – wie in abschlussPruefen().
+            $fehlt = array_filter((array) ($bw['meldungen'] ?? []), static fn (array $m): bool => ($m['stufe'] ?? '') === 'fehlt') !== [];
+            if (in_array($bw['auto'], ['', 'fehlt', 'manuell'], true) || $fehlt) {
                 $messOffen++;
             }
             if ($bw['auto'] === 'mangel') {
