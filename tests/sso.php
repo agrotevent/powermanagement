@@ -3089,7 +3089,7 @@ pruefe(count($teile022) === 2 && preg_match('/^ALTER TABLE users ADD COLUMN sso_
     'P.18: Migration 022 in der Form für SQLite und MySQL (zwei Anweisungen, nur {{TS}}, kein ;--split in Kommentaren, kein DROP)');
 $update022 = (string) preg_replace('/^\s*--.*$/m', '', $teile022[1]);
 pruefe(str_starts_with(trim($update022), 'UPDATE users SET sso_geloest_am =') && substr_count($update022, 'FROM audit_log a') === 2
-    && preg_match('/FROM\s+users/i', $update022) !== 1 && substr_count($update022, 'CAST(users.id AS CHAR)') === 2,
+    && preg_match('/FROM\s+users/i', $update022) !== 1 && substr_count($update022, 'CAST(a.target_id AS CHAR) = CAST(users.id AS CHAR)') === 2,
     'P.18: Migration 022 trägt nach – die Unterabfragen lesen nur audit_log, nicht users (MySQL: kein Fehler 1093)');
 // Frühere Lösungen (nur im Audit sso.geloest): eine Datenbank vor 022, dann migriert.
 $vor022 = $instanzOrdner . '/vor022';
